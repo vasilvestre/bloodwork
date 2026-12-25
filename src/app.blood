@@ -81,6 +81,8 @@ pub struct State {
     pub cursor: u64 = 0
     /// You just changed office and still stand at the door.
     pub entering: bool = false
+    /// You came from the office after this one, so by its open side.
+    pub from_right: bool = false
     /// Someone walking out after being fired, or in after being hired.
     pub leaving: Option<Leaving> = Option.None
     pub decisions: Vec<Decision> = []

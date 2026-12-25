@@ -148,7 +148,7 @@ test "staff firing everyone leaves a way back" {
     assert s.projects.len() == 1u64
 }
 
-test "staff survey splits folders of repositories into offices" {
+test "staff survey splits folders of repositories int, map" {
     provide { std.sys.MemFs } {
         for repo in ["solo", "group/r1", "group/r2", "multi", "multi/plugins/p1", "multi/plugins/p2", "one-deep", "one-deep/sub", "group/node_modules/dep", "group/deep/d1", "group/deep/d2"] {
             std.sys.Fs.make_dir_all("/p/$repo/.git")?

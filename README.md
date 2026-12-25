@@ -8,7 +8,9 @@ Every opencode or Claude Code session is an employee at its project's desk. Work
 
 Each folder of repositories is its own office, with its own walls, sign and door. A repository that holds others gets one too.
 
-![The plan: every office at once](docs/campus.png)
+`,` pulls the camera back to a map of all the offices, joined by corridors. Walk to the next office through the door on the left wall or the open side on the right: click its sign, or keep pressing an arrow.
+
+![The map: every office on one floor](docs/campus.png)
 
 ## Worlds
 
@@ -46,7 +48,7 @@ A project keeps its desk while something happens there: a git commit or checkout
 |---|---|
 | click, `1`-`9`, arrows | pick a project; arrows also walk into the next office |
 | `PageUp` / `PageDown` | previous / next office |
-| `o` | plan of all offices |
+| `,` or `o` | map of all offices |
 | `Space` | next agent waiting for you, in any office |
 | `f` / `h` | fire the selected project / former staff |
 | `Tab` | next agent |

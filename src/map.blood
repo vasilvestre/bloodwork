@@ -1,0 +1,201 @@
+namespace app
+
+// The map: every office on one floor, joined by corridors from door to door.
+
+const MAP_GAP: f32 = 110.0
+/// The corridor every door is on, measured from the back wall.
+const DOOR_V: f32 = 98.0
+const DOOR_W: f32 = 24.0
+
+/// Where each office's back corner is on the shared floor, and the size of that floor.
+struct Plan {
+    spots: Vec<(f32, f32)>
+    cols: u64
+    u: f32
+    v: f32
+}
+
+/// World floor to window: scale, then shift.
+@derive(Copy)
+struct Cam {
+    k: f32
+    dx: f32
+    dy: f32
+}
+
+fn plan_with(s: State, cols: u64) -> Plan {
+    let spots: Vec<(f32, f32)> = []
+    let v: f32 = 0.0
+    let deep: f32 = 0.0
+    let wide: f32 = 0.0
+    for i in 0..s.offices.len() {
+        let r = room(s.offices[i].desks.len())
+        let col = i % cols
+        if col == 0u64 && i > 0u64 {
+            v = v + deep + MAP_GAP
+            deep = 0.0
+        }
+        if r.v > deep { deep = r.v }
+        let u = col.to_f32() * (r.u + MAP_GAP)
+        if u + r.u > wide { wide = u + r.u }
+        spots.push((u, v))
+    }
+    Plan { spots, cols, u: wide, v: v + deep }
+}
+
+fn plan_room(p: Plan) -> Room {
+    Room { u: p.u, v: p.v, ox: p.v + SIGN_W + MAP_GAP, oy: WALL_H + 6.0 }
+}
+
+fn plan_fit(p: Plan, w: f32, h: f32) -> Cam {
+    let (sw, sh) = (p.u + p.v + SIGN_W + MAP_GAP, WALL_H + 6.0 + (p.u + p.v) * 0.5 + 40.0)
+    let k = if w / sw < h / sh { w / sw } else { h / sh }
+    let k = if k > 1.0 { 1.0 } else { k }
+    Cam { k, dx: (w - sw * k) * 0.5, dy: (h - sh * k) * 0.5 }
+}
+
+/// The number of columns that shows the offices largest.
+fn plan_of(s: State, w: f32, h: f32) -> Plan {
+    let best = plan_with(s, 1u64)
+    for cols in 2..s.offices.len() + 1u64 {
+        let p = plan_with(s, cols)
+        if plan_fit(p, w, h).k > plan_fit(best, w, h).k { best = p }
+    }
+    best
+}
+
+/// Shift of office `i`'s own mesh on the map.
+fn plan_shift(s: State, p: Plan, i: u64) -> (f32, f32) {
+    let r = room(s.offices[i].desks.len())
+    let (x, y) = project_uv(plan_room(p), p.spots[i].0, p.spots[i].1, 0.0)
+    (x - r.ox, y - r.oy)
+}
+
+/// The camera between the office you are in (0) and the whole map (1).
+fn plan_cam(s: State, p: Plan, w: f32, h: f32, near: Fit, zoom: f32) -> Cam {
+    let far = plan_fit(p, w, h)
+    let (x, y) = plan_shift(s, p, office_index(s))
+    let (dx, dy) = (near.dx - x * near.k, near.dy - y * near.k)
+    Cam { k: near.k + (far.k - near.k) * zoom, dx: dx + (far.dx - dx) * zoom, dy: dy + (far.dy - dy) * zoom }
+}
+
+/// All the offices and corridors, seen by `cam`.
+fn map_mesh(s: State, p: Plan, cam: Cam) -> Vec<ui.engine.TriInst> {
+    let floor = if s.dark { hex(0x34384Fu32) } else { hex(0xD8D3C8u32) }
+    let runner = if s.dark { hex(0x8C6A2Bu32) } else { hex(0xE8B95Au32) }
+    let out: Vec<ui.engine.TriInst> = []
+    let n = s.offices.len()
+    let q = Pen { r: plan_room(p), out: [], dark: s.dark }
+    // The hall that joins the rows.
+    if n > p.cols {
+        let last = p.spots[(n - 1u64) / p.cols * p.cols].1
+        q.block(0.0 - MAP_GAP + 20.0, DOOR_V, 34.0, last + DOOR_W, 0.0 - SLAB_H, SLAB_H, floor)
+        q.flat(0.0 - MAP_GAP + 33.0, DOOR_V + 6.0, 8.0, last + 12.0, 0.0, runner)
+    }
+    for i in 0..n {
+        let (u, v) = p.spots[i]
+        if i % p.cols > 0u64 || n > p.cols {
+            let long = if i % p.cols > 0u64 { MAP_GAP } else { MAP_GAP - 54.0 }
+            q.block(u - long, v + DOOR_V, long, DOOR_W, 0.0 - SLAB_H, SLAB_H, floor)
+            q.flat(u - long, v + DOOR_V + 8.0, long, 8.0, 0.0, runner)
+        }
+        for tri in move_mesh(q.out, cam.k, cam.dx, cam.dy) { out.push(tri) }
+        q.out = []
+        let (x, y) = plan_shift(s, p, i)
+        for tri in move_mesh(quiet_mesh(s, i), cam.k, cam.dx + x * cam.k, cam.dy + y * cam.k) { out.push(tri) }
+    }
+    out
+}
+
+/// The whole company on one floor. A click walks in.
+fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32) {
+    let look = frame(s.dark)
+    let n = s.offices.len()
+    let top = HUD_H + 6.0
+    let plan = plan_of(s, w, h - top)
+    let near = fit_scene(s.projects.len(), v.width(), v.height())
+    let cam = plan_cam(s, plan, w, h - top, near, zoom)
+    let here = office_index(s)
+    let font = ui.Font { scale: 0.85, face: ui.FACE_SEMIBOLD, ..ui.Font.body() }
+    let ghost = v.style(ui.Style {})
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h), style: clip }) { mut v =>
+        v.tris(map_mesh(s, plan, Cam { dy: cam.dy + top * zoom, ..cam }))
+        for i in 0..n {
+            if zoom < 0.98 { break }
+            let o = s.offices[i].clone()
+            let r = room(o.desks.len())
+            let (sx, sy) = plan_shift(s, plan, i)
+            let (x, y) = project_uv(r, r.u * 0.5, r.v * 0.5, 0.0)
+            let (x, y) = ((x + sx) * cam.k + cam.dx, (y + sy) * cam.k + cam.dy + top)
+            // The largest upright box inside the floor's diamond.
+            let (bw, bh) = ((r.u + r.v) * 0.5 * cam.k, (r.u + r.v) * 0.25 * cam.k)
+            v.col("office_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x - bw * 0.5, top: y - bh * 0.5, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.col("office_$i", ui.Box { w: .Fixed(bw), h: .Fixed(bh), justify: .Center, align: .Center, style: ghost }) { mut v =>
+                    v.on_click(.EnterOffice { index: i })
+                    let picked = i == here
+                    let tag = v.style(ui.Style { bg: .Some(if picked { palette(s.dark).accent } else { look.bg }), border_w: 2.0, border: .Some(if picked { hex(0xFFD98Au32) } else { look.edge }), corners: .Sharp, color: .Some(if picked { hex(0x20222Du32) } else { look.text }), font })
+                    let text = fit_text(mut v, "${o.label}  ${o.desks.len()}", font, 130.0)
+                    let tw = v.measure_text(text, font) + 16.0 + if o.waiting > 0u64 { 21.0 } else { 0.0 }
+                    v.row("tag", ui.Box { w: .Fixed(tw), h: .Fixed(22.0), gap: 6.0, align: .Center, justify: .Center, style: tag }) { mut v =>
+                        v.text("name", text, tag)
+                        if o.waiting > 0u64 { draw_badge(mut v, o.waiting) }
+                    }
+                }
+            }
+        }
+        draw_hud(s, mut v, w)
+        let hidden = former_staff(s).len()
+        if hidden > 0u64 {
+            let text = "$hidden inactive, hidden"
+            let tag = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), hover_border: .Some(look.quiet), corners: .Sharp, color: .Some(look.text), font })
+            v.row("hidden", ui.Box { w: .Fixed(v.measure_text(text, font) + 20.0), h: .Fixed(HUD_H), align: .Center, justify: .Center, style: tag }) { mut v =>
+                v.on_click(.Turn { page: .Archive })
+                v.text("name", text, tag)
+            }
+        }
+    }
+}
+
+/// Where you come in: by the door from the office before, by the open side from the one after.
+fn enter_slot(s: State) -> (f32, f32) {
+    if s.from_right { (room(s.projects.len()).u - 8.0, ENTER_SLOT.1) } else { ENTER_SLOT }
+}
+
+/// The way on to the next office: a mat and two lit posts on the open side.
+fn paint_exit(mut p: Pen, glow: ui.Color) {
+    p.flat(p.r.u - 26.0, DOOR_V, 26.0, DOOR_W, 0.0, shade(glow, 0.35))
+    p.flat(p.r.u - 24.0, DOOR_V + 3.0, 22.0, DOOR_W - 6.0, 0.0, glow)
+    for v in [DOOR_V - 4.0, DOOR_V + DOOR_W] {
+        p.block(p.r.u - 6.0, v, 4.0, 4.0, 0.0, 22.0, hex(0x565B7Cu32))
+        p.block(p.r.u - 6.5, v - 0.5, 5.0, 5.0, 22.0, 4.0, tint(glow, 0.5))
+    }
+}
+
+/// Clickable signs at both doors, with the office behind each.
+fn draw_doors(s: State, mut v: ui.View<Msg>, fit: Fit) {
+    let n = s.offices.len()
+    if n < 2u64 { return }
+    let here = office_index(s)
+    let r = room(s.projects.len())
+    let look = frame(s.dark)
+    let font = ui.Font { scale: 0.75, face: ui.FACE_SEMIBOLD, ..ui.Font.body() }
+    let tag = v.style(ui.Style { bg: .Some(look.bg), border_w: 1.0, border: .Some(look.edge), hover_border: .Some(palette(s.dark).accent), corners: .Sharp, color: .Some(look.text), font })
+    let ghost = v.style(ui.Style {})
+    for right in [false, true] {
+        let to = s.offices[if right { (here + 1u64) % n } else { (here + n - 1u64) % n }].label.clone()
+        let text = fit_text(mut v, if right { "$to >" } else { "< $to" }, font, 84.0)
+        let tw = v.measure_text(text, font) + 10.0
+        let (x, y) = fit.at(r, if right { r.u } else { 0.0 }, 110.0)
+        let bw = if tw > 34.0 { tw } else { 34.0 }
+        let left = if right { x - bw + 14.0 } else { x - bw * 0.5 }
+        let bh: f32 = if right { 17.0 } else { 86.0 * fit.k }
+        let top = if right { y + 4.0 } else { y - bh }
+        v.col("door_at_$right", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("door_$right", ui.Box { w: .Fixed(bw), h: .Fixed(bh), align: .Center, style: ghost }) { mut v =>
+                v.on_click(.StepOffice { right })
+                v.row("tag", ui.Box { w: .Fixed(tw), h: .Fixed(17.0), align: .Center, justify: .Center, style: tag }) { mut v => v.text("name", text, tag) }
+            }
+        }
+    }
+}

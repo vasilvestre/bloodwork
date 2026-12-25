@@ -67,16 +67,16 @@ test "worlds of the multiverse differ from office to office and stay put" {
     let first: Vec<World> = []
     for o in s.offices { first.push(office_world(s, o.path)) }
     assert first[0] != first[1] && first[1] != first[2] && first[0] != first[2]
-    assert world_of(s) == first[0] && next_world(s) == first[1]
+    assert world_of(s) == first[0] && door_world(s, true) == first[1]
     for i in 0..3u64 { assert world_of(office_state(s, i)) == first[i] }
     // Another office closing changes nothing for those that stay.
     arrange(mut s, [])
     assert s.offices.len() == 2u64
     assert office_world(s, "/w/a") == first[0] && office_world(s, "/w/b") == first[1]
     update(mut s, .StepOffice { right: true })
-    assert world_of(s) == first[1] && next_world(s) == first[0]
+    assert world_of(s) == first[1] && door_world(s, true) == first[0]
     s.world = .Paper
-    assert world_of(s) == .Paper && next_world(s) == .Paper
+    assert world_of(s) == .Paper && door_world(s, true) == .Paper
 }
 
 test "worlds draw every room in both themes within budget" {

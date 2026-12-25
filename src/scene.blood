@@ -204,8 +204,9 @@ fn crowd_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>, leav
     let p = Pen { r, out: [], world: world_of(s), dark: s.dark, tick: s.tick }
     paint_shell(mut p, wall_color(s))
     dress_walls(mut p)
-    if s.offices.len() > 1u64 { if s.world == .Multiverse { paint_portal(mut p, next_world(s)) } else { paint_door(mut p) } }
+    if s.offices.len() > 1u64 { if s.world == .Multiverse { paint_portal(mut p, door_world(s, false)) } else { paint_door(mut p) } }
     paint_floor(mut p, s, sel)
+    if s.offices.len() > 1u64 { paint_exit(mut p, skin_of(door_world(s, true), s.dark).rug_edge) }
 
     let props: Vec<Placed> = []
     for i in 0..s.projects.len() {

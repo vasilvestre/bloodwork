@@ -390,7 +390,7 @@ const PERM_CUT: str = "too much to show: n reject | allow in its terminal"
 
 /// Firing is explained on the line above it.
 fn office_help(s: State) -> str {
-    if s.offices.len() > 1u64 { return "arrows walk  |  o offices  |  w worlds  |  h former staff  |  Space waiting  |  q quit" }
+    if s.offices.len() > 1u64 { return "arrows walk  |  , map  |  w worlds  |  h former staff  |  Space waiting  |  q quit" }
     "arrows walk  |  Enter open  |  w worlds  |  h former staff  |  t theme  |  q quit"
 }
 
@@ -485,6 +485,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
     v.col("root", ui.Box { h: .Fill, gap: GAP, style: root }) { mut v =>
         let wide = v.width() - 2.0 * ROOT_PAD
         let space = v.height() - 2.0 * ROOT_PAD - GAP - FOOTER_H
+        // Opening the map pulls the camera back; walking in brings it down again.
+        let pull = ui.motion.Spring { duration: 0.6, bounce: 0.0 }
+        let zoom = v.spring("zoom", if s.page is .Campus { 1.0 } else { 0.0 }, ui.motion.Token { enter: pull, exit: pull })
         if s.page is .Archive {
             draw_archive(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter or click hires back  |  h or Esc returns to the office")
@@ -494,8 +497,8 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         } else if s.projects.is_empty() {
             v.text("empty", empty_text(s), text)
         } else if s.page is .Campus {
-            draw_campus(s, mut v, wide, space)
-            draw_note(s, mut v, "arrows pick  |  Enter or click walks in  |  o or Esc returns to the office")
+            draw_campus(s, mut v, wide, space, zoom)
+            draw_note(s, mut v, "arrows pick  |  click walks in  |  h hidden projects  |  , or Esc zooms back in to the office")
         } else {
             let r = room(s.projects.len())
             let fit = fit_scene(s.projects.len(), v.width(), v.height())
@@ -505,17 +508,21 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             let glide = ui.motion.Spring { duration: 0.5, bounce: 0.0 }
             let cam = v.spring("camera", here.to_f32(), ui.motion.Token { enter: glide, exit: glide })
             let away = here.to_f32() - cam
-            let sliding = away.abs() > 0.004
+            let zooming = zoom > 0.01 && !s.offices.is_empty()
+            let sliding = away.abs() > 0.004 || zooming
             let stride_w = fit.w + 40.0
-            let you = walk_to(mut v, if here == 0u64 { "walker" } else { "walker_$here" }, if s.entering { ENTER_SLOT } else { you_target(sel) })
+            let you = walk_to(mut v, if here == 0u64 { "walker" } else { "walker_$here" }, if s.entering { enter_slot(s) } else { you_target(sel) })
             let agents: Vec<(f32, f32)> = []
             for i in 0..s.sessions.len() {
                 let key = npc_key(s.sessions[i].agent, s.sessions[i].id)
                 agents.push(walk_to(mut v, "npc_$key", agent_target(s, i)))
             }
             let mesh = crowd_mesh(s, sel, you, agents, walk_leaver(s, mut v))
-            if sliding || fit.k < 1.0 || fit.dx > 0.0 || fit.dy > 0.0 { mesh = move_mesh(mesh, fit.k, fit.dx + away * stride_w, fit.dy) }
-            if sliding {
+            if zooming {
+                let plan = plan_of(s, wide, space)
+                mesh = map_mesh(s, plan, plan_cam(s, plan, wide, space, fit, zoom))
+            } else if sliding || fit.k < 1.0 || fit.dx > 0.0 || fit.dy > 0.0 { mesh = move_mesh(mesh, fit.k, fit.dx + away * stride_w, fit.dy) }
+            if sliding && !zooming {
                 for i in 0..s.offices.len() {
                     let off = i.to_f32() - cam
                     if i == here || off.abs() >= 1.0 { continue }
@@ -528,6 +535,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 v.tris(mesh)
                 draw_hud(s, mut v, fit.w)
                 draw_tabs(s, mut v, fit.w, fit.h)
+                if !sliding { draw_doors(s, mut v, fit) }
                 for i in 0..s.projects.len() {
                     if sliding { break }
                     let (cu, cv) = cell_uv(i)
@@ -564,6 +572,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 'w' }, ui.Mods {}, .Turn { page: .Worlds })
         v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods {}, .Quit)
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods {}, .Turn { page: .Campus })
+        v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods {}, .Turn { page: .Campus })
         v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
         v.key(ui.KeyIn.Space, ui.Mods {}, .NextWaiting)
         v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })

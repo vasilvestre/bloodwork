@@ -1,6 +1,6 @@
 namespace app
 
-// Who works here: finds the repositories, groups them into offices, and lets idle ones go.
+// Who works here: finds the repositories, groups them int, map, and lets idle ones go.
 
 const DAY: i64 = 86_400
 const IDLE_DAYS: i64 = 7
@@ -388,9 +388,11 @@ fn may_leave(mut s: State) -> bool {
 /// Moves you to office `index`, in front of desk `desk` or the last one before it.
 fn enter_office(mut s: State, index: u64, desk: u64) {
     if index >= s.offices.len() { return }
+    let at = office_index(s)
     if s.offices[index].path != s.office {
         s.office = s.offices[index].path.clone()
         s.entering = true
+        s.from_right = office_index(s) < at
         drop_focus(mut s)
     }
     s.projects = []
@@ -405,6 +407,7 @@ fn step_office(mut s: State, right: bool) {
     if n < 2u64 { return }
     let at = office_index(s)
     if right { enter_office(mut s, (at + 1u64) % n, 0u64) } else { enter_office(mut s, (at + n - 1u64) % n, COLS - 1u64) }
+    s.from_right = !right
 }
 
 /// Walks to the next project with a waiting agent, whatever its office.

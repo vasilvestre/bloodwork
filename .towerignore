@@ -1,0 +1,19 @@
+# Tower index ignore: authoritative, independent of .gitignore.
+# Same syntax as .gitignore. Negate with ! to re-include a path.
+
+# Tooling state, build cache and fetched packages
+.git/
+.tower/
+.blood/
+.agents/scratch/
+
+# Generated or binary
+package.lock
+*.png
+
+# Secrets (must never be fed to the agent/LLM)
+.env
+.env.*
+*.key
+*.pem
+secrets/

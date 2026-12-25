@@ -17,7 +17,7 @@ fn wall_color(s: State) -> ui.Color {
     }
     let world = world_of(s)
     if world == .Office { return own }
-    // A hint of the office's colour keeps two offices of one world apart.
+    // A hint of the office's colour keeps tw, map of one world apart.
     ui.Color.mix_srgb(skin_of(world, s.dark).wall, own, if s.world == .Multiverse { 0.0 } else { 0.18 })
 }
 
@@ -83,62 +83,6 @@ fn quiet_mesh(s: State, index: u64) -> Vec<ui.engine.TriInst> {
     let agents: Vec<(f32, f32)> = []
     for i in 0..there.sessions.len() { agents.push(agent_target(there, i)) }
     office_mesh(there, AWAY, ENTER_SLOT, agents)
-}
-
-/// Columns and rows that show `n` offices largest in a `w` by `h` space.
-fn campus_grid(n: u64, w: f32, h: f32) -> (u64, u64) {
-    let best = (1u64, n)
-    let best_side: f32 = 0.0
-    for cols in 1..n + 1u64 {
-        let rows = (n + cols - 1u64) / cols
-        let cw = w / cols.to_f32()
-        let ch = h / rows.to_f32() * 1.6
-        let side = if cw < ch { cw } else { ch }
-        if side > best_side {
-            best = (cols, rows)
-            best_side = side
-        }
-    }
-    best
-}
-
-/// Plan of all the offices. A click walks in.
-fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
-    let look = frame(s.dark)
-    let n = s.offices.len()
-    let (cols, rows) = campus_grid(n, w, h - HUD_H)
-    let cw = w / cols.to_f32()
-    let ch = (h - HUD_H - 6.0) / rows.to_f32()
-    let here = office_index(s)
-    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
-    let small = ui.Font { scale: 0.85, ..ui.Font.body() }
-    let strong = v.style(ui.Style { color: .Some(look.text), font })
-    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
-    v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        for i in 0..n {
-            let o = s.offices[i].clone()
-            let (sw, sh) = scene_size(o.desks.len())
-            let kw = (cw - 24.0) / sw
-            let kh = (ch - 46.0) / sh
-            let k = if kw < kh { kw } else { kh }
-            let x = (i % cols).to_f32() * cw
-            let y = HUD_H + 6.0 + (i / cols).to_f32() * ch
-            let card = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(if i == here { palette(s.dark).accent } else { look.edge }), hover_border: .Some(if i == here { palette(s.dark).accent } else { look.quiet }), corners: .Sharp, clip_children: true })
-            v.col("office_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x + 4.0, top: y + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.stack("office_$i", ui.Box { w: .Fixed(cw - 8.0), h: .Fixed(ch - 8.0), style: card }) { mut v =>
-                    v.on_click(.EnterOffice { index: i })
-                    v.tris(move_mesh(quiet_mesh(s, i), k, (cw - 8.0 - sw * k) * 0.5, 30.0 + (ch - 46.0 - sh * k) * 0.5))
-                    v.row("title", ui.Box { w: .Fixed(cw - 12.0), h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 10.0, top: 4.0, right: 8.0, bottom: 0.0 } }) { mut v =>
-                        v.text("name", fit_text(mut v, o.label, font, (cw - 40.0) * 0.55), strong)
-                        let desks = o.desks.len()
-                        v.text("desks", "${desks} ${if desks == 1u64 { "desk" } else { "desks" }}, ${o.working} working", quiet)
-                        if o.waiting > 0u64 { draw_badge(mut v, o.waiting) }
-                    }
-                }
-            }
-        }
-        draw_hud(s, mut v, w)
-    }
 }
 
 /// First archive line on the page that holds the cursor.

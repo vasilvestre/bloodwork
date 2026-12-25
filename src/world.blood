@@ -80,9 +80,10 @@ fn office_world(s: State, path: str) -> World {
 }
 
 /// The world behind the door.
-fn next_world(s: State) -> World {
+fn door_world(s: State, right: bool) -> World {
     if s.offices.is_empty() { return s.world }
-    office_world(s, s.offices[(office_index(s) + 1u64) % s.offices.len()].path)
+    let n = s.offices.len()
+    office_world(s, s.offices[(office_index(s) + if right { 1u64 } else { n - 1u64 }) % n].path)
 }
 
 fn skin_of(world: World, dark: bool) -> Skin {
