@@ -96,8 +96,9 @@ fn speech_line(sess: Session) -> str {
 
 fn reply_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
-        .Key { key: .Char { ch: 'o' }, repeat } if e.mods.ctrl => if repeat { .Take } else { .Send(.Attach) }
-        .Key { key: .Char { ch: 'v' }, repeat } if e.mods.ctrl => if repeat { .Take } else { .Send(.Paste) }
+        // The window reports Ctrl as `cmd` on Linux, and Super as `ctrl`.
+        .Key { key: .Char { ch: 'o' }, repeat } if e.mods.cmd => if repeat { .Take } else { .Send(.Attach) }
+        .Key { key: .Char { ch: 'v' }, repeat } if e.mods.cmd => if repeat { .Take } else { .Send(.Paste) }
         // Ctrl, Alt and Super chords carry a letter too, but type nothing.
         .Key { key: .Char { .. }, .. } if e.mods.ctrl || e.mods.opt || e.mods.cmd => .Pass
         .Key { key, repeat } => {
