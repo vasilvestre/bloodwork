@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.22
+  BLOOD_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+  WGPU_VERSION: v29.0.1.1
+  WGPU_SHA256: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tests that run the window loop need the renderer and a Vulkan driver, but no screen.
+      # mesa-vulkan-drivers brings one that runs on the CPU.
+      - name: Install the system packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends clang-19 mesa-vulkan-drivers libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          # The layout of Blood's own installer.
+          dir=$HOME/.blood/toolchains/v$BLOOD_VERSION
+          mkdir -p "$dir" "$HOME/.blood/bin"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$dir"
+          ln -s "toolchains/v$BLOOD_VERSION" "$HOME/.blood/default"
+          ln -s ../default/blood "$HOME/.blood/bin/blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_CC=$GITHUB_WORKSPACE/scripts/blood-cc.sh" >> "$GITHUB_ENV"
+
+      - name: Install wgpu-native
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_VERSION/wgpu-linux-x86_64-release.zip"
+          echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/webgpu" /usr/local/include/
+          sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+          sudo ldconfig
+
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      - run: blood test
