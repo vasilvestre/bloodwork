@@ -6,25 +6,74 @@ const ROOT_FILE: str = ".config/work-os/root"
 const THEME_FILE: str = ".config/work-os/theme"
 const REST_FILE: str = ".config/work-os/idle-hours"
 const SETTINGS: u64 = 6
-/// Where people keep their repositories. Only those that exist are offered.
-const ROOTS: [str; 12] = ["projects", "Projects", "code", "Code", "dev", "src", "work", "repos", "git", "workspace", "Developer", "Documents"]
+const FOLDER_ROWS: u64 = 12
 /// 0 is never, the longest.
 const REST_CHOICES: [i64; 7] = [1, 4, 12, 24, 72, 168, 0]
 const IDLE_CHOICES: [i64; 6] = [1, 3, 7, 14, 30, 90]
 
-/// The folder that is searched for repositories, relative to the home folder.
-fn root_of(home: str) -> str needs { std.sys.Fs } {
-    let text = read_file(std.path.join(home, ROOT_FILE)).trim()
-    if text.is_empty() { "projects" } else { text }
+/// The folders searched for repositories, one per line in the file. Relative ones start at the home folder.
+fn roots_of(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for raw in read_file(std.path.join(home, ROOT_FILE)).lines() {
+        let line = raw.trim()
+        let line = if line.starts_with("~/") { line[2..].clone() } else { line }
+        let line = trim_slash(line)
+        if !line.is_empty() && !out.contains(line) { out.push(line.clone()) }
+    }
+    if out.is_empty() { out.push("projects") }
+    out
 }
 
-fn root_choices(home: str) -> Vec<str> needs { std.sys.Fs } {
-    let own = root_of(home)
-    let out: Vec<str> = [own.clone()]
-    for name in ROOTS {
-        if name != own && changed_at(std.path.join(home, name)) > 0 { out.push(name.clone()) }
+fn root_path(home: str, root: str) -> str {
+    if root.starts_with("/") { root.clone() } else { std.path.join(home, root) }
+}
+
+fn root_label(root: str) -> str {
+    if root.starts_with("/") { root.clone() } else { "~/$root" }
+}
+
+fn roots_text(roots: Vec<str>) -> str {
+    let names: Vec<str> = []
+    for r in roots { names.push(root_label(r)) }
+    std.text.join(names, ", ")
+}
+
+fn repo_count(dir: str) -> u64 needs { std.sys.Fs } {
+    if is_repo(dir) { 1u64 } else { nested_repos(dir, 3u64).len() }
+}
+
+/// The chosen folders, then the others of the home folder that hold repositories, fullest first.
+fn find_roots(home: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
+    let out: Vec<(str, u64)> = []
+    let own = roots_of(home)
+    for r in own { out.push((r.clone(), repo_count(root_path(home, r)))) }
+    let more: Vec<(str, u64)> = []
+    for name in subdirs(home) {
+        if own.contains(name) { continue }
+        let n = repo_count(std.path.join(home, name))
+        if n > 0u64 { more.push((name.clone(), n)) }
     }
+    more.sort_by_key({ m => 0 - m.1.to_i64() })
+    for m in more { out.push((m.0.clone(), m.1)) }
     out
+}
+
+/// At least one folder stays chosen.
+fn pick_root(mut s: State, index: u64) {
+    if index >= s.found.len() { return }
+    s.cursor = index
+    let name = s.found[index].0.clone()
+    if !s.roots.contains(name) {
+        s.roots.push(name)
+        return
+    }
+    if s.roots.len() < 2u64 {
+        s.status = "Keep at least one folder."
+        return
+    }
+    let left: Vec<str> = []
+    for r in s.roots { if r != name { left.push(r.clone()) } }
+    s.roots = left
 }
 
 /// Nothing says yet where the projects are.
@@ -47,11 +96,8 @@ fn rest_text(hours: i64) -> str {
 fn adjust(mut s: State, row: u64, right: bool) {
     s.cursor = row
     if row == 0u64 {
-        let n = s.roots.len()
-        if n == 0u64 { return }
-        let at = 0u64
-        for i in 0..n { if s.roots[i] == s.root { at = i } }
-        s.root = s.roots[if right { (at + 1u64) % n } else { (at + n - 1u64) % n }].clone()
+        s.page = .Folders
+        s.cursor = 0u64
     } else if row == 1u64 {
         let next = s.idle_days
         if right {
@@ -79,7 +125,7 @@ fn save_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     let saved = try {
         std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
-        if !s.root.is_empty() { std.sys.write_text(std.path.join(home, ROOT_FILE), s.root)? }
+        if !s.roots.is_empty() { std.sys.write_text(std.path.join(home, ROOT_FILE), std.text.join(s.roots, "\n"))? }
         std.sys.write_text(std.path.join(home, IDLE_FILE), "${s.idle_days}")?
         std.sys.write_text(std.path.join(home, REST_FILE), "${s.rest_hours}")?
         std.sys.write_text(std.path.join(home, THEME_FILE), if s.dark { "dark" } else { "light" })?
@@ -96,10 +142,10 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp })
     let strong = v.style(ui.Style { color: .Some(look.text), font })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
-    let names: [str; 6] = ["Projects folder", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music"]
-    let about: [str; 6] = ["Each folder of repositories in it becomes an office.", "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
+    let names: [str; 6] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music"]
+    let about: [str; 6] = ["Where to look for repositories.", "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
     let day = if s.idle_days == 1 { "day" } else { "days" }
-    let values: Vec<str> = ["~/${s.root}", "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
+    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
     let inner = w - 48.0
     v.col("settings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
         v.text("title", if s.welcome { "Welcome to Work OS" } else { "Settings" }, strong)
@@ -113,10 +159,47 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
                     v.text("name", names[i], strong)
                     v.text("about", about[i], quiet)
                 }
-                v.text("value", "<  ${values[i]}  >", strong)
+                v.text("value", if i == 0u64 { "${values[i]}  >" } else { "<  ${values[i]}  >" }, strong)
             }
         }
         v.text("keys", ", map  |  arrows walk  |  Space next waiting agent  |  f hide a project, h bring it back  |  w worlds  |  m music", quiet)
         v.text("list", "To choose projects one by one, list them as name=/path in ~/$CONFIG.", quiet)
+    }
+}
+
+fn draw_folders(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let accent = palette(s.dark).accent
+    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.85, ..ui.Font.body() }
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true })
+    let strong = v.style(ui.Style { color: .Some(look.text), font })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let col_w = (w - 48.0) / 2.0
+    let row_h = (h - 74.0) / FOLDER_ROWS.to_f32()
+    let page = s.cursor / (FOLDER_ROWS * 2u64) * (FOLDER_ROWS * 2u64)
+    v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h), style: panel }) { mut v =>
+        v.col("title", ui.Box { w: .Fixed(w), h: .Fixed(60.0), gap: 4.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+            v.text("name", "Projects folders", strong)
+            v.text("about", "Folders of your home that hold git repositories. Each one is searched a few levels deep.", quiet)
+        }
+        for at in 0..FOLDER_ROWS * 2u64 {
+            let i = page + at
+            if i >= s.found.len() { break }
+            let picked = i == s.cursor
+            let on = s.roots.contains(s.found[i].0)
+            let line = v.style(ui.Style { bg: .Some(if picked { look.lit } else { look.bg }), border_w: 2.0, border: .Some(if picked { accent } else { look.bg }), hover_border: .Some(accent), corners: .Sharp })
+            let box = v.style(ui.Style { bg: .Some(if on { accent } else { look.bg }), border_w: 2.0, border: .Some(if on { accent } else { look.quiet }), corners: .Sharp })
+            let pad = ui.Insets { left: 24.0 + (at / FOLDER_ROWS).to_f32() * col_w, top: 64.0 + (at % FOLDER_ROWS).to_f32() * row_h, right: 0.0, bottom: 0.0 }
+            v.col("root_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad }) { mut v =>
+                v.row("root_$i", ui.Box { w: .Fixed(col_w - 8.0), h: .Fixed(row_h - 3.0), gap: 10.0, align: .Center, pad: ui.Insets { left: 10.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: line }) { mut v =>
+                    v.on_click(.PickRoot { index: i })
+                    v.rect("box", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: box })
+                    let n = s.found[i].1
+                    v.text("name", fit_text(mut v, root_label(s.found[i].0), font, col_w - 150.0), strong)
+                    v.text("count", if n == 1u64 { "1 repository" } else { "$n repositories" }, quiet)
+                }
+            }
+        }
     }
 }

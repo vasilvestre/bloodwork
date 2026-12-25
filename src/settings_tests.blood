@@ -1,9 +1,17 @@
 namespace app
 
 test "settings change with the arrows and Escape never quits" {
-    let s = State { projects: [], roots: ["projects", "dev"], root: "projects", page: .Settings }
+    let s = State { projects: [], roots: ["projects"], found: [("projects", 9u64), ("dev", 2u64)], page: .Settings }
     update(mut s, .Move { cols: 1, rows: 0 })
-    assert s.root == "dev"
+    assert s.page == .Folders
+    update(mut s, .PickRoot { index: 0u64 })
+    assert s.roots.len() == 1u64 && s.status.contains("at least one")
+    update(mut s, .Move { cols: 0, rows: 1 })
+    update(mut s, .PickRoot { index: s.cursor })
+    assert s.roots.len() == 2u64 && s.roots[1] == "dev"
+    update(mut s, .PickRoot { index: 0u64 })
+    assert s.roots.len() == 1u64 && s.roots[0] == "dev"
+    update(mut s, .Turn { page: .Settings })
     update(mut s, .Move { cols: 0, rows: 1 })
     update(mut s, .Move { cols: 1, rows: 0 })
     assert s.idle_days == 14
@@ -38,4 +46,19 @@ test "settings hide long idle sessions but never one that needs you" {
     arrange(mut s, crew)
     assert s.sessions.len() == 5u64
     assert rest_text(0) == "Never" && rest_text(4) == "4 hours" && rest_text(24) == "1 day" && rest_text(72) == "3 days"
+}
+
+test "settings search several folders, each project once" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/h")
+        for dir in ["/h/projects/api/.git", "/h/dev/web/.git", "/h/dev/tools/cli/.git", "/h/solo/.git", "/h/music/live", "/h/.config/work-os"] { std.sys.Fs.make_dir_all(dir)? }
+        assert roots_text(roots_of("/h")) == "~/projects"
+        let names: Vec<str> = []
+        for f in find_roots("/h") { names.push(f.0.clone()) }
+        assert std.text.join(names, " ") == "projects dev solo"
+        std.sys.write_text("/h/.config/work-os/root", "projects\n~/dev/\n/h/dev\nsolo\ngone\n")?
+        let (got, problem) = load_projects()
+        assert problem.is_empty() && got.len() == 4u64
+        assert got.any({ p => p.path == "/h/solo" && p.office == "/h" })
+    }
 }

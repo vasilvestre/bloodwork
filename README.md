@@ -34,7 +34,7 @@ blood run app.main
 blood test
 ```
 
-Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, Work OS looks for repositories in `~/projects`, a few folders deep. The first launch lets you pick another folder, and `Esc` opens these settings again.
+Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, Work OS looks for repositories in `~/projects`, a few folders deep. The first launch finds the folders of your home that hold repositories and lets you tick several. `Esc` opens these settings again. Folders elsewhere go in `~/.config/work-os/root`, one path per line.
 
 ## Hiring and firing
 

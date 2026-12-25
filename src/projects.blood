@@ -28,16 +28,30 @@ pub fn parse_projects(text: str) -> Vec<Project> {
     out
 }
 
-/// Survey `~/projects`, refusing when it cannot be read.
+/// Survey the chosen folders. One that cannot be read is skipped, unless they all are.
 fn scan_projects(home: str) -> Vec<Project> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir = std.path.join(home, root_of(home))
-    let _ = std.sys.Fs.list(dir)?
     let out: Vec<Project> = []
-    survey(dir, mut out)
+    let roots = roots_of(home)
+    let readable = false
+    for root in roots {
+        let dir = root_path(home, root)
+        let listed = try { Option.Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
+        if listed is .None { continue }
+        readable = true
+        let part: Vec<Project> = []
+        if is_repo(dir) {
+            part.push(Project { name: leaf(dir), path: dir.clone(), office: parent_dir(dir), seen: git_seen(dir) })
+        } else {
+            survey(dir, mut part)
+        }
+        // One chosen folder can be inside another.
+        for p in part { if !out.any({ q => q.path == p.path }) { out.push(p.clone()) } }
+    }
+    if !readable { let _ = std.sys.Fs.list(root_path(home, roots[0]))? }
     out
 }
 
-/// Load the config file if it exists, else scan `~/projects`. When the list is empty, the text says why.
+/// Load the config file if it exists, else scan the chosen folders. When the list is empty, the text says why.
 pub fn load_projects() -> (Vec<Project>, str) needs { std.sys.Fs, std.sys.Env } {
     let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return ([], "HOME is not set.") }
     projects_of(home)
@@ -50,8 +64,8 @@ fn projects_of(home: str) -> (Vec<Project>, str) needs { std.sys.Fs } {
     let .Some(exists) = found else { return ([], unreadable) }
     if !exists {
         let scanned = try { Option.Some(scan_projects(home)?) } catch { std.sys.IoError { .. } => .None }
-        let .Some(projects) = scanned else { return ([], "~/$CONFIG does not exist and ~/projects could not be read.") }
-        let problem = if projects.is_empty() { "~/$CONFIG does not exist and ~/projects has no folders." } else { "" }
+        let .Some(projects) = scanned else { return ([], "~/$CONFIG does not exist and ${roots_text(roots_of(home))} could not be read.") }
+        let problem = if projects.is_empty() { "~/$CONFIG does not exist and ${roots_text(roots_of(home))} has no folders." } else { "" }
         return (projects, problem)
     }
     let text = try { Option.Some(std.sys.Fs.read_text(config)?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }

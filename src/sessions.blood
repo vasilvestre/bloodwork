@@ -582,13 +582,13 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
         let done = false
         let projects = start.clone()
         let round = 0u64
-        let root = root_of(home)
+        let roots = roots_of(home)
         let last: Vec<Session> = []
         while !done && !std.tasks.scope_token().is_cancelled() {
             let now = std.time.wall_ns() / 1_000_000_000
-            let asked = root_of(home)
-            if round % SURVEY_ROUNDS == 0u64 || asked != root {
-                root = asked
+            let asked = roots_of(home)
+            if round % SURVEY_ROUNDS == 0u64 || asked != roots {
+                roots = asked
                 let fresh = take_roll(home)
                 // An unreadable disk is not a reason to fire everyone.
                 if !fresh.is_empty() {

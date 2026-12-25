@@ -494,6 +494,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         } else if s.page is .Worlds {
             draw_worlds(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter, click or 1-8 puts it on  |  w or Esc returns to the office")
+        } else if s.page is .Folders {
+            draw_folders(s, mut v, wide, space)
+            draw_note(s, mut v, "arrows pick  |  Enter or click ticks  |  Esc returns to the settings")
         } else if s.page is .Settings {
             draw_settings(s, mut v, wide, space)
             draw_note(s, mut v, "up and down pick  |  left and right change  |  Enter or Esc saves and opens the office  |  q quit")
@@ -588,6 +591,11 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         if s.page is .Campus {
             v.key(ui.KeyIn.Enter, ui.Mods {}, .EnterOffice { index: office_index(s) })
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+            return
+        }
+        if s.page is .Folders {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .PickRoot { index: s.cursor })
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Settings })
             return
         }
         if s.page is .Settings {
