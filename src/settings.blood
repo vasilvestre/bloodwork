@@ -134,6 +134,22 @@ fn save_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     if !saved { s.status = "could not save the settings in ~/.config/work-os" }
 }
 
+/// `t` works on every page, so it is saved on its own.
+fn save_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let saved = try {
+        std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
+        std.sys.write_text(std.path.join(home, THEME_FILE), if s.dark { "dark" } else { "light" })?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !saved { s.status = "could not write ~/$THEME_FILE: this lasts until you quit" }
+}
+
+/// Projects listed by hand replace the search, so the folders have no effect.
+fn folders_about(s: State) -> str {
+    if s.roster.any({ p => p.pinned }) { "Not used: ~/$CONFIG lists your projects." } else { "Where to look for repositories." }
+}
+
 fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let look = frame(s.dark)
     let accent = palette(s.dark).accent
@@ -143,7 +159,7 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let strong = v.style(ui.Style { color: .Some(look.text), font })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
     let names: [str; 6] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music"]
-    let about: [str; 6] = ["Where to look for repositories.", "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
+    let about: [str; 6] = [folders_about(s), "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
     let day = if s.idle_days == 1 { "day" } else { "days" }
     let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
     let inner = w - 48.0

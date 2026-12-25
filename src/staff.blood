@@ -436,7 +436,7 @@ fn next_waiting(mut s: State) {
             }
         }
         if best is .Some(desk) {
-            s.page = .Office
+            s.page = ground(s)
             if o != at || desk != s.selected { drop_focus(mut s) }
             enter_office(mut s, o, desk)
             return
@@ -499,7 +499,7 @@ fn hire(mut s: State, index: u64) -> bool {
     for o in 0..s.offices.len() {
         for k in 0..s.offices[o].desks.len() {
             if s.offices[o].desks[k] == index {
-                s.page = .Office
+                s.page = ground(s)
                 enter_office(mut s, o, k)
                 see_off(mut s, p, k, true)
                 s.draft_for = focus_key(s)

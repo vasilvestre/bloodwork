@@ -8,7 +8,7 @@ Every opencode or Claude Code session is an employee at its project's desk. Work
 
 Each folder of repositories is its own office, with its own walls, sign and door. A repository that holds others gets one too.
 
-`,` pulls the camera back to a map of all the offices, joined by corridors. Walk to the next office through the door on the left wall or the open side on the right: click its sign, or keep pressing an arrow.
+Work OS opens on the whole floor: every office, joined by corridors, with the agents at work in each. Click a desk to go there and answer its agent, and click it again, or press `Enter`, to walk in. `Esc` steps back out. Arrows go from desk to desk, and on to the next office.
 
 ![The map: every office on one floor](docs/campus.png)
 
@@ -34,7 +34,7 @@ blood run app.main
 blood test
 ```
 
-Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, Work OS looks for repositories in `~/projects`, a few folders deep. The first launch finds the folders of your home that hold repositories and lets you tick several. `Esc` opens these settings again. Folders elsewhere go in `~/.config/work-os/root`, one path per line.
+Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, Work OS looks for repositories in `~/projects`, a few folders deep. The first launch finds the folders of your home that hold repositories and lets you tick several. `Esc` on the map opens these settings again. Folders elsewhere go in `~/.config/work-os/root`, one path per line.
 
 ## Hiring and firing
 
@@ -46,15 +46,16 @@ A project keeps its desk while something happens there: a git commit or checkout
 
 | Key | Does |
 |---|---|
-| click, `1`-`9`, arrows | pick a project; arrows also walk into the next office |
+| click, arrows | pick a project, in any office |
+| `1`-`9` | pick an office on the map, or a project inside one |
 | `PageUp` / `PageDown` | previous / next office |
-| `,` or `o` | map of all offices |
+| `,` or `o` | the map, or back into the office |
 | `Space` | next agent waiting for you, in any office |
 | `f` / `h` | fire the selected project / former staff |
 | `Tab` | next agent |
-| `Enter` | open the project in `$EDITOR` (or `code`), or send the reply you typed |
+| `Enter` | on the map, walk in; in an office, open the project in `$EDITOR` (or `code`); or send the reply you typed |
 | `y` / `n` | allow once / reject an opencode permission |
-| `Esc` | settings, or back to the office |
+| `Esc` | back to the map, then the settings |
 | `w` / `m` | worlds / music |
 | `t` / `r` / `q` | theme / refresh / quit |
 

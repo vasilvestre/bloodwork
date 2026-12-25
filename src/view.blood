@@ -390,7 +390,8 @@ const PERM_CUT: str = "too much to show: n reject | allow in its terminal"
 
 /// Firing is explained on the line above it.
 fn office_help(s: State) -> str {
-    if s.offices.len() > 1u64 { return "arrows walk  |  , map  |  w worlds  |  h former staff  |  Space waiting  |  q quit" }
+    if s.page is .Campus { return "arrows walk  |  Enter walks in  |  w worlds  |  h former staff  |  Space waiting  |  Esc settings" }
+    if s.offices.len() > 1u64 { return "arrows walk  |  Esc map  |  w worlds  |  h former staff  |  Space waiting  |  q quit" }
     "arrows walk  |  Enter open  |  w worlds  |  h former staff  |  t theme  |  q quit"
 }
 
@@ -456,8 +457,9 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                     v.text("title", fit_text(mut v, s.projects[sel].name, title_font, speech_w - boss_w - 8.0), strong)
                     if !boss.is_empty() { v.text("boss", boss, quiet) }
                 }
-                let line = "No agent here. Press Enter to open the project."
-                if s.projects[sel].seen > 0 { line = "No agent here. Last active: ${ago(s.now, s.projects[sel].seen)}. Enter opens it, f fires it." }
+                let enter = if s.page is .Campus { "Enter walks in" } else { "Enter opens it" }
+                let line = "No agent here. $enter."
+                if s.projects[sel].seen > 0 { line = "No agent here. Last active: ${ago(s.now, s.projects[sel].seen)}. $enter, f fires it." }
                 if s.opened is .Some(name) { line = "Opened $name." }
                 v.text("speech", fit_text(mut v, line, ui.Font.body(), speech_w), text)
                 v.text("hint", if s.status.is_empty() { fit_text(mut v, office_help(s), small, speech_w) } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
@@ -490,21 +492,18 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         let zoom = v.spring("zoom", if s.page is .Campus { 1.0 } else { 0.0 }, ui.motion.Token { enter: pull, exit: pull })
         if s.page is .Archive {
             draw_archive(s, mut v, wide, space)
-            draw_note(s, mut v, "arrows pick  |  Enter or click hires back  |  h or Esc returns to the office")
+            draw_note(s, mut v, "arrows pick  |  Enter or click hires back  |  h or Esc goes back")
         } else if s.page is .Worlds {
             draw_worlds(s, mut v, wide, space)
-            draw_note(s, mut v, "arrows pick  |  Enter, click or 1-8 puts it on  |  w or Esc returns to the office")
+            draw_note(s, mut v, "arrows pick  |  Enter, click or 1-8 puts it on  |  w or Esc goes back")
         } else if s.page is .Folders {
             draw_folders(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter or click ticks  |  Esc returns to the settings")
         } else if s.page is .Settings {
             draw_settings(s, mut v, wide, space)
-            draw_note(s, mut v, if s.cursor == 0u64 && !s.welcome { "up and down pick  |  Enter chooses folders  |  Esc saves and opens the office  |  q quit" } else { "up and down pick  |  left and right change  |  Enter or Esc saves and opens the office  |  q quit" })
+            draw_note(s, mut v, if s.cursor == 0u64 && !s.welcome { "up and down pick  |  Enter chooses folders  |  Esc saves and goes on  |  q quit" } else { "up and down pick  |  left and right change  |  Enter or Esc saves and goes on  |  q quit" })
         } else if s.projects.is_empty() {
             v.text("empty", empty_text(s), text)
-        } else if s.page is .Campus {
-            draw_campus(s, mut v, wide, space, zoom)
-            draw_note(s, mut v, "arrows pick  |  click walks in  |  h hidden projects  |  , or Esc zooms back in to the office")
         } else {
             let r = room(s.projects.len())
             let fit = fit_scene(s.projects.len(), v.width(), v.height())
@@ -524,9 +523,15 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 agents.push(walk_to(mut v, "npc_$key", agent_target(s, i)))
             }
             let mesh = crowd_mesh(s, sel, you, agents, walk_leaver(s, mut v))
+            if s.page is .Campus && !s.offices.is_empty() {
+                draw_campus(s, mut v, wide, space, zoom, mesh)
+                draw_footer(s, mut v, focused, wide)
+                page_keys(s, mut v, focused)
+                return
+            }
             if zooming {
                 let plan = plan_of(s, wide, space)
-                mesh = map_mesh(s, plan, plan_cam(s, plan, wide, space, fit, zoom))
+                mesh = map_mesh(s, plan, plan_cam(s, plan, wide, space, fit, zoom), mesh)
             } else if sliding || fit.k < 1.0 || fit.dx > 0.0 || fit.dy > 0.0 { mesh = move_mesh(mesh, fit.k, fit.dx + away * stride_w, fit.dy) }
             if sliding && !zooming {
                 for i in 0..s.offices.len() {
@@ -571,67 +576,70 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             }
             draw_footer(s, mut v, focused, fit.w)
         }
-        selection_keys(mut v)
-        v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
-        v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
-        v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods {}, .ToggleMusic)
-        v.key(ui.KeyIn.Char { ch: 'w' }, ui.Mods {}, .Turn { page: .Worlds })
-        v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods {}, .Quit)
-        v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods {}, .Turn { page: .Campus })
-        v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods {}, .Turn { page: .Campus })
-        v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
-        v.key(ui.KeyIn.Space, ui.Mods {}, .NextWaiting)
-        v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
-        v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
-        if s.page is .Archive {
-            v.key(ui.KeyIn.Enter, ui.Mods {}, .HirePicked)
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
-            return
+        page_keys(s, mut v, focused)
+    }
+}
+
+/// The keys of the page on screen.
+fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
+    selection_keys(mut v)
+    v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
+    v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
+    v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods {}, .ToggleMusic)
+    v.key(ui.KeyIn.Char { ch: 'w' }, ui.Mods {}, .Turn { page: .Worlds })
+    v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods {}, .Quit)
+    v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods {}, .Turn { page: .Campus })
+    v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods {}, .Turn { page: .Campus })
+    v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
+    v.key(ui.KeyIn.Space, ui.Mods {}, .NextWaiting)
+    v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
+    v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
+    if s.page is .Archive {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .HirePicked)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+        return
+    }
+    if s.page is .Folders {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .PickRoot { index: s.cursor })
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Settings })
+        return
+    }
+    if s.page is .Settings {
+        // The first line opens a list, the others have nothing to open.
+        v.key(ui.KeyIn.Enter, ui.Mods {}, if s.cursor == 0u64 && !s.welcome { Msg.Adjust { row: 0u64, right: true } } else { Msg.Turn { page: .Office } })
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+        return
+    }
+    if s.page is .Worlds {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Wear { index: s.cursor })
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+        return
+    }
+    v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods {}, .Fire)
+    let enter: Msg = if s.page is .Campus { .EnterOffice { index: office_index(s) } } else { .Open }
+    // Escape steps back: from an office to the map, from the map to the settings.
+    let out: Msg = .Turn { page: if s.page is .Office && s.offices.len() > 1u64 { .Campus } else { .Settings } }
+    if focused is .Some(fi) {
+        v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
+        if !s.sessions[fi].perm_id.is_empty() {
+            // The width the footer is drawn at, which is less than the scene when the window is small.
+            let panel_w = fit_scene(s.projects.len(), v.width(), v.height()).w
+            if perm_shown(s, mut v, fi, panel_w) { v.key(ui.KeyIn.Char { ch: 'y' }, ui.Mods {}, .AllowOnce) }
+            v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods {}, .Reject)
         }
-        if s.page is .Campus {
-            v.key(ui.KeyIn.Enter, ui.Mods {}, .EnterOffice { index: office_index(s) })
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
-            return
-        }
-        if s.page is .Folders {
-            v.key(ui.KeyIn.Enter, ui.Mods {}, .PickRoot { index: s.cursor })
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Settings })
-            return
-        }
-        if s.page is .Settings {
-            // The first line opens a list, the others have nothing to open.
-            v.key(ui.KeyIn.Enter, ui.Mods {}, if s.cursor == 0u64 && !s.welcome { Msg.Adjust { row: 0u64, right: true } } else { Msg.Turn { page: .Office } })
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
-            return
-        }
-        if s.page is .Worlds {
-            v.key(ui.KeyIn.Enter, ui.Mods {}, .Wear { index: s.cursor })
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
-            return
-        }
-        v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods {}, .Fire)
-        if focused is .Some(fi) {
-            v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
-            if !s.sessions[fi].perm_id.is_empty() {
-                // The width the footer is drawn at, which is less than the scene when the window is small.
-                let panel_w = fit_scene(s.projects.len(), v.width(), v.height()).w
-                if perm_shown(s, mut v, fi, panel_w) { v.key(ui.KeyIn.Char { ch: 'y' }, ui.Mods {}, .AllowOnce) }
-                v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods {}, .Reject)
-            }
-            if !s.draft.trim().is_empty() {
-                v.key(ui.KeyIn.Enter, ui.Mods {}, .Send)
-            } else {
-                v.key(ui.KeyIn.Enter, ui.Mods {}, .Open)
-            }
-            if !s.draft.is_empty() {
-                v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelDraft)
-            } else {
-                v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Settings })
-            }
+        if !s.draft.trim().is_empty() {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .Send)
         } else {
-            v.key(ui.KeyIn.Enter, ui.Mods {}, .Open)
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Settings })
+            v.key(ui.KeyIn.Enter, ui.Mods {}, enter)
         }
+        if !s.draft.is_empty() {
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelDraft)
+        } else {
+            v.key(ui.KeyIn.Escape, ui.Mods {}, out)
+        }
+    } else {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, enter)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, out)
     }
 }
 

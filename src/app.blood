@@ -82,6 +82,8 @@ pub struct State {
     /// Folder of the current office.
     pub office: str = ""
     pub page: Page = .Office
+    /// The map is where you live, and where other pages return to. Off once you walk into an office.
+    pub floor: bool = false
     /// Line picked in the archive, or card picked among the worlds.
     pub cursor: u64 = 0
     /// You just changed office and still stand at the door.
@@ -159,6 +161,8 @@ pub enum Msg {
     NextWaiting
     StepOffice { right: bool }
     EnterOffice { index: u64 }
+    /// Goes to a desk on the map, and into its office when you are already there.
+    PickDesk { office: u64, desk: u64 }
     Turn { page: Page }
     Fire
     Hire { index: u64 }
@@ -210,7 +214,20 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     for o in s.offices {
         if o.desks.len() > s.window_desks { s.window_desks = o.desks.len() }
     }
+    // A single office has nothing to pull back from.
+    s.floor = s.offices.len() > 1u64
+    s.page = ground(s)
     s
+}
+
+/// The page behind the others: the map, or the office you walked into.
+fn ground(s: State) -> Page {
+    if s.floor && !s.offices.is_empty() { .Campus } else { .Office }
+}
+
+/// The dialogue panel is on screen, with the request it may hold.
+fn footer_open(s: State) -> bool {
+    s.page is .Office || s.page is .Campus
 }
 
 pub fn focus_index(s: State) -> Option<u64> {
@@ -332,12 +349,15 @@ fn update(mut s: State, move msg: Msg) {
             } else if s.page is .Settings {
                 let next = s.cursor.to_i64() + rows
                 if cols != 0 { adjust(mut s, s.cursor, cols > 0) } else if next >= 0 && next < SETTINGS.to_i64() { s.cursor = next.to_u64() }
-            } else if s.page is .Campus {
-                if cols != 0 { step_office(mut s, cols > 0) }
             } else if s.draft.is_empty() {
                 let index = neighbour(s, cols, rows)
                 // Walking off the side of the room leads to the next office.
-                if index == s.selected && cols != 0 { step_office(mut s, cols > 0) } else { update(mut s, .Select { index }) }
+                if index == s.selected {
+                    if cols != 0 { step_office(mut s, cols > 0) }
+                } else {
+                    s.selected = index
+                    drop_focus(mut s)
+                }
             }
         }
         .Open => {
@@ -356,7 +376,7 @@ fn update(mut s: State, move msg: Msg) {
         }
         .Wear { index } => {
             s.world = WORLDS[index % 8u64]
-            if s.page is .Worlds { s.page = .Office }
+            if s.page is .Worlds { s.page = ground(s) }
             s.status = "World: ${words_of(s.world).name}"
         }
         .Char { ch } => {
@@ -388,13 +408,24 @@ fn update(mut s: State, move msg: Msg) {
         .StepOffice { right } => { if !(s.page is .Archive) && may_leave(mut s) { step_office(mut s, right) } }
         .EnterOffice { index } => {
             if may_leave(mut s) {
+                s.floor = false
                 s.page = .Office
                 if index != office_index(s) { enter_office(mut s, index, 0u64) }
             }
         }
+        .PickDesk { office, desk } => {
+            if !(s.page is .Campus) || !may_leave(mut s) { return }
+            if office == office_index(s) && desk == s.selected {
+                update(mut s, .EnterOffice { index: office })
+            } else {
+                drop_focus(mut s)
+                enter_office(mut s, office, desk)
+            }
+        }
         .Turn { page } => {
             if may_leave(mut s) {
-                s.page = if s.page == page { Page.Office } else { page }
+                if page is .Campus { s.floor = !(s.page is .Campus) }
+                s.page = if page is .Campus || page is .Office || s.page == page { ground(s) } else { page }
                 s.cursor = if s.page is .Worlds { world_index(s.world) } else { 0u64 }
                 s.status = ""
             }
@@ -418,7 +449,7 @@ fn update(mut s: State, move msg: Msg) {
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    let away = !(s.page is .Office)
+    let away = !footer_open(s)
     match msg {
         .CancelDraft => {
             update(mut s, move msg)
@@ -428,7 +459,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     sync_draft(mut s)
     // A request that came up behind another page is only on screen from now on.
-    if away && s.page is .Office { s.perm_tick = s.tick }
+    if away && footer_open(s) { s.perm_tick = s.tick }
 }
 
 // EDITOR takes a bare program and space-separated flags; a program path with spaces is unsupported.
@@ -518,7 +549,7 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
         s.fire_tick = 0u64
     }
     // Only a request on screen can be answered.
-    if (msg is .AllowOnce || msg is .Reject) && !(s.page is .Office) { return }
+    if (msg is .AllowOnce || msg is .Reject) && !footer_open(s) { return }
     if msg is .AllowOnce {
         answer_permission(mut s, true)
         return
@@ -541,6 +572,11 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
             s.enter_tick = s.tick + PERM_TICKS
             return
         }
+        // From the map, Enter first walks in.
+        if s.page is .Campus {
+            on_msg(mut s, .EnterOffice { index: office_index(s) }, mut cmds)
+            return
+        }
         if s.selected < s.projects.len() {
             if spawn_editor(s.projects[s.selected].path) is .Some(why) {
                 s.status = why
@@ -556,10 +592,12 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
     if msg is .EnterOffice { .. } || msg is .Wear { .. } { s.enter_tick = s.tick + PERM_TICKS }
     let worn = s.world
     let heard = s.music
+    let lit = s.dark
     let setting = s.page is .Settings || s.page is .Folders
     apply(mut s, move msg, mut cmds)
     if s.world != worn { save_world(mut s) }
     if s.music != heard { save_music(s) }
+    if s.dark != lit && !setting { save_theme(mut s) }
     if setting && !(s.page is .Settings || s.page is .Folders) {
         s.welcome = false
         save_settings(mut s)
