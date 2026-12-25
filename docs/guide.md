@@ -42,6 +42,10 @@ A session sits at the project whose folder it was started in, or the closest one
 
 Click an agent in its office, or its panel at the bottom, on the map too, to read your discussion with it: its last messages, and, while it works, what it thinks and does. In an office, `Enter` opens it as well. Meanwhile the arrows leave the office alone. `Tab` and `Space` go on to another agent's discussion, and `Esc` closes it.
 
+### Notifications
+
+A desktop notification tells you when an agent starts waiting for you: once per question, and not for those already waiting at launch. It needs `notify-send`, and the settings turn it off.
+
 ### Replies
 
 Click the reply box, type, and press `Enter` to answer. Opening a discussion puts you in that box when the agent can be answered from here:
@@ -136,7 +140,7 @@ sh ~/.local/share/work-os/VERSION/update.sh apply VERSION
 
 ## Files
 
-Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme` and `channel`.
+Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme`, `notify` and `channel`.
 
 | File | Holds | Without it |
 |---|---|---|
@@ -149,6 +153,7 @@ Everything is plain text in `~/.config/work-os/`. Every file is optional, and th
 | `world` | the name of a world, as the picker shows it | `Office` |
 | [`worlds/`](#your-own-world) | your own worlds, one file each | the built-in ones |
 | `music` | `on` or `off` | `off` |
+| `notify` | `on` or `off`, read each time an agent starts waiting | `on` |
 | `channel` | `stable` or `unstable` | `stable` |
 
 ### projects

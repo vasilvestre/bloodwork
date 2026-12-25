@@ -439,7 +439,8 @@ test "one_line_truncate flattens whitespace and clips with ellipsis" {
 test "discovery returns no sessions without trapping when agents fail" {
     provide { std.sys.Process.Test, std.sys.Env.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
-        let got = discover_sessions(projects, Option.Some(0u64), "/home/tester", [])
+        let waits = Waits {}
+        let (got, _) = discover_sessions(projects, Option.Some(0u64), "/home/tester", [], mut waits)
         assert got.is_empty()
     }
 }
