@@ -113,7 +113,8 @@ fn adjust(mut s: State, row: u64, right: bool) {
         for i in 0..7u64 { if REST_CHOICES[i] == s.rest_hours { at = i } }
         s.rest_hours = REST_CHOICES[(at + if right { 1u64 } else { 6u64 }) % 7u64]
     } else if row == 3u64 {
-        s.world = WORLDS[(world_index(s.world) + if right { 1u64 } else { 7u64 }) % 8u64]
+        let n = world_count(s)
+        wear(mut s, (worn_index(s) + if right { 1u64 } else { n - 1u64 }) % n)
     } else if row == 4u64 {
         s.dark = !s.dark
     } else {
@@ -161,7 +162,7 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let names: [str; 6] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music"]
     let about: [str; 6] = [folders_about(s), "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
     let day = if s.idle_days == 1 { "day" } else { "days" }
-    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
+    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), fit_text(mut v, world_name(s), font, w * 0.4), if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
     let inner = w - 48.0
     v.col("settings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
         v.text("title", if s.welcome { "Welcome to Work OS" } else { "Settings" }, strong)

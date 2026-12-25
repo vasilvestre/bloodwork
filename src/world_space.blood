@@ -161,7 +161,7 @@ fn space_console(mut p: Pen, left: bool, a: f32, w: f32, salt: u64) {
 }
 
 fn space_walls(mut p: Pen) {
-    let wall = space_skin(p.dark).wall
+    let wall = p.skin().wall
     let seam = shade(wall, if p.dark { 0.4 } else { 0.2 })
     let light = if p.dark { hex(0xCFF3FFu32) } else { hex(0xFFFFFFu32) }
     let cells = (p.r.v / CELL).to_u64()

@@ -327,7 +327,7 @@ fn office_view(s: State, index: u64) -> (Vec<Project>, Vec<Session>) {
 /// The state another office would have, without you in it.
 fn office_state(s: State, index: u64) -> State {
     let (projects, sessions) = office_view(s, index)
-    State { projects, sessions, selected: AWAY, office: s.offices[index].path.clone(), offices: s.offices.clone(), dark: s.dark, world: s.world, tick: s.tick }
+    State { projects, sessions, selected: AWAY, office: s.offices[index].path.clone(), offices: s.offices.clone(), dark: s.dark, world: s.world, worn: s.worn.clone(), tick: s.tick }
 }
 
 /// Puts everyone at a desk: fills `projects` and `sessions` with the current office.
@@ -469,7 +469,7 @@ fn fire(mut s: State) -> bool {
     see_off(mut s, p, desk, false)
     drop_focus(mut s)
     s.draft_for = focus_key(s)
-    s.status = "${p.name} ${words_of(world_of(s)).fired}. Its files are safe, h hires it back."
+    s.status = "${p.name} ${words_in(s).fired}. Its files are safe, h hires it back."
     true
 }
 
@@ -503,7 +503,7 @@ fn hire(mut s: State, index: u64) -> bool {
                 enter_office(mut s, o, k)
                 see_off(mut s, p, k, true)
                 s.draft_for = focus_key(s)
-                s.status = "${p.name} ${words_of(world_of(s)).hired}"
+                s.status = "${p.name} ${words_in(s).hired}"
                 return true
             }
         }

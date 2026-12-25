@@ -18,6 +18,8 @@ Same agents, same work, other costumes. `w` opens the picker: Dark Tower, Mutant
 
 ![The world picker](docs/worlds.png)
 
+Make your own with a text file in `~/.config/work-os/worlds/`: a built-in world to borrow the furniture from, and the colours and words you want to change. Start from [docs/worlds/neon.world](docs/worlds/neon.world), which explains every line, then restart. A file with a mistake is left out, and the picker says which line to fix.
+
 `m` turns on a very quiet 8-bit loop that follows the world you are in. It is off by default. The scores are typed into [src/music.blood](src/music.blood): public-domain themes by Grieg, Bach, Holst and Wagner, and a few originals. It plays through `pw-play`, `paplay` or `aplay`, whichever is there.
 
 The worlds are affectionate parodies, drawn from scratch and not affiliated with anyone.

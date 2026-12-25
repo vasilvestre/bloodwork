@@ -452,7 +452,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                 let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
                 v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     let world = world_of(s)
-                    let boss = if world == .Office { "" } else { words_of(world).boss }
+                    let boss = if world == .Office && s.worn is .None { "" } else { fit_text(mut v, words_in(s).boss, small, speech_w * 0.5) }
                     let boss_w = v.measure_text(boss, small)
                     v.text("title", fit_text(mut v, s.projects[sel].name, title_font, speech_w - boss_w - 8.0), strong)
                     if !boss.is_empty() { v.text("boss", boss, quiet) }
@@ -489,7 +489,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         let space = v.height() - 2.0 * ROOT_PAD - GAP - FOOTER_H
         // Opening the map pulls the camera back; walking in brings it down again.
         let pull = ui.motion.Spring { duration: 0.6, bounce: 0.0 }
-        let zoom = v.spring("zoom", if s.page is .Campus { 1.0 } else { 0.0 }, ui.motion.Token { enter: pull, exit: pull })
+        // Pages opened from the map leave the camera up there.
+        let up = s.page is .Campus || s.floor && !(s.page is .Office)
+        let zoom = v.spring("zoom", if up { 1.0 } else { 0.0 }, ui.motion.Token { enter: pull, exit: pull })
         if s.page is .Archive {
             draw_archive(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter or click hires back  |  h or Esc goes back")

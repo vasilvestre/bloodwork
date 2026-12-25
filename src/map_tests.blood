@@ -104,3 +104,14 @@ test "map saves the theme when t changes it" {
         assert !s.dark && read_file("/h/.config/work-os/theme").trim() == "light"
     }
 }
+
+test "map every office wears your own world, and picking it returns to the map" {
+    let s = floor_company([])
+    s.own = own_worlds(1u64)
+    act(mut s, .Turn { page: .Worlds })
+    act(mut s, .Wear { index: WORLDS.len() })
+    assert s.page == .Campus && world_name(s) == "Own 0"
+    for i in 0..s.offices.len() {
+        assert office_state(s, i).worn is .Some(_)
+    }
+}

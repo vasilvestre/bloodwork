@@ -77,7 +77,8 @@ The UI runs on `ui.app.Runner` with a `Shell.every("poll", ...)` timer re-declar
 - [x] The map is the main screen when there are several offices. Rooms stay as they are, and the camera zooms into one (`State.floor`, `ground`).
 - [x] The map has the dialogue panel: replies and permission answers work there, under the same rules as in an office.
 - [x] A click on a desk goes there, a second one walks in. Escape steps back out, and opens the settings from the map.
-- [ ] Custom worlds from text files, whole messages with notifications, and the guide with CI: one branch each, merged one at a time.
+- [x] Custom worlds from text files in `~/.config/work-os/worlds`.
+- [ ] Whole messages with notifications, and the guide with CI: one branch each, merged one at a time.
 - Limit: agents of the offices you are not in stand at their place, without walking.
 
 ## Settled decisions
