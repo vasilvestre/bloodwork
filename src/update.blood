@@ -1,0 +1,157 @@
+namespace app
+
+// Updates. scripts/update.sh, shipped next to the program, does the work; this runs it and shows the result.
+
+const CHANNEL_FILE: str = ".config/work-os/channel"
+const UPDATE_LINK: str = ".local/bin/work-os"
+const UPDATE_POLL_NS: u64 = 2_000_000_000
+/// Between two checks: 6 hours, or 10 minutes after a failure.
+const UPDATE_ROUNDS: u64 = 10800
+const UPDATE_RETRY_ROUNDS: u64 = 300
+/// With the button below, what fits in the smallest window.
+const NEWS_LINES: u64 = 15
+
+@derive(Eq)
+struct Release {
+    version: str = ""
+    /// The changelog, one change per line.
+    notes: str = ""
+}
+
+fn channel_of(home: str) -> str needs { std.sys.Fs } {
+    if read_file(std.path.join(home, CHANNEL_FILE)).trim() == "unstable" { "unstable" } else { "stable" }
+}
+
+/// The folder of the running program when update.sh is there too, "" for a build from source.
+fn install_dir() -> str needs { std.sys.Fs } {
+    let exe = try { Option.Some(std.sys.Fs.resolve("/proc/self/exe")?) } catch { std.sys.IoError { .. } => .None }
+    let dir = (std.path.parent_view(exe ?? "") ?? "").to_owned()
+    if changed_at(std.path.join(dir, "update.sh")) > 0 { dir } else { "" }
+}
+
+/// Each version lives in a folder of its name.
+fn release_in(dir: str) -> Release needs { std.sys.Fs } {
+    let version = std.path.file_name_view(dir) ?? ""
+    Release { version: version.to_owned(), notes: read_file(std.path.join(dir, "changelog")) }
+}
+
+fn release_here() -> Release needs { std.sys.Fs } {
+    let dir = install_dir()
+    if dir.is_empty() { Release {} } else { release_in(dir) }
+}
+
+/// Downloads what the channel offers. The version once it is ready, "" when this one is the latest, none on failure.
+fn fetch_update(dir: str, channel: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    for a in [std.path.join(dir, "update.sh"), "fetch", channel.clone()] { std.sys.arg(mut cmd, a) }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: false }
+    let started = try { Option.Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+    let got: Option<str> = Option.None
+    if move started is .Some(child) {
+        // Returns early when the window closes; the abort then stops the download.
+        let exit = try { std.sys.IoChild.wait_within(mut child, 1_800_000_000_000u64)? } catch { std.sys.IoError { .. } => .None }
+        if exit is .Some(.Code { code: 0 }) {
+            let out = std.bytes.Bytes.new()
+            got = try {
+                let _ = std.sys.IoChild.read_stdout_within(mut child, mut out, 1_000_000_000u64)?
+                Option.Some(out.to_str()?.trim())
+            } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+        }
+        std.sys.IoChild.abort(move child)
+    }
+    got
+}
+
+fn update_worker(move board: Shared<Mutex<Board>>, home: str) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    let dir = install_dir()
+    let versions = (std.path.parent_view(dir) ?? "").to_owned()
+    scope {
+        let done = dir.is_empty()
+        let asked = ""
+        let left = 0u64
+        while !done {
+            let channel = channel_of(home)
+            if left == 0u64 || channel != asked {
+                asked = channel.clone()
+                let got = fetch_update(dir, channel)
+                left = if got is .Some(_) { UPDATE_ROUNDS } else { UPDATE_RETRY_ROUNDS }
+                if got is .Some(version) {
+                    let update = if version.is_empty() { Release {} } else { release_in(std.path.join(versions, version)) }
+                    std.sync.Shared.with_mutex(board, |mut b| { b.update = update.clone() })
+                }
+            }
+            left = left - 1u64
+            if std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), UPDATE_POLL_NS) { done = true }
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}
+
+/// Makes `version` the one in use and starts it. Returns the reason when it could not.
+fn switch_version(version: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if run_capture("sh", [std.path.join(install_dir(), "update.sh"), "apply", version.clone()], 10_000_000_000u64) is .None {
+        return .Some("could not switch to $version, see update.sh in ~/.local/share/work-os")
+    }
+    match launch(std.path.join(home, UPDATE_LINK), [], home, .Inherit, .Inherit) {
+        .Some(.Code { code: 0 }) => .None
+        _ => .Some("$version is installed, restart Work OS to use it")
+    }
+}
+
+/// The changelog as lines to show, without the list marks.
+fn news_lines(notes: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in notes.lines() {
+        let line = raw.trim()
+        if line.starts_with("- ") { line = line[2..].clone() }
+        if !line.is_empty() { out.push(line.clone()) }
+    }
+    if out.len() > NEWS_LINES {
+        let more = out.len() - NEWS_LINES + 1u64
+        out.truncate(NEWS_LINES - 1u64)
+        out.push("and $more more")
+    }
+    out
+}
+
+/// Under the head counts, once an update is ready.
+fn draw_update(s: State, mut v: ui.View<Msg>, stack_w: f32) {
+    let font = ui.Font { scale: 0.92, face: ui.FACE_SEMIBOLD, ..ui.Font.body() }
+    let label = "Update ready (u)"
+    let w = v.measure_text(label, font) + 24.0
+    let box = v.style(ui.Style { bg: .Some(palette(s.dark).accent), border_w: 2.0, border: .Some(frame(s.dark).edge), corners: .Sharp, color: .Some(hex(0x20222Du32)), font })
+    v.row("update_at", ui.Box { w: .Fixed(stack_w), h: .Fixed(HUD_H * 2.0 + 6.0), justify: .End, pad: ui.Insets { left: 0.0, top: HUD_H + 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("update", ui.Box { w: .Fixed(w), h: .Fixed(HUD_H), align: .Center, justify: .Center, style: box }) { mut v =>
+            v.on_click(.Turn { page: .News })
+            v.text("label", label, box)
+        }
+    }
+}
+
+fn draw_news(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.85, ..ui.Font.body() }
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true })
+    let strong = v.style(ui.Style { color: .Some(look.text), font })
+    let text = v.style(ui.Style { color: .Some(look.text), font: small })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let ready = !s.update.version.is_empty()
+    let shown = if ready { s.update.clone() } else { s.here.clone() }
+    let source = shown.version.is_empty()
+    let inner = w - 48.0
+    v.col("news", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
+        v.text("title", if source { "Work OS, built from source" } else if ready { "${shown.version} is ready" } else { "What changed in ${shown.version}" }, strong)
+        v.text("intro", if source { "Updates are for installed releases. Pull and build again to update this one." } else if ready { "Already downloaded. You are on ${s.here.version}." } else { "No newer version on the ${if s.unstable { "unstable" } else { "stable" }} channel so far." }, quiet)
+        let lines = news_lines(shown.notes)
+        for i in 0..lines.len() { v.text("line_$i", fit_text(mut v, lines[i], small, inner), text) }
+        if ready {
+            let go = v.style(ui.Style { bg: .Some(palette(s.dark).accent), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, color: .Some(hex(0x20222Du32)), font })
+            v.row("go", ui.Box { w: .Fixed(200.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: go }) { mut v =>
+                v.on_click(.Update)
+                v.text("label", "Restart to update", go)
+            }
+        }
+    }
+}

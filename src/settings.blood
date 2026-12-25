@@ -5,7 +5,7 @@ namespace app
 const ROOT_FILE: str = ".config/work-os/root"
 const THEME_FILE: str = ".config/work-os/theme"
 const REST_FILE: str = ".config/work-os/idle-hours"
-const SETTINGS: u64 = 6
+const SETTINGS: u64 = 7
 const FOLDER_ROWS: u64 = 12
 /// 0 is never, the longest.
 const REST_CHOICES: [i64; 7] = [1, 4, 12, 24, 72, 168, 0]
@@ -116,8 +116,10 @@ fn adjust(mut s: State, row: u64, right: bool) {
         s.world = WORLDS[(world_index(s.world) + if right { 1u64 } else { 7u64 }) % 8u64]
     } else if row == 4u64 {
         s.dark = !s.dark
-    } else {
+    } else if row == 5u64 {
         s.music = !s.music
+    } else {
+        s.unstable = !s.unstable
     }
 }
 
@@ -129,6 +131,7 @@ fn save_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
         std.sys.write_text(std.path.join(home, IDLE_FILE), "${s.idle_days}")?
         std.sys.write_text(std.path.join(home, REST_FILE), "${s.rest_hours}")?
         std.sys.write_text(std.path.join(home, THEME_FILE), if s.dark { "dark" } else { "light" })?
+        std.sys.write_text(std.path.join(home, CHANNEL_FILE), if s.unstable { "unstable" } else { "stable" })?
         true
     } catch { std.sys.IoError { .. } => false }
     if !saved { s.status = "could not save the settings in ~/.config/work-os" }
@@ -142,10 +145,10 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp })
     let strong = v.style(ui.Style { color: .Some(look.text), font })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
-    let names: [str; 6] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music"]
-    let about: [str; 6] = ["Where to look for repositories.", "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
+    let names: [str; 7] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music", "Updates"]
+    let about: [str; 7] = ["Where to look for repositories.", "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop.", if s.here.version.is_empty() { "Off: this one is built from source." } else { "${s.here.version}. u shows what changed." }]
     let day = if s.idle_days == 1 { "day" } else { "days" }
-    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
+    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }, if s.unstable { "Unstable" } else { "Stable" }]
     let inner = w - 48.0
     v.col("settings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
         v.text("title", if s.welcome { "Welcome to Work OS" } else { "Settings" }, strong)
@@ -162,7 +165,7 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
                 v.text("value", if i == 0u64 { "${values[i]}  >" } else { "<  ${values[i]}  >" }, strong)
             }
         }
-        v.text("keys", ", map  |  arrows walk  |  Space next waiting agent  |  f hide a project, h bring it back  |  w worlds  |  m music", quiet)
+        v.text("keys", ", map  |  arrows walk  |  Space next waiting agent  |  f hide a project, h bring it back  |  w worlds  |  m music  |  u news", quiet)
         v.text("list", "To choose projects one by one, list them as name=/path in ~/$CONFIG.", quiet)
     }
 }

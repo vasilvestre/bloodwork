@@ -12,4 +12,8 @@ while [ "$i" -lt "$n" ]; do
     esac
     i=$((i + 1))
 done
+# A release finds the wgpu library next to itself, and a local build still finds it in /usr/local/lib.
+for a in "$@"; do
+    if [ "$a" = -lwgpu_native ]; then exec clang-19 '-Wl,-rpath,$ORIGIN' "$@"; fi
+done
 exec clang-19 "$@"

@@ -1,0 +1,41 @@
+namespace app
+
+test "update the notice opens the changelog and only a ready version restarts" {
+    let s = projects_state(3u64)
+    let w = ui.Scene.open<Msg>(2048, WIN_W, WIN_H)
+    tap(mut w, mut s, .Char { ch: 'u' })
+    assert s.page == .News
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let cmds = ui.Cmds.new<Msg>()
+        on_run(mut s, .Update, mut cmds)
+        assert cmds.pop() is .None && s.status.is_empty()
+        // The switch fails here: the app stays open and says so.
+        s.update = Release { version: "v1.2.0", notes: "- One\n- Two" }
+        on_run(mut s, .Update, mut cmds)
+        assert cmds.pop() is .None && s.status.contains("v1.2.0")
+    }
+    tap(mut w, mut s, .Escape)
+    assert s.page != .News
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let .Some(at) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("update_at").child("update")) else { assert false; return }
+    tap_card(mut w, mut s, at)
+    assert s.page == .News
+}
+
+test "update the changelog is cut to what fits" {
+    assert std.text.join(news_lines("- One\n\n- Two\n"), "|") == "One|Two"
+    let long = news_lines(std.text.repeat("- x\n", 30u64))
+    assert long.len() == NEWS_LINES && long[NEWS_LINES - 1u64] == "and 16 more"
+}
+
+test "update the channel is saved, stable unless told otherwise" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/h")
+        assert channel_of("/h") == "stable"
+        let s = State { projects: [] }
+        adjust(mut s, SETTINGS - 1u64, true)
+        save_settings(mut s)
+        assert channel_of("/h") == "unstable"
+    }
+}
