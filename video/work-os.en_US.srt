@@ -1,0 +1,48 @@
+1
+00:00:00,500 --> 00:00:04,000
+Work OS.
+Don't sweat on your work, blood.
+
+2
+00:00:04,400 --> 00:00:09,000
+A tiny isometric office
+for your coding agents.
+
+3
+00:00:09,400 --> 00:00:16,000
+Every opencode or Claude Code session is an employee.
+Working ones type, idle ones nap, waiting ones wave.
+
+4
+00:00:16,400 --> 00:00:21,800
+One floor holds every office of repositories,
+joined by corridors.
+
+5
+00:00:22,200 --> 00:00:29,800
+Answer in place: reply, allow or reject,
+read the discussion, paste files.
+
+6
+00:00:30,200 --> 00:00:36,800
+Worlds, and a quiet 8-bit loop.
+Write your own world in a text file.
+
+7
+00:00:37,200 --> 00:00:40,800
+Now and then an agent has something on its mind.
+A little cloud shows it, even in its sleep.
+
+8
+00:00:41,200 --> 00:00:44,800
+Desktop notifications show the whole message.
+
+9
+00:00:45,200 --> 00:00:48,800
+Install with one command.
+It updates itself when a new version is ready.
+
+10
+00:00:49,200 --> 00:00:52,800
+Written in Blood 🩸 So is this video.
+github.com/vasilvestre/bloodwork
