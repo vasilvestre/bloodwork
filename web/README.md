@@ -11,16 +11,16 @@ publishes it on every push to `main`.
 ## Files
 
 - `web/index.html`: intro landing page. Headline, short lead, install and demo links, and
-  `web/office.png`. It loads no scripts or WebAssembly.
+  the promo video. It loads no scripts or WebAssembly.
 - `web/demo.html`: the browser demo itself, with the shared header and a link back to the intro.
   It loads `host.js` and `surface.wasm`.
 - `web/build.sh`: builds `web/dist` from the worktree. Needs Blood 0.0.22 and the fetched
   `ui.web` package (`blood pkg fetch` if `.blood/pkgs` is empty).
 - `web/tri2d.js`, `web/render.patch`: triangle painter and patch for `ui.web`'s `render.js`.
 - `web/bob.svg`: shared logo and favicon.
-- `web/office.png`: intro screenshot (copied from `docs/office.png`).
+- `video/poster.png`, `video/work-os-github.mp4`: intro video poster and the under 10 MB copy.
 - `web/dist/`: build output, ignored by git. Holds both pages, the copied JS, `ui.wgsl`,
-  `surface.wasm`, `bob.svg` and `office.png`.
+  `surface.wasm`, `bob.svg`, `poster.png` and `work-os-github.mp4`.
 
 ## Limits
 

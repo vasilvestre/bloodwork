@@ -32,7 +32,7 @@ if [ -z "$shader" ]; then
     exit 1
 fi
 cp --remove-destination "$shader" "$dist/ui.wgsl"
-cp --remove-destination "$here/index.html" "$here/demo.html" "$here/bob.svg" "$here/office.png" "$dist/"
-chmod 644 "$dist/"*.js "$dist/ui.wgsl" "$dist/index.html" "$dist/demo.html" "$dist/office.png"
+cp --remove-destination "$here/index.html" "$here/demo.html" "$here/bob.svg" "$root/video/poster.png" "$root/video/work-os-github.mp4" "$dist/"
+chmod 644 "$dist/"*.js "$dist/ui.wgsl" "$dist/index.html" "$dist/demo.html" "$dist/poster.png" "$dist/work-os-github.mp4"
 
 printf 'work-os web demo: %s (%s bytes)\n' "$dist/surface.wasm" "$(wc -c < "$dist/surface.wasm" | tr -d ' ')"
