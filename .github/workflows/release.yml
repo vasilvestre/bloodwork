@@ -97,6 +97,7 @@ jobs:
           blood lint
           blood test
           scripts/update-test.sh
+          scripts/guide-test.sh
 
       - name: Build and package
         if: matrix.task == 'build'

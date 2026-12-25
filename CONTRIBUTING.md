@@ -49,6 +49,7 @@ Run `blood pkg fetch` once before anything else.
 | test one thing | `blood test -k worlds` |
 | check before you finish | `blood check`, then `blood lint` |
 | test the updater | `scripts/update-test.sh` |
+| test the guide against the code | `scripts/guide-test.sh` |
 | build a binary | `blood build` (writes `app` here; do not commit it) |
 
 `blood lint` prints advice about existing code. Advice does not make it fail.
