@@ -543,7 +543,8 @@ fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> ne
             busy,
             resume_id,
             background: row.kind == "background",
-            cwd: row.cwd.clone()
+            cwd: row.cwd.clone(),
+            seen: if attention || busy || row.uuid.is_empty() { 0 } else { changed_at("$home/.claude/projects/${claude_slug(row.cwd)}/${row.uuid}.jsonl") }
         })
     }
     Option.Some(out)

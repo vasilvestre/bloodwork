@@ -16,3 +16,26 @@ test "settings change with the arrows and Escape never quits" {
     tap(mut w, mut s, .Escape)
     assert s.page == .Settings
 }
+
+test "settings hide long idle sessions but never one that needs you" {
+    let old = Session { agent: .Claude, project: 0u64, id: "old", title: "", says: "", thinks: "", attention: false, busy: false, seen: 1000 }
+    let crew: Vec<Session> = [
+        old.clone(),
+        Session { id: "asks", attention: true, ..old.clone() },
+        Session { id: "works", busy: true, ..old.clone() },
+        Session { id: "unknown", seen: 0, ..old.clone() },
+        Session { id: "fresh", seen: 99_000, ..old.clone() }
+    ]
+    let s = State { projects: [Project { name: "a", path: "/a" }], now: 100_000 }
+    arrange(mut s, crew)
+    assert s.sessions.len() == 4u64 && s.sessions[0].id == "asks"
+    s.draft = "hello"
+    s.draft_for = session_key(old)
+    arrange(mut s, crew)
+    assert s.sessions.len() == 5u64
+    s.draft = ""
+    s.rest_hours = 0
+    arrange(mut s, crew)
+    assert s.sessions.len() == 5u64
+    assert rest_text(0) == "Never" && rest_text(4) == "4 hours" && rest_text(24) == "1 day" && rest_text(72) == "3 days"
+}

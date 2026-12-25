@@ -331,11 +331,19 @@ fn office_state(s: State, index: u64) -> State {
 }
 
 /// Puts everyone at a desk: fills `projects` and `sessions` with the current office.
+/// Calm for so long that it is left out. Never one that waits for you or holds your draft.
+fn at_rest(s: State, sess: Session) -> bool {
+    if s.rest_hours == 0 || sess.seen == 0 || sess.attention || sess.busy { return false }
+    if !s.draft.is_empty() && s.draft_for == session_key(sess) { return false }
+    sess.seen < s.now - s.rest_hours * 3600
+}
+
 fn arrange(mut s: State, crew: Vec<Session>) {
-    s.crew = crew.clone()
+    s.crew = []
+    for sess in crew { if !at_rest(s, sess) { s.crew.push(sess.clone()) } }
     // Without a roster there is a single office holding every project.
     if s.roster.is_empty() {
-        s.sessions = crew.clone()
+        s.sessions = s.crew.clone()
         return
     }
     let before = if s.selected < s.projects.len() { s.projects[s.selected].path.clone() } else { "" }

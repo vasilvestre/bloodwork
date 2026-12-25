@@ -4,9 +4,12 @@ namespace app
 
 const ROOT_FILE: str = ".config/work-os/root"
 const THEME_FILE: str = ".config/work-os/theme"
-const SETTINGS: u64 = 5
+const REST_FILE: str = ".config/work-os/idle-hours"
+const SETTINGS: u64 = 6
 /// Where people keep their repositories. Only those that exist are offered.
 const ROOTS: [str; 12] = ["projects", "Projects", "code", "Code", "dev", "src", "work", "repos", "git", "workspace", "Developer", "Documents"]
+/// 0 is never, the longest.
+const REST_CHOICES: [i64; 7] = [1, 4, 12, 24, 72, 168, 0]
 const IDLE_CHOICES: [i64; 6] = [1, 3, 7, 14, 30, 90]
 
 /// The folder that is searched for repositories, relative to the home folder.
@@ -29,6 +32,18 @@ fn first_run(home: str) -> bool needs { std.sys.Fs } {
     changed_at(std.path.join(home, ROOT_FILE)) == 0 && changed_at(std.path.join(home, CONFIG)) == 0
 }
 
+fn rest_hours(home: str) -> i64 needs { std.sys.Fs } {
+    let text = read_file(std.path.join(home, REST_FILE)).trim()
+    let hours = try { std.text.parse_i64(text)? } catch { std.Malformed { .. } => 24, std.Overflow { .. } => 24 }
+    if hours < 0 || hours > 876000 { 24 } else { hours }
+}
+
+fn rest_text(hours: i64) -> str {
+    if hours == 0 { return "Never" }
+    if hours % 24 != 0 { return if hours == 1 { "1 hour" } else { "$hours hours" } }
+    if hours == 24 { "1 day" } else { "${hours / 24} days" }
+}
+
 fn adjust(mut s: State, row: u64, right: bool) {
     s.cursor = row
     if row == 0u64 {
@@ -48,8 +63,12 @@ fn adjust(mut s: State, row: u64, right: bool) {
         let crew = s.crew.clone()
         arrange(mut s, crew)
     } else if row == 2u64 {
-        s.world = WORLDS[(world_index(s.world) + if right { 1u64 } else { 7u64 }) % 8u64]
+        let at = 3u64
+        for i in 0..7u64 { if REST_CHOICES[i] == s.rest_hours { at = i } }
+        s.rest_hours = REST_CHOICES[(at + if right { 1u64 } else { 6u64 }) % 7u64]
     } else if row == 3u64 {
+        s.world = WORLDS[(world_index(s.world) + if right { 1u64 } else { 7u64 }) % 8u64]
+    } else if row == 4u64 {
         s.dark = !s.dark
     } else {
         s.music = !s.music
@@ -62,6 +81,7 @@ fn save_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
         std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
         if !s.root.is_empty() { std.sys.write_text(std.path.join(home, ROOT_FILE), s.root)? }
         std.sys.write_text(std.path.join(home, IDLE_FILE), "${s.idle_days}")?
+        std.sys.write_text(std.path.join(home, REST_FILE), "${s.rest_hours}")?
         std.sys.write_text(std.path.join(home, THEME_FILE), if s.dark { "dark" } else { "light" })?
         true
     } catch { std.sys.IoError { .. } => false }
@@ -76,10 +96,10 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp })
     let strong = v.style(ui.Style { color: .Some(look.text), font })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
-    let names: [str; 5] = ["Projects folder", "Hide projects idle for", "World", "Theme", "Music"]
-    let about: [str; 5] = ["Each folder of repositories in it becomes an office.", "Any new activity brings them back.", "Costumes and furniture.", "", "A quiet loop."]
+    let names: [str; 6] = ["Projects folder", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music"]
+    let about: [str; 6] = ["Each folder of repositories in it becomes an office.", "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
     let day = if s.idle_days == 1 { "day" } else { "days" }
-    let values: Vec<str> = ["~/${s.root}", "${s.idle_days} $day", words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
+    let values: Vec<str> = ["~/${s.root}", "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
     let inner = w - 48.0
     v.col("settings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
         v.text("title", if s.welcome { "Welcome to Work OS" } else { "Settings" }, strong)

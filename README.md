@@ -40,7 +40,7 @@ Projects come from `~/.config/work-os/projects`, one `name=/path` per line. With
 
 A project keeps its desk while something happens there: a git commit or checkout, or a Claude Code or opencode session. After 7 idle days it is let go. Put another number in `~/.config/work-os/idle-days` to change that. Projects you listed by hand stay until you fire them.
 
-`f` fires the selected project now, `h` lists the former staff and hires them back. New activity also brings a project back by itself. Firing only clears a desk: it never touches your files. The decisions are kept in `~/.config/work-os/staff`.
+`f` fires the selected project now, `h` lists the former staff and hires them back. New activity also brings a project back by itself. Claude Code sessions idle for more than a day are left out too, unless they wait for you; the settings change that delay. Firing only clears a desk: it never touches your files. The decisions are kept in `~/.config/work-os/staff`.
 
 ## Keys
 

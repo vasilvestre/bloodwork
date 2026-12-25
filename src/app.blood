@@ -48,6 +48,8 @@ pub struct Session {
     pub perm_full: bool = false
     /// No longer reported by its agent; kept only to hold an unsent draft.
     pub gone: bool = false
+    /// Last sign of life of a calm session, 0 when unknown.
+    pub seen: i64 = 0
     pub resume_id: str = ""
     pub background: bool = false
     pub cwd: str = ""
@@ -88,6 +90,8 @@ pub struct State {
     pub leaving: Option<Leaving> = Option.None
     pub decisions: Vec<Decision> = []
     pub idle_days: i64 = 7
+    /// Calm sessions older than this are not shown, 0 shows them all.
+    pub rest_hours: i64 = 24
     /// Folder searched for repositories, and the others on offer.
     pub root: str = ""
     pub roots: Vec<str> = []
@@ -196,7 +200,7 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     mark_claude(mut roster, home)
     let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
-    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", root: root_of(home), roots: root_choices(home), world: parse_world(read_file(std.path.join(home, WORLD_FILE))), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", now: std.time.wall_ns() / 1_000_000_000 }
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", root: root_of(home), roots: root_choices(home), world: parse_world(read_file(std.path.join(home, WORLD_FILE))), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", now: std.time.wall_ns() / 1_000_000_000 }
     arrange(mut s, [])
     for o in s.offices {
         if o.desks.len() > s.window_desks { s.window_desks = o.desks.len() }
