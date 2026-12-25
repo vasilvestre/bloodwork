@@ -317,7 +317,12 @@ fn heroes_costume(look: Look) -> u64 {
     (look.seed >> 5u64) % 6u64
 }
 
-fn heroes_eyes(mut p: Pen, x: f32, y: f32, m: f32, ink: ui.Color) {
+fn heroes_eyes(mut p: Pen, x: f32, y: f32, m: f32, asleep: bool, ink: ui.Color) {
+    if asleep {
+        side(mut p, x, m, -1.8, y + 0.8, 2.6, 0.9, ink)
+        side(mut p, x, m, 2.4, y + 0.8, 2.6, 0.9, ink)
+        return
+    }
     side(mut p, x, m, -1.6, y, 2.2, 1.8, ink)
     side(mut p, x, m, 2.4, y, 2.2, 1.8, ink)
 }
@@ -339,10 +344,11 @@ fn heroes_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
             p.quad((x - m * 1.0, y), (x - m * 1.0, y + 2.0), (x - m * 9.0, y + 6.5), (x - m * 9.5, y + 3.0), ink)
             p.quad((x - m * 1.0, y), (x - m * 1.0, y + 2.0), (x - m * 7.0, y + 9.5), (x - m * 8.5, y + 7.0), shade(ink, 0.4))
         } else {
-            heroes_eyes(mut p, x, y - 0.4, m, white)
+            heroes_eyes(mut p, x, y - 0.4, m, look.asleep, white)
         }
     } else if kind == 2u64 {
         let steel = hex(0x8493ADu32)
+        let lamp = if look.asleep { hex(0x3F8396u32) } else { hex(HEROES_CYAN) }
         if look.style == .Bun { p.disc(x - m * 3.0, y - 8.0, 4.4, 4.2, shade(steel, 0.35)) }
         p.disc(x, y - 0.5, 6.9, 7.3, shade(steel, 0.45))
         p.disc(x - m * 0.7, y - 1.0, 6.0, 6.5, steel)
@@ -351,10 +357,10 @@ fn heroes_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         p.disc(x - m * 6.2, y, 2.0, 2.6, look.shirt)
         if back {
             p.rect(x - 1.4, y - 4.0, 2.8, 9.0, look.shirt)
-            p.rect(x - 3.6, y + 2.0, 7.2, 1.6, hex(HEROES_CYAN))
+            p.rect(x - 3.6, y + 2.0, 7.2, 1.6, lamp)
         } else {
             side(mut p, x, m, -2.8, y - 1.6, 8.6, 4.0, ink)
-            heroes_eyes(mut p, x, y - 0.6, m, hex(HEROES_CYAN))
+            heroes_eyes(mut p, x, y - 0.6, m, look.asleep, lamp)
             side(mut p, x, m, -0.6, y + 4.0, 4.2, 1.0, shade(steel, 0.5))
         }
     } else if kind == 3u64 {
@@ -367,7 +373,12 @@ fn heroes_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         p.disc(x, y - 3.4, 6.6, 5.8, bronze)
         p.disc(x - m * 1.5, y - 5.0, 3.6, 3.0, tint(bronze, 0.35))
         p.rect(x - 6.6, y - 3.0, 13.2, 2.4, shade(bronze, 0.3))
-        if back { p.rect(x - 5.4, y - 1.0, 10.8, 3.4, bronze) } else { side(mut p, x, m, 0.6, y - 2.0, 1.8, 4.0, shade(bronze, 0.3)) }
+        if back { p.rect(x - 5.4, y - 1.0, 10.8, 3.4, bronze) } else {
+            // The helmet stops at the brow, so the eyes stay in view.
+            p.rect(x - 5.2, y - 0.6, 10.4, 4.1, look.skin)
+            heroes_eyes(mut p, x, y, m, look.asleep, ink)
+            side(mut p, x, m, 0.6, y - 2.0, 1.6, 4.0, shade(bronze, 0.3))
+        }
     } else if kind == 4u64 {
         let green = hex(0x7CC04Bu32)
         p.disc(x, y + 0.4, 6.8, 6.8, green)
@@ -380,8 +391,7 @@ fn heroes_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
             p.disc(x - m * 0.8, y - 1.6, 5.8, 5.2, hex(0x26331Fu32))
         } else {
             side(mut p, x, m, -2.2, y - 1.6, 7.8, 1.6, hex(0x26331Fu32))
-            side(mut p, x, m, -1.0, y, 1.8, 2.0, white)
-            side(mut p, x, m, 3.0, y, 1.8, 2.0, white)
+            heroes_eyes(mut p, x, y, m, look.asleep, if look.asleep { hex(0x26331Fu32) } else { white })
             side(mut p, x, m, -0.4, y + 3.8, 4.4, 1.2, shade(green, 0.55))
         }
     } else {
@@ -395,7 +405,7 @@ fn heroes_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         } else {
             p.disc(x + m * 1.2, y + 0.6, 4.8, 5.0, look.skin)
             side(mut p, x, m, -2.6, y - 0.8, 8.0, 3.2, ink)
-            heroes_eyes(mut p, x, y, m, white)
+            heroes_eyes(mut p, x, y, m, look.asleep, white)
         }
     }
 }
@@ -842,14 +852,74 @@ fn heroes_kitchen(mut p: Pen) -> bool {
     true
 }
 
-fn heroes_door(mut _p: Pen) -> bool {
-    false
+/// Lift to the roof, its arrow lit.
+fn heroes_door(mut p: Pen) -> bool {
+    let steel = hex(HEROES_STEEL)
+    let cyan = hex(HEROES_CYAN)
+    p.face_u(0.0, 97.0, 26.0, 0.0, 70.0, shade(steel, 0.45))
+    p.face_u(0.0, 99.0, 22.0, 57.0, 10.0, hex(HEROES_NAVY))
+    let up = (p.tick / 3u64 % 2u64).to_f32()
+    p.quad(p.at(0.0, 110.0, 64.5 + up), p.at(0.0, 114.5, 60.0 + up), p.at(0.0, 110.0, 61.5 + up), p.at(0.0, 105.5, 60.0 + up), hex(HEROES_AMBER))
+    p.face_u(0.0, 99.0, 22.0, 0.0, 55.0, steel)
+    p.face_u(0.0, 99.0, 11.0, 0.0, 55.0, tint(steel, 0.2))
+    p.quad(p.at(0.0, 104.0, 55.0), p.at(0.0, 107.5, 55.0), p.at(0.0, 102.5, 7.0), p.at(0.0, 99.0, 7.0), ui.Color.from_rgb(0xFFFFFFu32, 0.35))
+    p.face_u(0.0, 99.0, 22.0, 24.0, 3.0, hex(0x3E6FD0u32))
+    p.face_u(0.0, 99.0, 22.0, 0.0, 7.0, shade(steel, 0.3))
+    p.face_u(0.0, 109.4, 1.2, 0.0, 55.0, hex(HEROES_NAVY))
+    p.face_u(0.0, 97.0, 1.2, 0.0, 70.0, cyan)
+    p.face_u(0.0, 121.8, 1.2, 0.0, 70.0, cyan)
+    p.face_u(0.0, 97.0, 26.0, 69.0, 1.4, cyan)
+    // Landing plate.
+    p.flat(0.5, 97.0, 4.5, 26.0, 0.2, shade(steel, 0.45))
+    for i in 0..4u64 { p.flat(1.5, 99.0 + i.to_f32() * 6.0, 2.5, 3.5, 0.2, hex(HEROES_AMBER)) }
+    true
 }
 
-fn heroes_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Little tree in a hovering planter, trimmed into a star.
+fn heroes_plant(mut p: Pen, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let leaf = hex(0x35A866u32)
+    let steel = hex(0xDCE4EFu32)
+    let bob = (p.tick / 3u64 % 2u64).to_f32()
+    p.disc(x, y, 11.0, 5.5, ui.Color.from_rgb(0x000000u32, 0.25))
+    p.disc(x, y - 0.5, 7.0, 3.5, heroes_glow(HEROES_CYAN, 0.55))
+    let g = y - 3.0 - bob
+    p.quad((x - 8.0, g - 10.0), (x + 8.0, g - 10.0), (x + 4.5, g), (x - 4.5, g), steel)
+    p.quad((x + 1.5, g - 10.0), (x + 8.0, g - 10.0), (x + 4.5, g), (x + 1.0, g), shade(steel, 0.25))
+    p.disc(x, g - 10.0, 8.0, 3.2, tint(steel, 0.3))
+    p.disc(x, g - 10.0, 6.2, 2.2, hex(0x5B3A29u32))
+    p.rect(x - 1.2, g - 19.0, 2.4, 9.0, hex(0x7A4A2Bu32))
+    // Five points round a middle; right-hand halves are in shade.
+    let c = g - 27.0
+    for i in 0..5u64 {
+        let a = i.to_f32() * 1.2566
+        let sin = std.f32.sin(a)
+        let cos = std.f32.cos(a)
+        let tip = (x + sin * 14.0, c - cos * 14.0)
+        let l = (x + std.f32.sin(a - 0.6283) * 6.4, c - std.f32.cos(a - 0.6283) * 6.4)
+        let r = (x + std.f32.sin(a + 0.6283) * 6.4, c - std.f32.cos(a + 0.6283) * 6.4)
+        p.quad((x, c), l, tip, tip, tint(leaf, 0.25))
+        p.quad((x, c), r, tip, tip, shade(leaf, 0.15))
+    }
+    true
 }
 
-fn heroes_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Table with a live map of the city on top.
+fn heroes_lowtable(mut p: Pen, u: f32, v: f32) -> bool {
+    let steel = hex(HEROES_STEEL)
+    let cyan = hex(HEROES_CYAN)
+    paint_shadow(mut p, u - 8.0, v - 17.0, 20.0, 38.0)
+    p.block(u - 5.0, v - 13.0, 10.0, 26.0, 0.0, 8.0, shade(steel, 0.5))
+    p.block(u - 10.0, v - 19.0, 20.0, 38.0, 8.0, 2.5, steel)
+    p.flat(u - 8.0, v - 17.0, 16.0, 34.0, 10.6, hex(HEROES_NAVY))
+    for i in 1..4u64 { p.flat(u - 8.0, v - 17.0 + i.to_f32() * 8.5, 16.0, 0.8, 10.7, heroes_glow(HEROES_CYAN, 0.5)) }
+    p.flat(u - 0.4, v - 17.0, 0.8, 34.0, 10.7, heroes_glow(HEROES_CYAN, 0.5))
+    let tall: [f32; 6] = [4.0, 7.0, 9.0, 5.0, 3.0, 6.0]
+    for i in 0..6u64 {
+        let on = i == p.tick / 4u64 % 6u64
+        p.block(u - 6.0 + (i % 2u64).to_f32() * 8.0, v - 14.5 + (i / 2u64).to_f32() * 8.5, 4.0, 4.0, 10.7, tall[i], if on { hex(HEROES_AMBER) } else { shade(cyan, 0.2) })
+    }
+    // Someone's mug.
+    p.block(u + 2.0, v + 11.0, 3.5, 3.5, 10.6, 4.5, hex(HEROES_RED))
+    true
 }
