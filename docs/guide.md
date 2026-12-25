@@ -38,6 +38,8 @@ Work OS asks the `opencode` and `claude` commands which sessions exist. Neither 
 
 A session sits at the project whose folder it was started in, or the closest one above. Sessions outside your projects are not shown.
 
+A session's discussion header and panel show the repository and the worktree or branch it is really editing. When two active agents share one checkout, or two checkouts of one repository write the same file, both carry a warning marker and the panel says why. Only file writes in the agent's transcript count: changes made through shell commands are missed.
+
 ### Discussions
 
 Click an agent in its office, or its panel at the bottom, on the map too, to read your discussion with it: its last messages, and, while it works, what it thinks and does. In an office, `Enter` opens it as well. Meanwhile the arrows leave the office alone. `Tab` and `Space` go on to another agent's discussion, and `Esc` closes it.
@@ -68,6 +70,7 @@ On the map and in an office:
 | click, arrows | pick a project; left and right also go on to the next office |
 | `1`-`9` | on the map, walk into an office; in an office, pick a project |
 | `PageUp` / `PageDown` | previous / next office |
+| `Ctrl`+`K` | search projects and sessions |
 | `,` or `o` | the map, or back into the office |
 | `Space` | next agent waiting for you, in any office |
 | `Tab` | next agent of the same project |
@@ -82,6 +85,8 @@ On the map and in an office:
 | `r` | show the latest news now rather than within 2 seconds |
 | `Esc` | drop the reply you were typing, close the discussion, go back to the map, then to the settings: one at a time |
 | `q` | quit |
+
+Shortcuts follow the character your keyboard layout produces: on AZERTY the key labelled `q` quits and the key labelled `a` does nothing. Digits work whether your layout needs Shift for them or not.
 
 While a reply is unsent, arrows and page changes wait: send it, or press `Esc`. Clicking another project drops it. In the reply box, letters are text and not shortcuts.
 

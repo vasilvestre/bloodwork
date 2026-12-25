@@ -133,6 +133,26 @@ fn footer_speech(sess: Session) -> str {
     one_line_truncate(speech_line(sess), SPEECH_INPUT_MAX)
 }
 
+fn session_where(sess: Session) -> str {
+    let parts: Vec<str> = []
+    if !sess.worktree.is_empty() { parts.push("worktree ${sess.worktree}") }
+    if !sess.branch.is_empty() { parts.push("branch ${sess.branch}") }
+    std.text.join(parts, " ")
+}
+
+fn session_place(sess: Session, project: str) -> str {
+    let repo = if sess.repo_root.is_empty() { project.clone() } else { leaf(sess.repo_root) }
+    let parts: Vec<str> = []
+    if !repo.is_empty() { parts.push(repo) }
+    let where = session_where(sess)
+    if !where.is_empty() { parts.push(where) }
+    std.text.join(parts, "  |  ")
+}
+
+fn warning_shown(sess: Session) -> bool {
+    !sess.collision.is_empty() && sess.perm_id.is_empty() && sess.form_id.is_empty()
+}
+
 /// Under an open discussion, what is asked, else how to answer.
 fn talk_hint(sess: Session) -> str {
     if sess.attention { return footer_speech(sess) }
@@ -157,14 +177,23 @@ fn footer_status(s: State, fi: u64) -> str {
     if has_form {
         return "form pending: answer + Enter"
     }
-    if talking(s) {
-        return if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 { "Tab next agent | e editor | Esc closes" } else { "e editor | Esc closes" }
+    let base = if talking(s) {
+        if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 { "Tab next agent | e editor | Esc closes" } else { "e editor | Esc closes" }
+    } else if s.page is .Campus {
+        "Enter walks in | click here to read the discussion"
+    } else if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 {
+        "Enter reads the discussion | Tab next agent | e editor"
+    } else {
+        "Enter reads the discussion | e editor"
     }
-    if s.page is .Campus { return "Enter walks in | click here to read the discussion" }
-    if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 {
-        return "Enter reads the discussion | Tab next agent | e editor"
-    }
-    "Enter reads the discussion | e editor"
+    let sess = s.sessions[fi].clone()
+    let extras: Vec<str> = []
+    if !sess.collision.is_empty() { extras.push("! ${sess.collision}") }
+    let where = session_where(sess)
+    if !where.is_empty() { extras.push(where) }
+    if extras.is_empty() { return base }
+    extras.push(base)
+    one_line_truncate(std.text.join(extras, " | "), STATUS_MAX)
 }
 
 fn display_name(name: str) -> str {
@@ -453,10 +482,19 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                     let tag_font = ui.Font { scale: 0.8, face: ui.FACE_BOLD, align: .Center, ..ui.Font.body() }
                     let tag = v.style(ui.Style { bg: .Some(agent_color(s.sessions[fi].agent, s.dark)), color: .Some(hex(0x14151Fu32)), radius: 2.0, font: tag_font })
                     let tag_w = v.measure_text(kind, tag_font) + 12.0
+                    let mark = warning_shown(s.sessions[fi].clone())
+                    let title_w = speech_w - tag_w - 8.0 - if mark { 23.0 } else { 0.0 }
                     v.col("tag", ui.Box { w: .Fixed(tag_w), h: .Fixed(16.0), justify: .Center, style: tag }) { mut v =>
                         v.text_box("kind", kind, ui.Sizing.Fixed { pt: tag_w }, ui.Sizing.Fixed { pt: 14.0 }, tag)
                     }
-                    v.text("title", fit_text(mut v, s.sessions[fi].title, title_font, speech_w - tag_w - 8.0), strong)
+                    v.text("title", fit_text(mut v, s.sessions[fi].title, title_font, title_w), strong)
+                    if mark {
+                        let warn_font = ui.Font { scale: 0.8, face: ui.FACE_BOLD, align: .Center, ..ui.Font.body() }
+                        let warn = v.style(ui.Style { bg: .Some(hex(ALERT)), border_w: 1.0, border: .Some(hex(0xFFFFFFu32)), radius: 2.0, color: .Some(hex(0xFFFFFFu32)), font: warn_font })
+                        v.col("warn", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), justify: .Center, style: warn }) { mut v =>
+                            v.text_box("mark", "!", ui.Sizing.Fixed { pt: 15.0 }, ui.Sizing.Fixed { pt: 13.0 }, warn)
+                        }
+                    }
                 }
                 v.text("speech", fit_text(mut v, if talking(s) { talk_hint(s.sessions[fi]) } else { footer_speech(s.sessions[fi]) }, ui.Font.body(), speech_w * SPEECH_LINES), text)
                 let cut = s.status.is_empty() && !shown_permission(s).is_empty() && !perm_shown(s, mut v, fi, panel_w)
@@ -580,6 +618,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 }
             }
             let ghost_style = v.style(ui.Style {})
+            let warn_style = v.style(ui.Style { bg: .Some(hex(ALERT)), radius: 3.0 })
             v.stack("tiles", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h) }) { mut v =>
                 v.tris(mesh)
                 draw_hud(s, mut v, fit.w)
@@ -607,6 +646,13 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                             v.on_click(.TalkTo { index: i })
                         }
                     }
+                    if !s.sessions[i].collision.is_empty() {
+                        let wkey = std.text.concat("warn_", npc_key(s.sessions[i].agent, s.sessions[i].id))
+                        let wpos = ui.Insets { left: x - 3.0 * fit.k, top: y - NPC_H * fit.k - 9.0 * fit.k, right: 0.0, bottom: 0.0 }
+                        v.col(wkey, ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: wpos }) { mut v =>
+                            v.stack("ring", ui.Box { w: .Fixed(6.0 * fit.k), h: .Fixed(6.0 * fit.k), style: warn_style }) { mut _v => {} }
+                        }
+                    }
                 }
                 let (x, y) = fit.at(r, you.0, you.1)
                 let walk_pos = ui.Insets { left: x - WALKER_W * fit.k * 0.5, top: y - WALKER_H * fit.k, right: 0.0, bottom: 0.0 }
@@ -616,6 +662,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 if focused is .Some(fi) {
                     if talking(s) { draw_talk(s, mut v, fi, fit.w, fit.h) }
                 }
+                if s.search_open { draw_search(s, mut v, fit.w, fit.h) }
             }
             draw_footer(s, mut v, focused, fit.w)
         }
@@ -625,12 +672,22 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
 
 /// The keys of the page on screen.
 fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
+    // The palette takes the keys while it is open, so no shortcut runs behind it.
+    if s.search_open {
+        v.key(ui.KeyIn.Up, ui.Mods {}, .SearchUp)
+        v.key(ui.KeyIn.Down, ui.Mods {}, .SearchDown)
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .SearchPick)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .SearchClose)
+        v.key(ui.KeyIn.Backspace, ui.Mods {}, .SearchBackspace)
+        return
+    }
     // Only what the discussion and its reply need: the office behind must not move.
     if !talking(s) {
         selection_keys(mut v)
         v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
         v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
     }
+    // Shells report these as the layout's produced character; only Windows Ctrl/Alt chords name physical keys.
     v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
     v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
     v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods {}, .ToggleMusic)
@@ -672,6 +729,7 @@ fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
     let enter: Msg = if s.page is .Campus { .EnterOffice { index: office_index(s) } } else if focused is .Some(_) { .Talk } else { .Open }
     // Escape steps back: from an office to the map, from the map to the settings.
     let out: Msg = .Turn { page: if s.page is .Office && s.offices.len() > 1u64 { .Campus } else { .Settings } }
+    v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { ctrl: true }, .SearchOpen)
     if focused is .Some(fi) {
         v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
         if !s.sessions[fi].perm_id.is_empty() {

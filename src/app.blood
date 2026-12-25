@@ -57,6 +57,24 @@ pub struct Session {
     pub resume_id: str = ""
     pub background: bool = false
     pub cwd: str = ""
+    /// Repository root and checkout details read from the effective checkout, without running git.
+    pub repo_root: str = ""
+    /// Folder holding the `.git` of the checkout the session is really editing.
+    pub checkout: str = ""
+    pub worktree: str = ""
+    pub branch: str = ""
+    /// File paths written by recent tool calls, relative to the checkout root.
+    pub touched: Vec<str> = []
+    /// Transcript size when `touched` was last read.
+    pub touch_size: u64 = 0
+    /// When the last write in the transcript happened, 0 when unknown.
+    pub wrote_at: i64 = 0
+    /// Session id of the agent that started this one, empty when none is exposed.
+    pub parent: str = ""
+    /// Why another session may overwrite its files, empty when alone.
+    pub collision: str = ""
+    /// Session keys of the sessions it collides with.
+    pub conflicts: Vec<str> = []
 }
 
 struct Board {
@@ -97,6 +115,10 @@ pub struct State {
     /// Folder of the current office.
     pub office: str = ""
     pub page: Page = .Office
+    /// Quick search palette open, its query and highlighted row.
+    pub search_open: bool = false
+    pub search_query: str = ""
+    pub search_pick: u64 = 0
     /// The map is where you live, and where other pages return to. Off once you walk into an office.
     pub floor: bool = false
     /// Line picked in the archive, or card picked among the worlds.
@@ -207,6 +229,13 @@ pub enum Msg {
     EnterOffice { index: u64 }
     /// Goes to a desk on the map, and into its office when you are already there.
     PickDesk { office: u64, desk: u64 }
+    SearchOpen
+    SearchClose
+    SearchChar { ch: u32 }
+    SearchBackspace
+    SearchUp
+    SearchDown
+    SearchPick
     Turn { page: Page }
     Fire
     Hire { index: u64 }
@@ -476,6 +505,27 @@ fn update(mut s: State, move msg: Msg) {
         }
         .CloseTalk => { s.talk = "" }
         .Scroll { to } => { s.talk_back = to }
+        .SearchOpen => {
+            if footer_open(s) && !s.projects.is_empty() && !s.search_open {
+                s.search_open = true
+                s.search_query = ""
+                s.search_pick = 0u64
+            }
+        }
+        .SearchClose => { search_off(mut s) }
+        .SearchChar { ch } => {
+            if printable(ch) {
+                s.search_query = append_char(s.search_query, ch)
+                s.search_pick = 0u64
+            }
+        }
+        .SearchBackspace => {
+            s.search_query = drop_last_char(s.search_query)
+            s.search_pick = 0u64
+        }
+        .SearchUp => search_move(mut s, -1)
+        .SearchDown => search_move(mut s, 1)
+        .SearchPick => { let _ = go_hit(mut s) }
         .PinFocus => { s.chosen = focus_key(s) }
         .Attach => ask_files(mut s, false)
         .Paste => ask_files(mut s, true)
@@ -554,6 +604,26 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CloseTalk => {
             update(mut s, move msg)
             cmds.focus(ui.Id.none())
+        }
+        .SearchOpen => {
+            update(mut s, move msg)
+            if s.search_open { cmds.focus(search_id()) }
+        }
+        .SearchClose => {
+            update(mut s, move msg)
+            cmds.focus(ui.Id.none())
+        }
+        .SearchPick => {
+            update(mut s, move msg)
+            if !s.search_open {
+                let reply = false
+                if talking(s) {
+                    if focus_index(s) is .Some(fi) {
+                        if s.sessions[fi].perm_id.is_empty() { reply = true }
+                    }
+                }
+                if reply { cmds.focus(ui.key("root").child("footer").child("reply")) } else { cmds.focus(ui.Id.none()) }
+            }
         }
         _ => update(mut s, move msg)
     }

@@ -281,6 +281,11 @@ fn crowd_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>, leav
                     paint_zed(mut p, left, y - 47.0, 1.0, ink)
                     if s.tick % 2u64 == 0u64 { paint_zed(mut p, left - 8.0, y - 57.0, 1.3, ink) }
                 }
+                if !s.sessions[index].collision.is_empty() {
+                    let (x, y) = p.at(q.u, q.v, 0.0)
+                    p.rect(x - 3.0, y - 58.0, 6.0, 6.0, hex(ALERT))
+                    p.rect(x - 3.0, y - 50.0, 2.0, 3.0, hex(ALERT))
+                }
             }
             .Seat => {
                 paint_chair_seat(mut p, q.u, q.v)

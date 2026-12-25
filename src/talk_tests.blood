@@ -150,3 +150,61 @@ test "talk moves the dots of a working agent, and shows none for an idle one" {
     s.sessions[0].busy = false
     assert dots_width(s) is .None
 }
+
+test "a discussion reads oldest to newest, with the latest visible" {
+    let s = long_talk()
+    s.talk_log = [
+        Say { mine: true, text: "a" },
+        Say { mine: false, text: "a longer latest message" },
+    ]
+    act(mut s, .Talk)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let log = ui.key("root").child("tiles").child("talk_dim").child("talk").child("log")
+    let .Some(lr) = ui.Scene.rect_of(w, log) else { assert false; return }
+    let .Some(first) = ui.Scene.rect_of(w, log.index(0u64).child("text")) else { assert false; return }
+    let .Some(latest) = ui.Scene.rect_of(w, log.index(3u64).child("text")) else { assert false; return }
+    assert first.y < latest.y
+    assert latest.w > first.w
+    assert latest.y >= lr.y && latest.y + latest.h <= lr.y + lr.h
+}
+
+test "the newest message is on screen when a long discussion opens" {
+    let s = long_talk()
+    act(mut s, .Talk)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let log = ui.key("root").child("tiles").child("talk_dim").child("talk").child("log")
+    let .Some(lr) = ui.Scene.rect_of(w, log) else { assert false; return }
+    let rows = ((lr.h - 2.0 * BUBBLE_EDGE) / LINE_H).to_u64()
+    let .Some(latest) = ui.Scene.rect_of(w, log.index(rows - 1u64).child("text")) else { assert false; return }
+    assert latest.y >= lr.y && latest.y + latest.h <= lr.y + lr.h
+}
+
+test "talk scrollbar thumb shows the visible part and moves with the scroll" {
+    let (y0, h) = scroll_thumb(40u64, 10u64, 0u64, 200.0)
+    assert h == 50.0 && y0 == 150.0
+    let (y1, h1) = scroll_thumb(40u64, 10u64, 15u64, 200.0)
+    assert h1 == 50.0 && y1 == 75.0
+    let (y2, h2) = scroll_thumb(40u64, 10u64, 30u64, 200.0)
+    assert h2 == 50.0 && y2 == 0.0
+    // The scroll never passes the track ends.
+    let (y3, _) = scroll_thumb(40u64, 10u64, 99u64, 200.0)
+    assert y3 == 0.0
+    // No overflow: the thumb fills the track.
+    let (y4, h4) = scroll_thumb(10u64, 10u64, 0u64, 200.0)
+    assert h4 == 200.0 && y4 == 0.0
+    // More content makes a smaller thumb.
+    let (_, small) = scroll_thumb(80u64, 10u64, 0u64, 200.0)
+    assert small == 25.0 && small < h
+}
+
+test "opencode messages come from its newest-first API and still read oldest first" {
+    let thread = "{\"data\":[{\"time\":{\"created\":20},\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Later\"}]},{\"time\":{\"created\":10},\"type\":\"user\",\"text\":\"Hi\"}]}"
+    assert opencode_talk(thread) == [Say { mine: true, text: "Hi" }, Say { mine: false, text: "Later" }]
+    assert last_asked(opencode_talk(thread)) == "Hi"
+    let busy = "{\"data\":[{\"time\":{\"created\":30},\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"hm\"},{\"type\":\"tool\",\"name\":\"bash\",\"state\":{\"input\":{\"command\":\"ls\"}}}]},{\"time\":{\"created\":20},\"type\":\"user\",\"text\":\"Hi\"}]}"
+    assert opencode_doing(busy) == "hm\nbash: ls"
+}

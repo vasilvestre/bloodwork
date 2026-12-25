@@ -30,11 +30,14 @@ const TALK_CHECK_NS: u64 = 100_000_000
 const TALK_ROUNDS: u64 = 15
 const TALK_W: f32 = 860.0
 const TALK_PAD: f32 = 14.0
-const TALK_HEAD: f32 = 104.0
+const TALK_HEAD: f32 = 140.0
 const BUBBLE_PAD: f32 = 12.0
 /// How far a bubble reaches above its first line and below its last.
 const BUBBLE_EDGE: f32 = 6.0
 const LINE_H: f32 = 19.0
+/// Width reserved on the right of the log for its vertical scrollbar, and the bar's thickness.
+const SCROLL_W: f32 = 12.0
+const SCROLL_TRACK: f32 = 4.0
 
 /// The discussion covers the office. Over an office or the map. It closes when its session leaves the front.
 fn talking(s: State) -> bool {
@@ -195,6 +198,26 @@ fn claude_talk(tail: str) -> Vec<Say> {
     out
 }
 
+/// Creation time of an opencode message, 0 when it has none.
+fn created_at(msg: std.json.DocNode) -> u64 {
+    let .Some(time) = msg.get("time") else { return 0u64 }
+    let .Some(created) = time.get("created") else { return 0u64 }
+    created.as_u64() ?? 0u64
+}
+
+/// The messages of an opencode session, oldest first. The session API lists them newest first.
+fn opencode_messages(data: std.json.DocNode) -> Vec<std.json.DocNode> {
+    let msgs: Vec<std.json.DocNode> = []
+    if !data.is_array() { return msgs }
+    for i in 0..data.len() {
+        let .Some(msg) = data.at(i) else { continue }
+        msgs.push(msg)
+    }
+    // Messages without a time keep the order the API gave them.
+    msgs.sort_by_key({ m => created_at(m) })
+    msgs
+}
+
 /// The last messages of an opencode session, oldest first.
 fn opencode_talk(text: str) -> Vec<Say> {
     let out: Vec<Say> = []
@@ -202,10 +225,10 @@ fn opencode_talk(text: str) -> Vec<Say> {
     let .Some(doc) = parsed else { return out }
     let root = doc.root()
     let .Some(data) = root.get("data") else { return out }
-    if !data.is_array() { return out }
-    let n = data.len()
+    let msgs = opencode_messages(data)
+    let n = msgs.len()
     for i in n.saturating_sub(TALK_MAX)..n {
-        let .Some(msg) = data.at(i) else { continue }
+        let msg = msgs[i]
         let kind = node_str(msg, "type")
         if kind != "user" && kind != "assistant" { continue }
         let said = node_str(msg, "text")
@@ -284,13 +307,13 @@ fn opencode_doing(text: str) -> str {
     let .Some(doc) = parsed else { return "" }
     let root = doc.root()
     let .Some(data) = root.get("data") else { return "" }
-    if !data.is_array() { return "" }
+    let msgs = opencode_messages(data)
     let thought = ""
     let tool = ""
-    let i = data.len()
+    let i = msgs.len()
     while i > 0u64 {
         i = i - 1u64
-        let .Some(msg) = data.at(i) else { continue }
+        let msg = msgs[i]
         let kind = node_str(msg, "type")
         if kind == "user" { break }
         if kind != "assistant" { continue }
@@ -483,6 +506,17 @@ fn clamp_back(to: i64, most: i64) -> i64 {
     if to < 0 { 0 } else if to > most { most } else { to }
 }
 
+/// Scrollbar thumb inside a track `track_h` points tall: offset from the top, and height.
+/// `back` is the number of lines scrolled up from the newest line.
+fn scroll_thumb(total: u64, shown: u64, back: u64, track_h: f32) -> (f32, f32) {
+    if shown == 0u64 || total <= shown || track_h <= 0.0 { return (0.0, track_h) }
+    let h = track_h * shown.to_f32() / total.to_f32()
+    let max_back = total - shown
+    let up = if back > max_back { max_back } else { back }
+    let travel = track_h - h
+    (travel * (1.0 - up.to_f32() / max_back.to_f32()), h)
+}
+
 /// The part of a bubble on screen, from its first visible line. What is cut runs past the clip.
 fn paint_bubble(mut v: ui.View<Msg>, line: TalkLine, x: f32, count: u64, ends: bool, fill: ui.Color, edge: ui.Color) {
     let above = if line.first { BUBBLE_EDGE } else { 2.0 * LINE_H }
@@ -497,6 +531,7 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
     let color = agent_color(sess.agent, s.dark)
     let accent = palette(s.dark).accent
     let pw = if w < TALK_W { w } else { TALK_W }
+    let log_w = pw - SCROLL_W
     let inner = pw - 2.0 * TALK_PAD
     let font = ui.Font.body()
     let small = ui.Font { scale: 0.88, ..ui.Font.body() }
@@ -534,12 +569,28 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
                 let doing = if sess.attention { "waiting for you" } else if sess.busy { "working" } else { "idle" }
                 let help = if at > 0 { "End: latest" } else { "wheel or arrows: older" }
                 v.text("about", fit_text(mut v, "$name in ${s.projects[sess.project].name}, $doing  |  $help  |  Esc closes", small, inner), quiet)
+                let where = session_place(sess.clone(), s.projects[sess.project].name.clone())
+                if !where.is_empty() {
+                    v.text("where", fit_text(mut v, where, small, inner), quiet)
+                }
+                if !sess.collision.is_empty() {
+                    let alarm = v.style(ui.Style { color: .Some(hex(ALERT)), font: small })
+                    v.text("warn", fit_text(mut v, "! ${sess.collision}", small, inner), alarm)
+                }
                 let asked = last_asked(s.talk_log)
                 if !asked.is_empty() {
                     v.text("asked", fit_text(mut v, one_line_truncate("You asked: ${asked.replace("# ", "")}", SAY_MAX), font, inner * SPEECH_LINES), ink)
                 }
             }
-            v.col("log", ui.Box { h: .Fixed(rows.to_f32() * LINE_H + 2.0 * BUBBLE_EDGE), justify: .End, pad: ui.Insets { left: 0.0, top: BUBBLE_EDGE, right: 0.0, bottom: BUBBLE_EDGE }, style: clip }) { mut v =>
+            v.col("log", ui.Box { h: .Fixed(rows.to_f32() * LINE_H + 2.0 * BUBBLE_EDGE), justify: .End, pad: ui.Insets { left: 0.0, top: BUBBLE_EDGE, right: SCROLL_W, bottom: BUBBLE_EDGE }, style: clip }) { mut v =>
+                // shortcut: the thumb measures the loaded lines window, not the whole history talk_lines caps; upgrade if the log loads every message.
+                if lines.len() > rows && rows > 0u64 {
+                    let track_h = rows.to_f32() * LINE_H
+                    let track_x = log_w + (SCROLL_W - SCROLL_TRACK) * 0.5
+                    let (thumb_y, thumb_h) = scroll_thumb(lines.len(), rows, back, track_h)
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: track_x, y: BUBBLE_EDGE, w: SCROLL_TRACK, h: track_h }, fill: look.edge, radius: SCROLL_TRACK * 0.5 })
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: track_x, y: BUBBLE_EDGE + thumb_y, w: SCROLL_TRACK, h: thumb_h }, fill: color, radius: SCROLL_TRACK * 0.5 })
+                }
                 if lines.is_empty() {
                     v.text("none", if s.talk_for == s.talk { "Nothing said yet, or its history could not be read." } else { "Reading the discussion..." }, pale)
                 }
@@ -547,7 +598,7 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
                 for k in 0..first - back {
                     let i = first - 1u64 - k
                     let line = lines[i].clone()
-                    let x = if line.mine { pw - line.w } else { 0.0 }
+                    let x = if line.mine { log_w - line.w } else { 0.0 }
                     v.row_ix(k, ui.Box { h: .Fixed(LINE_H), align: .Center, pad: ui.Insets { left: x + BUBBLE_PAD, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         if !line.gap && (k == 0u64 || line.first) {
                             let end = i

@@ -1,0 +1,227 @@
+namespace app
+
+// Quick search over the projects and sessions the app already knows.
+
+const SEARCH_ROWS: u64 = 8
+const SEARCH_W: f32 = 560.0
+const SEARCH_ROW_H: f32 = 24.0
+const SEARCH_PAD: f32 = 12.0
+
+/// What the quick search lists: an entry of the roster, or of the crew.
+@derive(Copy, Eq)
+pub enum Hit {
+    Project { index: u64 }
+    Session { index: u64 }
+}
+
+fn agent_word(agent: Agent) -> str {
+    match agent {
+        .Opencode => "opencode"
+        .Claude => "claude"
+    }
+}
+
+fn has_fold(text: str, q: str) -> bool {
+    if q.is_empty() { return true }
+    std.text.contains(std.text.lower(text), q)
+}
+
+fn starts_fold(text: str, q: str) -> bool {
+    if q.is_empty() { return true }
+    std.text.starts_with(std.text.lower(text), q)
+}
+
+/// Projects and sessions matching `query`, prefix matches first, at most `SEARCH_ROWS`.
+pub fn search_hits(roster: Vec<Project>, crew: Vec<Session>, query: str) -> Vec<Hit> {
+    let q = std.text.lower(query)
+    let first: Vec<Hit> = []
+    let rest: Vec<Hit> = []
+    for i in 0..roster.len() {
+        let p = roster[i].clone()
+        if !(has_fold(p.name, q) || has_fold(p.path, q)) { continue }
+        let prefix = starts_fold(p.name, q) || starts_fold(p.path, q)
+        if prefix { first.push(Hit.Project { index: i }) } else { rest.push(Hit.Project { index: i }) }
+    }
+    for i in 0..crew.len() {
+        let sess = crew[i].clone()
+        let name = if sess.project < roster.len() { roster[sess.project].name.clone() } else { "" }
+        let agent = agent_word(sess.agent)
+        let hit = has_fold(sess.title, q) || has_fold(sess.says, q) || has_fold(agent, q) || has_fold(name, q)
+        if !hit { continue }
+        let prefix = starts_fold(sess.title, q) || starts_fold(sess.says, q) || starts_fold(agent, q) || starts_fold(name, q)
+        if prefix { first.push(Hit.Session { index: i }) } else { rest.push(Hit.Session { index: i }) }
+    }
+    let out: Vec<Hit> = []
+    for h in first {
+        if out.len() < SEARCH_ROWS { out.push(h) }
+    }
+    for h in rest {
+        if out.len() < SEARCH_ROWS { out.push(h) }
+    }
+    out
+}
+
+/// (kind, label, office · project) of one hit.
+fn hit_row(s: State, hit: Hit) -> (str, str, str) {
+    match hit {
+        .Project { index } => {
+            if index >= s.roster.len() { return ("project", "", "") }
+            let p = s.roster[index].clone()
+            ("project", p.name.clone(), "${leaf(p.office)} · ${p.name}")
+        }
+        .Session { index } => {
+            if index >= s.crew.len() { return ("opencode", "", "") }
+            let sess = s.crew[index].clone()
+            let proj = if sess.project < s.roster.len() { s.roster[sess.project].clone() } else { Project { name: "", path: "" } }
+            let label = if sess.title.is_empty() {
+                if sess.says.is_empty() { "untitled" } else { sess.says.clone() }
+            } else {
+                sess.title.clone()
+            }
+            (agent_word(sess.agent), label, "${leaf(proj.office)} · ${proj.name}")
+        }
+    }
+}
+
+fn search_id() -> ui.Id {
+    ui.key("root").child("tiles").child("search_dim").child("search")
+}
+
+fn search_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        // Ctrl, Alt and Super chords carry a letter too, but type nothing.
+        .Key { key: .Char { .. }, .. } if e.mods.ctrl || e.mods.opt || e.mods.cmd => .Pass
+        .Key { key, repeat } => {
+            match key {
+                .Char { ch } => { if printable(ch) { .Send(.SearchChar { ch }) } else { .Pass } }
+                .Space => .Send(.SearchChar { ch: 32u32 })
+                .Backspace => .Send(.SearchBackspace)
+                .Enter => if repeat { .Take } else { .Send(.SearchPick) }
+                .Escape => .Send(.SearchClose)
+                .Up => .Send(.SearchUp)
+                .Down => .Send(.SearchDown)
+                _ => .Take
+            }
+        }
+        .Text { text } => {
+            let ch = std.text.scalar_at(text, 0u64)
+            if printable(ch) && std.text.from_scalar(ch) == text { .Send(.SearchChar { ch }) } else { .Take }
+        }
+        .Down { .. } => .Take
+        _ => .Pass
+    }
+}
+
+fn search_off(mut s: State) {
+    s.search_open = false
+    s.search_query = ""
+    s.search_pick = 0u64
+}
+
+fn search_move(mut s: State, by: i64) {
+    let hits = search_hits(s.roster, s.crew, s.search_query)
+    if hits.is_empty() { s.search_pick = 0u64; return }
+    let at = s.search_pick.to_i64() + by
+    if at < 0 { s.search_pick = 0u64 } else if at >= hits.len().to_i64() { s.search_pick = hits.len() - 1u64 } else { s.search_pick = at.to_u64() }
+}
+
+fn find_desk(s: State, roster_i: u64) -> Option<(u64, u64)> {
+    for oi in 0..s.offices.len() {
+        let desks = s.offices[oi].desks.clone()
+        for dk in 0..desks.len() {
+            if desks[dk] == roster_i { return Option.Some((oi, dk)) }
+        }
+    }
+    Option.None
+}
+
+/// Goes to a project's office and selects its desk, like `.PickDesk`.
+fn pick_project(mut s: State, roster_i: u64) -> bool {
+    let .Some((oi, dk)) = find_desk(s, roster_i) else { return false }
+    if !may_leave(mut s) { return false }
+    if oi == office_index(s) && dk == s.selected {
+        update(mut s, .EnterOffice { index: oi })
+    } else {
+        drop_focus(mut s)
+        enter_office(mut s, oi, dk)
+    }
+    true
+}
+
+/// Selects a session's project and opens its discussion, like `.TalkTo`.
+fn pick_session(mut s: State, crew_i: u64) -> bool {
+    if crew_i >= s.crew.len() { return false }
+    let sess = s.crew[crew_i].clone()
+    let key = session_key(sess)
+    let .Some((oi, dk)) = find_desk(s, sess.project) else { return false }
+    if !(key == focus_key(s) || may_leave(mut s)) { return false }
+    if oi != office_index(s) {
+        drop_focus(mut s)
+        enter_office(mut s, oi, dk)
+    } else if dk != s.selected {
+        s.selected = dk
+    }
+    s.chosen = key.clone()
+    open_talk(mut s)
+    true
+}
+
+fn go_hit(mut s: State) -> bool {
+    let hits = search_hits(s.roster, s.crew, s.search_query)
+    if hits.is_empty() { return false }
+    let at = if s.search_pick < hits.len() { s.search_pick } else { 0u64 }
+    match hits[at] {
+        .Project { index } => {
+            if pick_project(mut s, index) { search_off(mut s); return true }
+            false
+        }
+        .Session { index } => {
+            if pick_session(mut s, index) { search_off(mut s); return true }
+            false
+        }
+    }
+}
+
+/// The centred palette over the office or the map, with the query field focused.
+fn draw_search(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let accent = palette(s.dark).accent
+    let title_font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.88, ..ui.Font.body() }
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true, pad: ui.Insets.all(SEARCH_PAD) })
+    let field = v.style(ui.Style { bg: .Some(if s.dark { hex(0x14151Fu32) } else { hex(0xFFFFFFu32) }), border_w: 2.0, border: .Some(accent), corners: .Sharp, clip_children: true, pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 } })
+    let text = v.style(ui.Style { color: .Some(look.text), font: small })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let strong = v.style(ui.Style { color: .Some(look.text), font: title_font })
+    let bare = v.style(ui.Style {})
+    let hits = search_hits(s.roster, s.crew, s.search_query)
+    let shown = if hits.len() > SEARCH_ROWS { SEARCH_ROWS } else { hits.len() }
+    let at = if s.search_pick < shown { s.search_pick } else { 0u64 }
+    let pw = if w < SEARCH_W { w } else { SEARCH_W }
+    let inner = pw - 2.0 * SEARCH_PAD - 4.0
+    v.col("search_dim", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: bare }) { mut v =>
+        // Past the scene, to the edges of the window, like the discussion.
+        v.paint_rect(ui.PaintRect { at: ui.Rect { x: -ROOT_PAD, y: -ROOT_PAD, w: w + 2.0 * ROOT_PAD, h: h + FOOTER_H + GAP + 2.0 * ROOT_PAD }, fill: ui.Color.from_rgb(0x0B0D16u32, 0.72) })
+        v.col("search", ui.Box { w: .Fixed(pw), gap: 6.0, style: panel }) { mut v =>
+            v.text("title", "Search", strong)
+            v.col("field", ui.Box { w: .Fixed(inner), style: field }) { mut v =>
+                let query_text = if s.search_query.is_empty() { "Search projects and sessions..." } else { "${s.search_query}_" }
+                v.text("query", fit_text(mut v, query_text, small, inner - 16.0), if s.search_query.is_empty() { quiet } else { text })
+            }
+            for k in 0..shown {
+                let (kind, label, where) = hit_row(s, hits[k])
+                let picked = k == at
+                let line = v.style(ui.Style { bg: .Some(if picked { look.lit } else { look.bg }), border_w: 2.0, border: .Some(if picked { accent } else { look.bg }), corners: .Sharp, color: .Some(look.text), font: small })
+                v.row("hit_$k", ui.Box { w: .Fixed(inner), h: .Fixed(SEARCH_ROW_H), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: line }) { mut v =>
+                    let rest = inner - 16.0 - 78.0
+                    v.text("kind", kind, line)
+                    v.text("label", fit_text(mut v, label, small, rest * 0.58), line)
+                    v.text("where", fit_text(mut v, where, small, rest * 0.42), line)
+                }
+            }
+            if shown == 0u64 { v.text("none", "No matches", quiet) }
+            v.text("help", fit_text(mut v, "Up and Down pick  |  Enter goes  |  Esc closes", small, inner), quiet)
+        }
+        v.on_input(search_input)
+    }
+}
