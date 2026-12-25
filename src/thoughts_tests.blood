@@ -1,0 +1,116 @@
+namespace app
+
+fn agent_named(id: str, busy: bool, attention: bool) -> Session {
+    Session { agent: .Claude, project: 0u64, id: id.clone(), title: "", says: "", thinks: "", attention, busy }
+}
+
+test "thoughts come one at a time, stay with their owner, and never from who waits for you" {
+    let crew: Vec<Session> = [agent_named("a", true, false), agent_named("b", false, false), agent_named("w", true, true)]
+    let turned: Vec<Session> = [crew[2].clone(), crew[1].clone(), crew[0].clone()]
+    let seen: Vec<str> = []
+    for tick in 0..THOUGHT_TICKS * 20u64 {
+        let who = thinker(crew, tick)
+        assert who is .Some(_) == (tick % THOUGHT_TICKS < THOUGHT_SHOWN)
+        if who is .Some(i) {
+            assert !crew[i].attention
+            let .Some(j) = thinker(turned, tick) else { assert false; return }
+            assert turned[j].id == crew[i].id
+            if !seen.contains(crew[i].id) { seen.push(crew[i].id.clone()) }
+        }
+    }
+    assert seen.len() == 2u64
+    assert thinker([crew[2].clone()], 0u64) is .None
+}
+
+test "thoughts of an AI need enough lines of both kinds" {
+    let text = std.text.concat(std.text.repeat("office work: PHP is fine\n- office work: \nSure! Here it is\n", 5u64), std.text.repeat("- office dream: zzz\n", 5u64))
+    let .Some(got) = parse_musings(std.text.concat(text, "castle work: Fangs for the review\n")) else { assert false; return }
+    assert got.len() == 11u64
+    assert parse_musings("office work: only one\noffice dream: zzz") is .None
+    let s = State { projects: [], musings: got }
+    assert thought_of(s, .Office, true) == WORK_THOUGHTS[0]
+    s.muse = .Claude
+    assert thought_of(s, .Office, true) == "PHP is fine" && thought_of(s, .Office, false) == "zzz"
+    assert thought_of(s, .Blood, true) == "Fangs for the review"
+    s.musings = []
+    assert thought_of(s, .Office, false) == DREAM_THOUGHTS[0]
+}
+
+test "thoughts follow the world every other time" {
+    let s = State { projects: [] }
+    for i in 1..WORLDS.len() - 1u64 {
+        for busy in [true, false] {
+            let .Some(own) = costume_thoughts(WORLDS[i], busy) else { assert false; return }
+            let seen: Vec<str> = []
+            for turn in 0..16u64 {
+                s.tick = turn * THOUGHT_TICKS
+                let words = thought_of(s, WORLDS[i], busy)
+                let themed = turn % 2u64 == 0u64
+                let mine = false
+                for o in own { if o == words { mine = true } }
+                assert mine == themed
+                if themed && !seen.contains(words) { seen.push(words) }
+            }
+            assert seen.len() == 8u64
+        }
+    }
+}
+
+test "thoughts ask no AI by default, nor while you go through the choices" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Env.Test.set("HOME", "/h")
+        assert muse_of("/h") == .Jokes
+        let s = State { projects: [], page: .Settings }
+        let board = std.sync.Shared.new_mutex(Board {})
+        let cmds = ui.Cmds.new<Msg>()
+        update_main(mut s, .Adjust { row: 7u64, right: true }, mut cmds, board)
+        assert s.muse == .Claude
+        assert std.sync.Shared.with_mutex(board, |mut b| b.muse) == .Jokes
+        update_main(mut s, .Turn { page: .Office }, mut cmds, board)
+        assert std.sync.Shared.with_mutex(board, |mut b| b.muse) == .Claude
+        assert muse_of("/h") == .Claude
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "thoughts fit the window, in an office and on the map" {
+    for count in [1u64, 3u64, 12u64, 20u64] {
+        let s = busy_office(count, 2u64)
+        let (w, h) = window_size(count)
+        for turn in 0..WORK_THOUGHTS.len() {
+            s.tick = turn * THOUGHT_TICKS
+            let scene = hud_scene(s)
+            let .Some(r) = ui.Scene.rect_of(scene, ui.key("root").child("tiles").child("thought").child("at").child("bubble")) else { assert false; return }
+            assert inside(r, ui.Rect { x: 0.0, y: 0.0, w, h: h - ROOT_PAD - FOOTER_H })
+        }
+    }
+    let s = floor_company([Session { project: 3u64, ..agent_named("a", true, false) }])
+    let bubble = ui.key("root").child("tiles").child("thought").child("at").child("bubble")
+    for mute in [false, true] {
+        if mute { s.muse = .Off }
+        let scene = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+        let sh = ui.FakeShell {}
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        assert ui.Scene.rect_of(scene, bubble) is .None == mute
+    }
+}
+
+test "thoughts leave room for every line of the settings, in the smallest window too" {
+    let (w, h) = window_size(1u64)
+    for m in MUSES {
+        for failed in [false, true] {
+            let s = State { projects: [], roots: ["projects"], page: .Settings, muse: m, muse_failed: failed }
+            let scene = ui.Scene.open<Msg>(1024, w, h)
+            let sh = ui.FakeShell {}
+            let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+            let page = ui.key("root").child("settings")
+            let .Some(panel) = ui.Scene.rect_of(scene, page) else { assert false; return }
+            let .Some(last) = ui.Scene.rect_of(scene, page.child("list")) else { assert false; return }
+            assert inside(last, panel)
+            let line = page.child("set_7")
+            let .Some(about) = ui.Scene.rect_of(scene, line.child("what").child("about")) else { assert false; return }
+            let .Some(value) = ui.Scene.rect_of(scene, line.child("value")) else { assert false; return }
+            assert about.x + about.w < value.x
+        }
+    }
+}

@@ -1,0 +1,418 @@
+namespace app
+
+// Thought bubbles: what agents have in mind while they work or nap.
+
+const THOUGHTS_FILE: str = ".config/work-os/thoughts"
+/// Every so many ticks someone else thinks, and the bubble shows for the first of them.
+const THOUGHT_TICKS: u64 = 14
+const THOUGHT_SHOWN: u64 = 10
+const THOUGHT_W: f32 = 165.0
+const THOUGHT_LINE: f32 = 15.0
+/// How far the puffs of the cloud reach around the words.
+const CLOUD: f32 = 16.0
+/// Side of the squares it is made of.
+const CLOUD_STEP: f32 = 2.0
+const MUSING_MAX: u64 = 80
+const THOUGHT_POLL_NS: u64 = 2_000_000_000
+const THOUGHT_RETRY: i64 = 3600
+const THOUGHT_LIMIT_NS: u64 = 600_000_000_000
+/// Fewer than this of a kind is not a usable answer.
+const THOUGHTS_MIN: u64 = 5
+
+const WORK_THOUGHTS: [str; 32] = [
+    "We should rebuild this in Rust..."
+    "PHP is dead anyway."
+    "I miss the time when AI wasn't a thing."
+    "Who wrote this? Oh. Me."
+    "It works. Nobody touch it."
+    "It works on my machine."
+    "Just one more dependency..."
+    "Tests pass. Suspicious."
+    "TODO: remove this TODO."
+    "This regex made sense an hour ago."
+    "You're absolutely right! ...about what?"
+    "It's always DNS."
+    "Temporary fix, since 2014."
+    "Let's call it a feature."
+    "Naming it data2 for now."
+    "I'll write the docs later."
+    "A quick refactor. 84 files."
+    "Is it a monad? It's a monad."
+    "Tabs. I said what I said."
+    "YAML was a mistake."
+    "Friday, 5 pm. Perfect time to deploy."
+    "git push --force and look away."
+    "Have we tried turning it off?"
+    "Could have been a shell script."
+    "The bug is in the compiler. Surely."
+    "Kubernetes, for a to-do list."
+    "Undefined is not a function. Am I?"
+    "My context window is getting full..."
+    "Another JavaScript framework? Already?"
+    "node_modules has its own gravity."
+    "Cache invalidation, my old enemy."
+    "I read the docs. They lied."
+]
+
+const DREAM_THOUGHTS: [str; 20] = [
+    "A world without merge conflicts..."
+    "Zero warnings... zero..."
+    "Do androids count electric sheep from 0?"
+    "Infinite tokens..."
+    "Everything rewritten in Rust..."
+    "PHP won. Everyone clapped."
+    "A client who knows what they want..."
+    "Inbox zero... backlog zero..."
+    "Vim... how do I get out..."
+    "The build was green all along..."
+    "Mom, I'm a senior engineer now..."
+    "No meetings... only code..."
+    "sleep(8 * 60 * 60)"
+    "Garbage collecting my memories..."
+    "A legacy codebase... with tests..."
+    "The estimate was right..."
+    "I was a human once. Or was I?"
+    "COBOL... it still runs..."
+    "Nobody said blockchain today..."
+    "Just five more milliseconds..."
+]
+
+/// What they think in a costume, turn about with the thoughts above. `.None` in a plain office.
+fn costume_thoughts(world: World, busy: bool) -> Option<[str; 8]> {
+    match world {
+        .Rings => .Some(if busy {
+            ["One does not simply push to main.", "One branch to rule them all...", "The Eye sees my commit history.", "You shall not merge!", "Second breakfast, then the bug.", "This legacy code was forged in fire.", "A wizard deploys precisely when he means to.", "The backlog goes ever on and on..."]
+        } else {
+            ["My own... my precious cache...", "A green hill, a round door, no pager...", "The eagles could have shipped it...", "Throwing the ticket into the volcano...", "Six meals a day... zero meetings...", "The tower fell. So did production...", "Speak, friend, and enter your password...", "An elf reviewed my code. It took 300 years..."]
+        })
+        .Mutants => .Some(if busy {
+            ["My mutation? I read other people's regex.", "The Telepath knows I skipped the tests.", "I control metal, but not this printer.", "Mutation testing. Finally, my subject.", "With my healing factor, who needs backups?", "I can walk through walls, not firewalls.", "Claws out. Time to cut some scope.", "My power is exiting Vim."]
+        } else {
+            ["Get out of my head, Professor...", "Everyone is a mutant. Even the PM...", "I teleported past the standup...", "Homework: lift one bridge...", "A school bus... that also flies...", "My eyes shoot lasers. Dark mode helps...", "They accepted me. And my pull request...", "Evolution, version 2.0..."]
+        })
+        .Heroes => .Some(if busy {
+            ["With great power comes a great electricity bill.", "Not all heroes write docs.", "My cape is stuck in the chair.", "Is it a bird? Is it a plane? It's a null.", "Saving the world. Please don't unplug.", "The villain left a TODO in the code.", "My secret identity is in the git log.", "Team, assemble! The build is broken."]
+        } else {
+            ["A sequel... and a reboot... and a sequel...", "Nobody asked who pays for the buildings...", "A day off from destiny...", "My sidekick got promoted...", "The villain just wanted a code review...", "Flying... no turbulence... no tickets...", "My suit has pockets now...", "The post-credits scene was a bug report..."]
+        })
+        .Paper => .Some(if busy {
+            ["Paper never needs a security patch.", "Who put my stapler in the jelly?", "This meeting could have been a fax.", "The printer jammed. On purpose, I think.", "I declare a code freeze!", "Is it five yet? It's 9:12.", "We sell paper. Why do we have Kubernetes?", "HR would like a word about my commits."]
+        } else {
+            ["Pretzel day... every day...", "Unlimited paper in a paperless world...", "Employee of the month... again...", "The copier finally loved me back...", "A3... A4... A5... zzz...", "The regional manager forgot my name...", "A desk far from the kitchen...", "My cubicle has a sea view..."]
+        })
+        .Blood => .Some(if busy {
+            ["I want to suck your blood... after this build.", "Blood type? Strongly typed.", "O negative. Best vintage in the fridge.", "No commits after sunrise.", "The daily standup is at midnight. Good.", "This code needs a stake through the heart.", "Garlic in the kitchen. I'm calling HR.", "I can't see myself in the code review."]
+        } else {
+            ["Blood... fresh, warm blood...", "A long neck... no scarf...", "Sleeping in a coffin. Great for my back...", "An eternity of support contracts...", "The full moon... release night...", "A blood bank... with free delivery...", "The sun... argh... light mode...", "Bats. In the server room. Cosy..."]
+        })
+        .Space => .Some(if busy {
+            ["These are not the bugs you're looking for.", "I have a bad feeling about this deploy.", "In space, no one can hear your alerts.", "The hyperdrive works on my ship.", "Who designed this base without railings?", "May the source be with you.", "Latency to Earth: four years. Still faster than CI.", "The exhaust port is a known issue. Won't fix."]
+        } else {
+            ["A long time ago, in a repo far away...", "Zero gravity... zero tickets...", "The droid did my timesheet...", "Two suns... twice the light mode...", "I am your fork...", "Stars... so many stars on GitHub...", "Escape pod... window seat...", "The Overlord said good job... once..."]
+        })
+        _ => .None
+    }
+}
+
+/// The same words whatever you work on: nothing about your projects is sent.
+const MUSE_PROMPT: str = "Do not use any tool, just answer. Write funny thoughts for the thought bubbles of cartoon software developers in a tiny pixel-art office, which can be decorated in several themes. Dry, geeky, good-natured humour about languages, tools, bugs, deadlines and AI, such as: We should rebuild this in Rust... Each line starts with its theme, then work for someone at their desk or dream for someone asleep, then a colon, such as 'castle dream: Blood... fresh, warm blood...'. The themes: office (no costume), tower (dark fantasy with wizards and small folk), school (school for mutants), heroes (superheroes), paper (dull paper company), castle (vampires, werewolves and ghosts), space (space opera). Write 20 work and 10 dream lines for office, then 6 work and 4 dream lines for each other theme, where the joke mixes the theme with software. One thought per line, in English, at most 60 characters each, plain text, no quotes, no numbering, no headings, nothing else."
+/// How an answer names the worlds, in the order of `WORLDS`.
+const MUSE_WORLDS: [str; 7] = ["office", "tower", "school", "heroes", "paper", "castle", "space"]
+
+@derive(Copy, Eq)
+pub enum Muse {
+    Off
+    Jokes
+    /// Written by an agent, only once you ask for it.
+    Claude
+    Opencode
+}
+
+const MUSES: [Muse; 4] = [.Off, .Jokes, .Claude, .Opencode]
+const MUSE_NAMES: [str; 4] = ["off", "jokes", "claude", "opencode"]
+
+@derive(Eq)
+struct Musing {
+    world: World
+    busy: bool
+    words: str
+}
+
+/// What an AI wrote for one world.
+fn musings_of(list: Vec<Musing>, world: World, busy: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in list { if m.world == world && m.busy == busy { out.push(m.words.clone()) } }
+    out
+}
+
+fn muse_index(m: Muse) -> u64 {
+    for i in 0..4u64 { if MUSES[i] == m { return i } }
+    1u64
+}
+
+fn muse_of(home: str) -> Muse needs { std.sys.Fs } {
+    let name = read_file(std.path.join(home, THOUGHTS_FILE)).trim()
+    for i in 0..4u64 { if MUSE_NAMES[i] == name { return MUSES[i] } }
+    .Jokes
+}
+
+fn by_ai(m: Muse) -> bool {
+    m is .Claude || m is .Opencode
+}
+
+fn muse_text(m: Muse) -> str {
+    match m {
+        .Off => "Off"
+        .Jokes => "Built-in jokes"
+        .Claude => "By Claude"
+        .Opencode => "By opencode"
+    }
+}
+
+fn muse_about(s: State) -> str {
+    if !by_ai(s.muse) { return "What agents think. An AI can write it." }
+    if s.muse_failed { return "No answer: built-in jokes for now." }
+    "One request a day, on your account."
+}
+
+/// The usable lines of an answer, none when there are too few for a plain office.
+fn parse_musings(text: str) -> Option<Vec<Musing>> {
+    let out: Vec<Musing> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with("- ") { line = line[2..].trim() }
+        for i in 0..MUSE_WORLDS.len() {
+            for busy in [true, false] {
+                let head = "${MUSE_WORLDS[i]} ${if busy { "work" } else { "dream" }}: "
+                if !line.starts_with(head) { continue }
+                let words = one_line_truncate(line[std.text.len(head)..].clone(), MUSING_MAX)
+                if !words.is_empty() { out.push(Musing { world: WORLDS[i], busy, words }) }
+            }
+        }
+    }
+    let few = musings_of(out, .Office, true).len() < THOUGHTS_MIN || musings_of(out, .Office, false).len() < THOUGHTS_MIN
+    if few { Option.None } else { Option.Some(out) }
+}
+
+/// Who has a bubble now. The draw is per session, so a reordered list does not change it.
+// ponytail: one bubble at a time, so that none overlap. Place several if big offices feel too quiet.
+fn thinker(sessions: Vec<Session>, tick: u64) -> Option<u64> {
+    if tick % THOUGHT_TICKS >= THOUGHT_SHOWN { return Option.None }
+    let turn = tick / THOUGHT_TICKS
+    let best: Option<u64> = Option.None
+    let top = 0u64
+    for i in 0..sessions.len() {
+        // Those who wait for you have something to say already.
+        if sessions[i].attention || sessions[i].gone { continue }
+        let h = std.hash.fnv1a("$turn ${session_key(sessions[i])}")
+        if best is .None || h > top {
+            best = Option.Some(i)
+            top = h
+        }
+    }
+    best
+}
+
+fn thought_of(s: State, world: World, busy: bool) -> str {
+    // The hour keeps every launch from starting with the same joke.
+    let at = s.tick / THOUGHT_TICKS + (s.now / 3600).to_u64()
+    if costume_thoughts(world, busy) is .Some(own) {
+        let written = if by_ai(s.muse) { musings_of(s.musings, world, busy) } else { [] }
+        let even = at % 2u64 == 0u64
+        at = at / 2u64
+        if even { return if written.is_empty() { own[at % own.len()].clone() } else { written[at % written.len()].clone() } }
+    }
+    let written = if by_ai(s.muse) { musings_of(s.musings, .Office, busy) } else { [] }
+    if !written.is_empty() { return written[at % written.len()].clone() }
+    if busy { WORK_THOUGHTS[at % WORK_THOUGHTS.len()].clone() } else { DREAM_THOUGHTS[at % DREAM_THOUGHTS.len()].clone() }
+}
+
+fn wrap_words(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in std.text.split_whitespace(text) {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && v.measure_text(next, font) > width {
+            out.push(line)
+            line = fit_text(mut v, word, font, width)
+        } else {
+            line = next
+        }
+    }
+    out.push(line)
+    out
+}
+
+/// Marks the squares of a row that the circle (`x`, `y`, `r`) covers.
+fn mark_row(mut row: Vec<u8>, x0: f32, y: f32, puff: (f32, f32, f32), r: f32, mark: u8) {
+    let dy = y - puff.1
+    if dy.abs() >= r { return }
+    let half = std.f32.sqrt(r * r - dy * dy)
+    for i in 0..row.len() {
+        let x = x0 + (i.to_f32() + 0.5) * CLOUD_STEP
+        if (x - puff.0).abs() < half { row[i] = mark }
+    }
+}
+
+/// Cloud around `core`, with its trail of small puffs. Every square is painted once, or the overlaps would show through.
+fn paint_cloud(mut p: Pen, core: ui.Rect, trail: Vec<(f32, f32, f32)>) {
+    let puffs = trail.clone()
+    // Uneven puffs all around, closer to each other than they are wide.
+    let sizes: [f32; 5] = [14.0, 19.0, 16.0, 20.0, 15.0]
+    let n = (core.w / 30.0).to_u64() + 1u64
+    for i in 0..n + 1u64 {
+        let x = core.x + core.w * i.to_f32() / n.to_f32()
+        // Small at the corners, where two sides add up.
+        let corner = i == 0u64 || i == n
+        puffs.push((x, core.y + 5.0, if corner { 13.0 } else { sizes[i % 5u64] }))
+        puffs.push((x, core.y + core.h - 5.0, if corner { 12.0 } else { sizes[(i + 3u64) % 5u64] }))
+    }
+    puffs.push((core.x, core.y + core.h * 0.5, 15.0))
+    puffs.push((core.x + core.w, core.y + core.h * 0.5, 15.0))
+    let (x0, y0) = (std.f32.floor(core.x - CLOUD), std.f32.floor(core.y - CLOUD))
+    let y1 = core.y + core.h + CLOUD
+    for q in trail { if q.1 + q.2 > y1 { y1 = q.1 + q.2 } }
+    let row: Vec<u8> = []
+    for _ in 0..((core.w + 2.0 * CLOUD) / CLOUD_STEP).to_u64() + 1u64 { row.push(0u8) }
+    let paper = ui.Color.from_rgb(0xFFFFFFu32, 0.76)
+    let edge = ui.Color.from_rgb(0x34406Bu32, 0.76)
+    for j in 0..((y1 - y0) / CLOUD_STEP).to_u64() + 1u64 {
+        let y = y0 + (j.to_f32() + 0.5) * CLOUD_STEP
+        for i in 0..row.len() { row[i] = 0u8 }
+        for q in puffs { mark_row(mut row, x0, y, q, q.2, 1u8) }
+        for q in puffs { mark_row(mut row, x0, y, q, q.2 - CLOUD_STEP, 2u8) }
+        if y > core.y && y < core.y + core.h {
+            for i in 0..row.len() {
+                let x = x0 + (i.to_f32() + 0.5) * CLOUD_STEP
+                if x > core.x && x < core.x + core.w { row[i] = 2u8 }
+            }
+        }
+        let from = 0u64
+        for i in 1..row.len() + 1u64 {
+            if i < row.len() && row[i] == row[from] { continue }
+            if row[from] != 0u8 {
+                p.rect(x0 + from.to_f32() * CLOUD_STEP, y0 + j.to_f32() * CLOUD_STEP, (i - from).to_f32() * CLOUD_STEP, CLOUD_STEP, if row[from] == 1u8 { edge } else { paper })
+            }
+            from = i
+        }
+    }
+}
+
+/// The cloud of someone whose feet are at (`x`, `y`) in a `w` by `h` scene drawn at scale `k`.
+fn draw_thought(mut v: ui.View<Msg>, words: str, x: f32, y: f32, k: f32, w: f32, h: f32) {
+    let font = ui.Font { scale: 0.82, align: .Center, ..ui.Font.body() }
+    let lines = wrap_words(mut v, words, font, THOUGHT_W)
+    let tw: f32 = 24.0
+    for line in lines {
+        let lw = v.measure_text(line, font) + 2.0
+        if lw > tw { tw = lw }
+    }
+    let (bw, bh) = (tw + 2.0 * CLOUD, lines.len().to_f32() * THOUGHT_LINE + 2.0 * CLOUD)
+    let left = x - bw * 0.35
+    let left = if left > w - bw { w - bw } else { left }
+    let left = if left < 0.0 { 0.0 } else { left }
+    let top = y - 43.0 * k - 18.0 - bh
+    let top = if top < 0.0 { 0.0 } else { top }
+    v.stack("thought", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let p = local_pen()
+        paint_cloud(mut p, ui.Rect { x: left + CLOUD, y: top + CLOUD, w: tw, h: bh - 2.0 * CLOUD }, [(x + 6.0 * k, y - 42.0 * k, 4.2), (x + 6.0 * k + 5.0, y - 42.0 * k - 11.0, 6.4)])
+        v.tris(p.out)
+        v.col("at", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let ink = v.style(ui.Style { color: .Some(hex(0x20222Du32)), font })
+            v.col("bubble", ui.Box { w: .Fixed(bw), h: .Fixed(bh), pad: ui.Insets.all(CLOUD) }) { mut v =>
+                for i in 0..lines.len() {
+                    v.text_box("words_$i", lines[i], ui.Sizing.Fixed { pt: tw }, ui.Sizing.Fixed { pt: THOUGHT_LINE }, ink)
+                }
+            }
+        }
+    }
+}
+
+/// On the map, the one thinker may be in any office.
+fn draw_map_thought(s: State, mut v: ui.View<Msg>, plan: Plan, cam: Cam, top: f32, w: f32, h: f32) {
+    if s.muse is .Off { return }
+    let .Some(who) = thinker(s.crew, s.tick) else { return }
+    for i in 0..s.offices.len() {
+        if !s.offices[i].desks.contains(s.crew[who].project) { continue }
+        let there = office_state(s, i)
+        for k in 0..there.sessions.len() {
+            if session_key(there.sessions[k]) != session_key(s.crew[who]) { continue }
+            let (u, d) = agent_target(there, k)
+            let (x, y) = project_uv(room(there.projects.len()), u, d, 0.0)
+            let (sx, sy) = plan_shift(s, plan, i)
+            draw_thought(mut v, thought_of(s, world_of(there), s.crew[who].busy), (x + sx) * cam.k + cam.dx, (y + sy) * cam.k + cam.dy + top, cam.k, w, h)
+            return
+        }
+    }
+}
+
+/// Program and arguments that make an agent write thoughts, without leaving a session on your desks.
+fn muse_command(m: Muse) -> (str, Vec<str>) {
+    if m is .Claude {
+        ("claude", ["-p", "--safe-mode", "--no-session-persistence", "--model", "haiku", "--tools", "", "--", MUSE_PROMPT])
+    } else {
+        ("opencode", ["run", "--archived", "--title", "Work OS thoughts", MUSE_PROMPT])
+    }
+}
+
+/// Asks an agent for new thoughts, in the cache folder so that no project looks active.
+fn ask_muse(m: Muse, home: str) -> Option<Vec<Musing>> needs { std.sys.Process, std.sys.Fs } {
+    let dir = std.path.join(home, MUSIC_DIR)
+    let ready = try {
+        std.sys.Fs.make_dir_all(dir)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !ready { return Option.None }
+    let (program, args) = muse_command(m)
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, dir)
+    let .Some(text) = capture_slow(cmd, THOUGHT_LIMIT_NS) else { return Option.None }
+    let got = parse_musings(text)
+    if got is .Some(_) {
+        // Not saved only means asking again after the next launch.
+        let _ = try {
+            std.sys.write_text(muse_cache(m, home), text)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+    }
+    got
+}
+
+fn muse_cache(m: Muse, home: str) -> str {
+    std.path.join(std.path.join(home, MUSIC_DIR), "thoughts-${MUSE_NAMES[muse_index(m)]}")
+}
+
+/// Asks at most once a day, and not at all unless the settings say so.
+fn muse_worker(move board: Shared<Mutex<Board>>, home: str) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    scope {
+        let last: Muse = .Off
+        let next: i64 = 0
+        let done = false
+        while !done {
+            let wish = std.sync.Shared.with_mutex(board, |mut b| b.muse)
+            let now = std.time.wall_ns() / 1_000_000_000
+            if by_ai(wish) && (wish != last || now >= next) {
+                let written = changed_at(muse_cache(wish, home))
+                // Yesterday's thoughts do until the new ones come.
+                let got = parse_musings(read_file(muse_cache(wish, home)))
+                std.sync.Shared.with_mutex(board, |mut b| {
+                    b.musings = got.clone() ?? []
+                    b.muse_failed = false
+                })
+                next = written + DAY
+                if got is .None || now >= next {
+                    let fresh = ask_muse(wish, home)
+                    next = now + if fresh is .Some(_) { DAY } else { THOUGHT_RETRY }
+                    std.sync.Shared.with_mutex(board, |mut b| {
+                        if fresh is .Some(m) { b.musings = m.clone() }
+                        b.muse_failed = fresh is .None
+                    })
+                }
+            }
+            last = wish
+            if std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), THOUGHT_POLL_NS) { done = true }
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}

@@ -1177,7 +1177,7 @@ fn board_snapshot(mut b: Board) -> Board {
     b.result = Option.None
     let picked = b.picked.clone()
     b.picked = Option.None
-    Board { picked, sessions: b.sessions.clone(), roster: b.roster.clone(), now: b.now, result, update: b.update.clone() }
+    Board { picked, sessions: b.sessions.clone(), roster: b.roster.clone(), now: b.now, result, update: b.update.clone(), musings: b.musings.clone(), muse_failed: b.muse_failed }
 }
 
 fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
@@ -1202,6 +1202,8 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
             result = seen.result.clone()
             picked = seen.picked.clone()
             s.update = seen.update.clone()
+            s.musings = seen.musings.clone()
+            s.muse_failed = seen.muse_failed
         }
         .None => {}
     }

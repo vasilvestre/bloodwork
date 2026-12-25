@@ -70,6 +70,7 @@ The UI runs on `ui.app.Runner` with a `Shell.every("poll", ...)` timer re-declar
 - [x] Multiverse: one world per office, portals for doors.
 - [x] Quiet generated loops, off by default; `m` toggles, saved in `~/.config/work-os/music`.
 - [x] Replies and permission answers are sent by a worker, so a slow agent never freezes the window.
+- [x] Thought bubbles (`thoughts.blood`), one at a time. Built-in jokes, or written once a day by claude or opencode if the settings ask for it, saved in `~/.config/work-os/thoughts` and cached in `~/.cache/work-os`.
 - [ ] Watch the animations and hear the loops in a real session for a day.
 
 ## Phase 9: one floor

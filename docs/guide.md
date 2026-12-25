@@ -133,6 +133,10 @@ Start from [worlds/neon.world](worlds/neon.world), which explains every key, the
 
 `m` turns on a very quiet 8-bit loop that follows the world you are in. It is off by default. The scores are typed into [src/music.blood](../src/music.blood): public-domain themes by Grieg, Bach, Holst and Wagner, and a few originals. It plays through the first of `pw-play`, `paplay` and `aplay` that is installed. The sound files are made once and kept in `~/.cache/work-os`.
 
+### Thoughts
+
+Now and then an agent has something on its mind, at its desk or in its sleep, and a little cloud shows it. Each world has its own thoughts: vampires want blood. The jokes are built in. The settings can turn them off, or have Claude or opencode write new ones: one request a day on your account, which says nothing about your projects. No AI is asked unless you pick one. The answer is kept in `~/.cache/work-os`.
+
 The worlds are affectionate parodies, drawn from scratch and not affiliated with anyone.
 
 ## Updates
@@ -149,7 +153,7 @@ sh ~/.local/share/work-os/VERSION/update.sh apply VERSION
 
 ## Files
 
-Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme`, `notify` and `channel`.
+Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme`, `notify`, `thoughts` and `channel`.
 
 | File | Holds | Without it |
 |---|---|---|
@@ -163,6 +167,7 @@ Everything is plain text in `~/.config/work-os/`. Every file is optional, and th
 | [`worlds/`](#your-own-world) | your own worlds, one file each | the built-in ones |
 | `music` | `on` or `off` | `off` |
 | `notify` | `on` or `off`, read each time an agent starts waiting | `on` |
+| `thoughts` | `off`, `jokes`, `claude` or `opencode` | `jokes` |
 | `channel` | `stable` or `unstable` | `stable` |
 
 ### projects

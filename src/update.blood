@@ -44,17 +44,23 @@ fn release_here() -> Release needs { std.sys.Fs } {
 fn fetch_update(dir: str, channel: str) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("sh")
     for a in [std.path.join(dir, "update.sh"), "fetch", channel.clone()] { std.sys.arg(mut cmd, a) }
+    let .Some(out) = capture_slow(cmd, 1_800_000_000_000u64) else { return Option.None }
+    Option.Some(out.trim())
+}
+
+/// The output of a command that may take minutes, none when it fails. Closing the window stops it.
+fn capture_slow(cmd: std.sys.Command, limit_ns: u64) -> Option<str> needs { std.sys.Process } {
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: false }
     let started = try { Option.Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
     let got: Option<str> = Option.None
     if move started is .Some(child) {
-        // Returns early when the window closes; the abort then stops the download.
-        let exit = try { std.sys.IoChild.wait_within(mut child, 1_800_000_000_000u64)? } catch { std.sys.IoError { .. } => .None }
+        // Returns early when the window closes; the abort then stops the command.
+        let exit = try { std.sys.IoChild.wait_within(mut child, limit_ns)? } catch { std.sys.IoError { .. } => .None }
         if exit is .Some(.Code { code: 0 }) {
             let out = std.bytes.Bytes.new()
             got = try {
                 let _ = std.sys.IoChild.read_stdout_within(mut child, mut out, 1_000_000_000u64)?
-                Option.Some(out.to_str()?.trim())
+                Option.Some(out.to_str()?)
             } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
         }
         std.sys.IoChild.abort(move child)

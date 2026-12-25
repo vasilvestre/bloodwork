@@ -43,7 +43,7 @@ test "notify is skipped quietly without notify-send, and follows its setting" {
         tell_waits([agent_session("a", true)], "/h")
         assert notify_on("/h")
         std.sys.Env.Test.set("HOME", "/h")
-        let s = State { projects: [], roots: ["projects"], page: .Settings, cursor: SETTINGS - 2u64 }
+        let s = State { projects: [], roots: ["projects"], page: .Settings, cursor: 6u64 }
         update(mut s, .Move { cols: 1, rows: 0 })
         assert !s.notify && !s.music && !s.unstable
         save_settings(mut s)
