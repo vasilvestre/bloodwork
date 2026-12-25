@@ -1,0 +1,101 @@
+namespace app
+
+fn numbered(count: u64) -> str {
+    let lines: Vec<str> = []
+    for i in 0..count { lines.push("row $i") }
+    std.text.join(lines, "\n")
+}
+
+fn said(text: str) -> State { state_with([Session { says: text.clone(), ..agent_session("ses_a", true) }]) }
+
+test "reader long text is bounded, keeps its lines and says when it is cut" {
+    assert long_text("  a `b`\r\n\tc\u{1b}[0m  ", 100u64) == "a `b`\n c[0m"
+    assert long_text("abc", 3u64) == "abc"
+    let cut = long_text(std.text.repeat("é", SAYS_MAX), SAYS_MAX)
+    assert cut.ends_with(CUT_NOTE) && std.text.len(cut) <= SAYS_MAX + std.text.len(CUT_NOTE)
+    // The bubble and the footer stay short whatever is kept.
+    assert std.text.len(footer_speech(Session { says: cut, ..agent_session("a", true) })) <= SPEECH_INPUT_MAX + 3u64
+}
+
+test "reader wraps long lines and loses nothing" {
+    let lines = wrap_lines("one two three\n\nabcdefghijkl", 8u64)
+    for line in lines { assert std.text.len(line) <= 8u64 }
+    let flat = std.text.join(lines, "").replace(" ", "")
+    assert flat == "onetwothreeabcdefghijkl" && lines.contains("")
+}
+
+test "reader scrolls with the keyboard and stops at both ends" {
+    let s = said(numbered(200u64))
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    tap(mut w, mut s, .Char { ch: 'v' })
+    assert s.page == .Reader && s.cursor == 0u64
+    tap(mut w, mut s, .Up)
+    assert s.cursor == 0u64
+    tap(mut w, mut s, .Down)
+    assert s.cursor == 1u64
+    tap(mut w, mut s, .PageDown)
+    let paged = s.cursor
+    assert paged > 5u64
+    tap(mut w, mut s, .End)
+    let last = s.cursor
+    assert last > paged && last < 200u64
+    tap(mut w, mut s, .Down)
+    tap(mut w, mut s, .PageDown)
+    assert s.cursor == last
+    tap(mut w, mut s, .Up)
+    assert s.cursor == last - 1u64
+    tap(mut w, mut s, .Home)
+    assert s.cursor == 0u64
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Office
+}
+
+test "reader does not scroll a short message and keeps a draft" {
+    let s = said("Done.")
+    s.draft = "hello"
+    s.draft_for = focus_key(s)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    tap(mut w, mut s, .Char { ch: 'v' })
+    tap(mut w, mut s, .End)
+    assert s.page == .Reader && s.cursor == 0u64
+    tap(mut w, mut s, .Char { ch: 'v' })
+    assert s.page == .Office && s.draft == "hello"
+}
+
+test "reader stays with its agent and never answers a permission" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = state_with([agent_session("ses_a", false)])
+        send_msg(mut s, .Read { line: 0u64 })
+        refresh(mut s, [agent_session("ses_a", false), asking("ses_b", "per_1", "read: /etc/passwd")])
+        assert focus_key(s) == "oc_ses_a"
+        refresh(mut s, [asking("ses_a", "per_1", "read: /etc/passwd")])
+        for _ in 0..PERM_TICKS + 1u64 { act(mut s, .Tick) }
+        let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+        tap(mut w, mut s, .Char { ch: 'y' })
+        send_msg(mut s, .AllowOnce)
+        assert s.perm_done == ""
+        // Back at the office the request must be looked at again first.
+        send_msg(mut s, .StopReading)
+        send_msg(mut s, .AllowOnce)
+        assert s.perm_done == ""
+    }
+}
+
+test "reader shows the question, the last message and the thoughts" {
+    let sess = Session { says: "Which one?", message: "I found two.", thinks: "hmm", ..agent_session("a", true) }
+    assert reader_text(sess) == "ASKS\nWhich one?\n\nLAST MESSAGE\nI found two.\n\nTHINKS\nhmm"
+    assert reader_text(Session { says: "Hi", ..agent_session("a", false) }) == "Hi"
+    assert !reader_text(agent_session("a", false)).is_empty()
+}
+
+test "reader finds the last words of Claude at the end of a transcript" {
+    let text = "cut\"}]}}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"old\"}]}}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"line 1\\nline 2\"},{\"type\":\"tool_use\",\"name\":\"x\"}]}}\n{\"type\":\"user\",\"message\":{\"content\":\"the \\\"assistant\\\" said\"}}\n"
+    assert claude_last(text) == "line 1\nline 2"
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h")?
+        std.sys.write_text("/h/t.jsonl", std.text.concat(std.text.repeat("x", TAIL_MAX), text))?
+        let tail = tail_of("/h/t.jsonl")
+        assert std.text.len(tail) == TAIL_MAX && claude_last(tail) == "line 1\nline 2"
+        assert tail_of("/h/none") == ""
+    }
+}

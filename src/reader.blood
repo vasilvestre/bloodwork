@@ -1,0 +1,89 @@
+namespace app
+
+// The page that shows all an agent last said, on v.
+
+const READ_LINE_H: f32 = 18.0
+const READ_HEAD_H: f32 = 40.0
+
+/// Opens the page, or moves it to another line. The agent stays the same if another starts waiting.
+fn read_at(mut s: State, line: u64) {
+    if !(s.page is .Reader) {
+        if focus_index(s) is .None { return }
+        s.chosen = focus_key(s)
+        s.page = .Reader
+    }
+    s.cursor = line
+}
+
+fn reader_text(sess: Session) -> str {
+    let parts: Vec<str> = []
+    let more = !sess.message.is_empty() && sess.message != sess.says
+    if !sess.says.is_empty() { parts.push(if sess.attention && more { "ASKS\n${sess.says}" } else { sess.says.clone() }) }
+    if more { parts.push(if parts.is_empty() { sess.message.clone() } else { "LAST MESSAGE\n${sess.message}" }) }
+    if !sess.thinks.is_empty() { parts.push("THINKS\n${sess.thinks}") }
+    if parts.is_empty() { return "Nothing to read from this agent yet." }
+    std.text.join(parts, "\n\n")
+}
+
+fn wrap_lines(text: str, cols: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = 0u64
+    while at <= std.text.len(text) {
+        let line = ui.tokens.next_wrapped_line(text, cols, mut at)
+        out.push(text[line.start..line.end].clone())
+    }
+    out
+}
+
+/// Draws the page and binds its keys. Each key carries the line it leads to, so none goes past the end.
+fn draw_reader(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let mono = ui.Font { face: ui.FACE_MONO, scale: 0.9, ..ui.Font.body() }
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true })
+    let strong = v.style(ui.Style { color: .Some(look.text), font })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: ui.Font { scale: 0.85, ..ui.Font.body() } })
+    let body = v.style(ui.Style { color: .Some(look.text), font: mono })
+    let inner = w - 48.0
+    let title = "This session is gone."
+    let text = ""
+    if focus_index(s) is .Some(fi) {
+        if session_key(s.sessions[fi]) == s.chosen {
+            title = s.sessions[fi].title.clone()
+            text = reader_text(s.sessions[fi])
+        }
+    }
+    // One column spare: a glyph from another font can be a little wider.
+    let cols = (inner / v.measure_text("M", mono)).to_u64().saturating_sub(1u64)
+    let lines = wrap_lines(text, if cols < 10u64 { 10u64 } else { cols })
+    let rows = ((h - READ_HEAD_H - 12.0) / READ_LINE_H).to_u64()
+    let rows = if rows == 0u64 { 1u64 } else { rows }
+    let most = lines.len().saturating_sub(rows)
+    let top = if s.cursor > most { most } else { s.cursor }
+    let end = if top + rows > lines.len() { lines.len() } else { top + rows }
+    v.col("reader", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(inner), h: .Fixed(READ_HEAD_H), align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("title", fit_text(mut v, title, font, inner - 160.0), strong)
+            v.text("place", "${if lines.is_empty() { 0u64 } else { top + 1u64 }}-$end of ${lines.len()} lines", quiet)
+        }
+        for i in top..end {
+            v.text_box("line_${i - top}", lines[i], ui.Sizing.Fixed { pt: inner }, ui.Sizing.Fixed { pt: READ_LINE_H }, body)
+        }
+    }
+    draw_note(s, mut v, "up and down, PageUp and PageDown scroll  |  Home and End jump  |  v or Esc returns to the office")
+    let page = if rows > 1u64 { rows - 1u64 } else { 1u64 }
+    let jumps: [(ui.KeyIn, u64); 7] = [
+        (.Up, top.saturating_sub(1u64)),
+        (.Down, if top < most { top + 1u64 } else { most }),
+        (.PageUp, top.saturating_sub(page)),
+        (.PageDown, if top + page < most { top + page } else { most }),
+        (.Space, if top + page < most { top + page } else { most }),
+        (.Home, 0u64),
+        (.End, most)
+    ]
+    for j in jumps { v.key(j.0, ui.Mods {}, .Read { line: j.1 }) }
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .StopReading)
+    v.key(ui.KeyIn.Char { ch: 'v' }, ui.Mods {}, .StopReading)
+    v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
+    v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods {}, .Quit)
+}

@@ -42,6 +42,10 @@ A project keeps its desk while something happens there: a git commit or checkout
 
 `f` fires the selected project now, `h` lists the former staff and hires them back. New activity also brings a project back by itself. Claude Code sessions idle for more than a day are left out too, unless they wait for you; the settings change that delay. Firing only clears a desk: it never touches your files. The decisions are kept in `~/.config/work-os/staff`.
 
+## Notifications
+
+A desktop notification tells you when an agent starts waiting for you, once per question and not for those already waiting at launch. It needs `notify-send` and can be turned off in the settings.
+
 ## Keys
 
 | Key | Does |
@@ -52,6 +56,7 @@ A project keeps its desk while something happens there: a git commit or checkout
 | `Space` | next agent waiting for you, in any office |
 | `f` / `h` | fire the selected project / former staff |
 | `Tab` | next agent |
+| `v` | read the agent's whole last message; arrows, `PageUp`/`PageDown`, `Home`/`End` scroll |
 | `Enter` | open the project in `$EDITOR` (or `code`), or send the reply you typed |
 | `y` / `n` | allow once / reject an opencode permission |
 | `Esc` | settings, or back to the office |

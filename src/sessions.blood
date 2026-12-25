@@ -356,6 +356,64 @@ fn one_line_truncate(text: str, max: u64) -> str {
     std.text.concat(head, "...")
 }
 
+/// `text` without control bytes other than line breaks; a tab becomes a space.
+fn no_controls(text: str) -> str {
+    let n = std.text.len(text)
+    let b = std.text.Builder.new()
+    let i = 0u64
+    while i < n {
+        let ch = std.text.byte(text, i)
+        let next = if ch < 128u8 { i + 1u64 } else { std.text.next_grapheme(text, i) }
+        if ch == 9u8 {
+            std.text.Builder.push_byte(mut b, 32u8)
+        } else if ch == 10u8 || ch >= 32u8 && ch != 127u8 {
+            std.text.Builder.push_str_range(mut b, text, i, next - i)
+        }
+        i = next
+    }
+    std.text.Builder.finish(move b)
+}
+
+/// `text` with its line breaks, cut to `max` bytes.
+fn long_text(text: str, max: u64) -> str {
+    let whole = text.trim()
+    let head = safe_prefix(whole, max)
+    if std.text.len(head) < std.text.len(whole) { std.text.concat(no_controls(head), CUT_NOTE) } else { no_controls(head) }
+}
+
+/// The end of a file that can be very long.
+fn tail_of(path: str) -> str needs { std.sys.Fs } {
+    let tail = try {
+        let size = std.sys.Fs.stat(path)?.len
+        let len = if size > TAIL_MAX { TAIL_MAX } else { size }
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        Option.Some(std.text.from_utf8_lossy(std.sys.Fs.read_exact_at(fd, size - len, len)?))
+    } catch { std.sys.IoError { .. } => .None }
+    tail ?? ""
+}
+
+/// The last thing Claude wrote in this end of a transcript, whose first line may be cut.
+// ponytail: "" when more than TAIL_MAX of tool output follows it; read further back if that shows.
+fn claude_last(tail: str) -> str {
+    let out = ""
+    for line in tail.lines() {
+        if !line.contains("\"assistant\"") { continue }
+        let parsed = try { Option.Some(std.json.Doc.parse(line)?) } catch { std.json.Bad { .. } => .None }
+        let .Some(doc) = parsed else { continue }
+        if node_str(doc.root(), "type") != "assistant" { continue }
+        let .Some(msg) = doc.root().get("message") else { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if !content.is_array() { continue }
+        for i in 0..content.len() {
+            let .Some(part) = content.at(i) else { continue }
+            let text = node_str(part, "text")
+            if node_str(part, "type") == "text" && !text.trim().is_empty() { out = text }
+        }
+    }
+    out
+}
+
 fn trim_slash(path: str) -> str {
     let out = path.clone()
     while std.text.len(out) > 1u64 && std.text.ends_with(out, "/") {
@@ -475,15 +533,16 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
                 .None => {}
             }
         }
-        let says_src = if attention && !question.is_empty() { question } else { says_raw }
+        let asks = attention && !question.is_empty()
+        let says_src = if asks { question } else { says_raw.clone() }
         let title_out = if title.is_empty() { id.clone() } else { title }
         out.push(Session {
             agent: .Opencode,
             project: proj,
             id: id.clone(),
-            title: one_line_truncate(title_out, SAYS_MAX),
-            says: one_line_truncate(says_src, SAYS_MAX),
-            thinks: one_line_truncate(thinks_raw, THINKS_MAX),
+            title: one_line_truncate(title_out, TITLE_MAX),
+            says: long_text(says_src, SAYS_MAX),
+            thinks: long_text(thinks_raw, THINKS_MAX),
             attention,
             busy,
             form_id: pinfo.form_id.clone(),
@@ -493,7 +552,8 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
             perm_full: pinfo.perm_full,
             resume_id: "",
             background: false,
-            cwd: dir.clone()
+            cwd: dir.clone(),
+            message: if asks { long_text(says_raw, SAYS_MAX) } else { "" }
         })
     }
     Option.Some(out)
@@ -532,30 +592,37 @@ fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> ne
         }
         let resume_id = claude_resume_id(resume, state_text)
         let title = if row.name.is_empty() { row.id.clone() } else { row.name.clone() }
+        let transcript = "$home/.claude/projects/${claude_slug(row.cwd)}/${row.uuid}.jsonl"
         out.push(Session {
             agent: .Claude,
             project: proj,
             id: row.id.clone(),
-            title: one_line_truncate(title, SAYS_MAX),
-            says: one_line_truncate(says_raw, SAYS_MAX),
+            title: one_line_truncate(title, TITLE_MAX),
+            says: long_text(says_raw, SAYS_MAX),
             thinks: "",
             attention,
             busy,
             resume_id,
             background: row.kind == "background",
             cwd: row.cwd.clone(),
-            seen: if attention || busy || row.uuid.is_empty() { 0 } else { changed_at("$home/.claude/projects/${claude_slug(row.cwd)}/${row.uuid}.jsonl") }
+            seen: if attention || busy || row.uuid.is_empty() { 0 } else { changed_at(transcript) },
+            message: if row.uuid.is_empty() { "" } else { long_text(claude_last(tail_of(transcript)), SAYS_MAX) }
         })
     }
     Option.Some(out)
 }
 
-fn discover_sessions(projects: Vec<Project>, focus_project: Option<u64>, home: str, prev: Vec<Session>) -> Vec<Session> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
-    let out = or_previous(discover_opencode(projects, focus_project, prev), prev, .Opencode)
-    for sess in or_previous(discover_claude(projects, home), prev, .Claude) {
+/// Every session, and those that began to wait since the round before.
+fn discover_sessions(projects: Vec<Project>, focus_project: Option<u64>, home: str, prev: Vec<Session>, mut waits: Waits) -> (Vec<Session>, Vec<Session>) needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let opencode = discover_opencode(projects, focus_project, prev)
+    let claude = discover_claude(projects, home)
+    let news = new_waits(mut waits.opencode, opencode)
+    for sess in new_waits(mut waits.claude, claude) { news.push(sess.clone()) }
+    let out = or_previous(opencode, prev, .Opencode)
+    for sess in or_previous(claude, prev, .Claude) {
         out.push(sess.clone())
     }
-    out
+    (out, news)
 }
 
 fn or_previous(got: Option<Vec<Session>>, prev: Vec<Session>, agent: Agent) -> Vec<Session> {
@@ -575,6 +642,8 @@ fn take_roll(home: str) -> Vec<Project> needs { std.sys.Process, std.sys.Fs } {
     projects
 }
 
+const TAIL_MAX: u64 = 131_072
+const CUT_NOTE: str = "\n[cut here: the rest is in its terminal]"
 const SEND_CHECK_NS: u64 = 30_000_000
 
 fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Project>) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock } {
@@ -584,6 +653,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
         let round = 0u64
         let roots = roots_of(home)
         let last: Vec<Session> = []
+        let waits = Waits {}
         while !done && !std.tasks.scope_token().is_cancelled() {
             let now = std.time.wall_ns() / 1_000_000_000
             let asked = roots_of(home)
@@ -604,7 +674,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
                 })
             }
             round = round + 1u64
-            let sessions = discover_sessions(projects, Option.None, home, last)
+            let (sessions, news) = discover_sessions(projects, Option.None, home, last, mut waits)
             // A round costs about 0.5 s of CPU in CLI startups, so slow down while nothing changes.
             let pause = if sessions == last { POLL_QUIET_NS } else { POLL_NS }
             mark_live(mut projects, sessions, now)
@@ -615,6 +685,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
             })
             board_publish(board, sessions)
             last = sessions
+            tell_waits(news, home)
             let woken = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), pause)
             if woken { done = true }
         }

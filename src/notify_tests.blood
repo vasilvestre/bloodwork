@@ -1,0 +1,52 @@
+namespace app
+
+/// How many of `list` are announced after `known`.
+fn heard(mut known: Option<Vec<str>>, list: Vec<Session>) -> u64 { new_waits(mut known, Option.Some(list.clone())).len() }
+
+test "notify once per wait, and never for those waiting at launch" {
+    let known: Option<Vec<str>> = Option.None
+    let calm = agent_session("b", false)
+    let asks = agent_session("b", true)
+    // The agent did not answer yet, so this is still the launch.
+    assert new_waits(mut known, Option.None).is_empty()
+    assert heard(mut known, [agent_session("a", true), calm.clone()]) == 0u64
+    let news = new_waits(mut known, Option.Some([agent_session("a", true), asks.clone()]))
+    assert news.len() == 1u64 && news[0].id == "b"
+    assert heard(mut known, [agent_session("a", true), asks.clone()]) == 0u64
+    // A failed round is not the end of a wait.
+    assert new_waits(mut known, Option.None).is_empty()
+    assert heard(mut known, [asks.clone()]) == 0u64
+    assert heard(mut known, [calm.clone()]) == 0u64
+    assert heard(mut known, [asks.clone()]) == 1u64
+}
+
+test "notify again when another question follows at once" {
+    let known: Option<Vec<str>> = Option.Some([])
+    let one = asking("a", "per_1", "read: /x")
+    assert heard(mut known, [Session { form_id: "f", ..one.clone() }]) == 1u64
+    // The form was answered: the request behind it was already announced.
+    assert heard(mut known, [one]) == 0u64
+    assert heard(mut known, [asking("a", "per_2", "read: /y")]) == 1u64
+}
+
+test "notify passes hostile text as one plain argument" {
+    let args = notify_args(Session { title: "-é\u{1b}", says: "$(id) <b>&\n\\074i\\076", ..agent_session("a", true) })
+    assert args.len() == 4u64 && args[1] == "--" && args[2] == "opencode needs you"
+    assert args[3] == "-é: $$(id) &lt;b&gt;&amp; \\\\074i\\\\076"
+    let long = notify_args(Session { says: std.text.repeat("w", SAYS_MAX), ..agent_session("a", true) })
+    assert std.text.len(long[3]) <= NOTIFY_MAX + 3u64
+}
+
+// Has no notify-send, and no other command.
+test "notify is skipped quietly without notify-send, and follows its setting" {
+    provide { DownAgents, std.sys.MemFs, std.sys.Env.Test } {
+        tell_waits([agent_session("a", true)], "/h")
+        assert notify_on("/h")
+        std.sys.Env.Test.set("HOME", "/h")
+        let s = State { projects: [], roots: ["projects"], page: .Settings, cursor: SETTINGS - 1u64 }
+        update(mut s, .Move { cols: 1, rows: 0 })
+        assert !s.notify && !s.music
+        save_settings(mut s)
+        assert !notify_on("/h")
+    }
+}

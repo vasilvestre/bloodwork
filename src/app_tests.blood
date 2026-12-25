@@ -439,7 +439,8 @@ test "one_line_truncate flattens whitespace and clips with ellipsis" {
 test "discovery returns no sessions without trapping when agents fail" {
     provide { std.sys.Process.Test, std.sys.Env.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
-        let got = discover_sessions(projects, Option.Some(0u64), "/home/tester", [])
+        let waits = Waits {}
+        let (got, _) = discover_sessions(projects, Option.Some(0u64), "/home/tester", [], mut waits)
         assert got.is_empty()
     }
 }
@@ -1073,12 +1074,11 @@ test "three projects fit the computed window and the last tile is clickable" {
 
 test "typing caps the draft at DRAFT_MAX bytes" {
     let s = sample_state()
-    for i in 0..250u64 {
+    for _ in 0..DRAFT_MAX + 50u64 {
         let c = ui.Cmds.new<Msg>()
         let _ = on_test(mut s, .Char { ch: 97u32 }, move c)
     }
     assert std.text.len(s.draft) == DRAFT_MAX
-    assert std.text.len(s.draft) <= 200u64
 }
 
 

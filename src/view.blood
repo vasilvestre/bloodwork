@@ -146,12 +146,12 @@ fn footer_status(s: State, fi: u64) -> str {
         return "y allow once | n reject"
     }
     if has_form {
-        return "form pending: answer + Enter"
+        return "form pending: answer + Enter | v full message"
     }
     if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 {
-        return "click reply, type, Enter sends | Tab next agent"
+        return "click reply, Enter sends | Tab next agent | v full message"
     }
-    "click reply, type, Enter sends"
+    "click reply, type, Enter sends | v full message"
 }
 
 fn display_name(name: str) -> str {
@@ -460,7 +460,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                 if s.projects[sel].seen > 0 { line = "No agent here. Last active: ${ago(s.now, s.projects[sel].seen)}. Enter opens it, f fires it." }
                 if s.opened is .Some(name) { line = "Opened $name." }
                 v.text("speech", fit_text(mut v, line, ui.Font.body(), speech_w), text)
-                v.text("hint", if s.status.is_empty() { fit_text(mut v, office_help(s), small, speech_w) } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
+                v.text("hint", if s.status.is_empty() { fit_text(mut v, office_help(s), small, speech_w) } else { fit_text(mut v, one_line_truncate(s.status, NOTE_MAX), small, speech_w) }, quiet)
             }
         }
     }
@@ -473,7 +473,7 @@ fn draw_note(s: State, mut v: ui.View<Msg>, help: str) {
     let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, color: .Some(look.text) })
     v.col("footer", ui.Box { w: .Fixed(w), h: .Fixed(FOOTER_H), justify: .Center, align: .Center, style: panel }) { mut v =>
         paint_bevel(mut v, w, FOOTER_H, look.lit, palette(s.dark).bg)
-        v.text("help", if s.status.is_empty() { help } else { one_line_truncate(s.status, DRAFT_MAX) }, panel)
+        v.text("help", if s.status.is_empty() { help } else { one_line_truncate(s.status, NOTE_MAX) }, panel)
     }
 }
 
@@ -485,6 +485,10 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
     v.col("root", ui.Box { h: .Fill, gap: GAP, style: root }) { mut v =>
         let wide = v.width() - 2.0 * ROOT_PAD
         let space = v.height() - 2.0 * ROOT_PAD - GAP - FOOTER_H
+        if s.page is .Reader {
+            draw_reader(s, mut v, wide, space)
+            return
+        }
         // Opening the map pulls the camera back; walking in brings it down again.
         let pull = ui.motion.Spring { duration: 0.6, bounce: 0.0 }
         let zoom = v.spring("zoom", if s.page is .Campus { 1.0 } else { 0.0 }, ui.motion.Token { enter: pull, exit: pull })
@@ -612,6 +616,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods {}, .Fire)
         if focused is .Some(fi) {
             v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
+            v.key(ui.KeyIn.Char { ch: 'v' }, ui.Mods {}, .Read { line: 0u64 })
             if !s.sessions[fi].perm_id.is_empty() {
                 // The width the footer is drawn at, which is less than the scene when the window is small.
                 let panel_w = fit_scene(s.projects.len(), v.width(), v.height()).w

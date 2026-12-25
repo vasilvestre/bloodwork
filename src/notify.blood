@@ -1,0 +1,67 @@
+namespace app
+
+// Desktop notifications for sessions that start waiting. Run by `discover_worker`, never by the window.
+
+const NOTIFY_FILE: str = ".config/work-os/notify"
+const NOTIFY_MAX: u64 = 200
+
+/// What each agent already waited for. `None` until it first answered: that round only takes note.
+struct Waits {
+    opencode: Option<Vec<str>> = Option.None
+    claude: Option<Vec<str>> = Option.None
+}
+
+/// One key per question, so that a second question right after the first counts as a new wait.
+fn wait_keys(sess: Session) -> Vec<str> {
+    let out: Vec<str> = []
+    if !sess.attention { return out }
+    let key = session_key(sess)
+    if !sess.form_id.is_empty() { out.push("$key/form/${sess.form_id}") }
+    if !sess.perm_id.is_empty() { out.push("$key/perm/${sess.perm_id}") }
+    if out.is_empty() { out.push(key) }
+    out
+}
+
+/// The sessions that began to wait since the last call. A failed round (`None`) changes nothing.
+fn new_waits(mut known: Option<Vec<str>>, got: Option<Vec<Session>>) -> Vec<Session> {
+    let out: Vec<Session> = []
+    let .Some(list) = got else { return out }
+    let keys: Vec<str> = []
+    for sess in list {
+        let fresh = false
+        for key in wait_keys(sess) {
+            if known is .Some(old) {
+                if !old.contains(key) { fresh = true }
+            }
+            keys.push(key.clone())
+        }
+        if fresh { out.push(sess.clone()) }
+    }
+    known = Option.Some(keys)
+    out
+}
+
+/// Text that a notification shows as it is: notify-send decodes backslashes, and the desktop reads markup.
+fn plain_body(text: str) -> str {
+    no_controls(text).replace("\\", "\\\\").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+/// Agent text goes in the last argument only, after `--`, so it is never read as an option.
+fn notify_args(sess: Session) -> Vec<str> {
+    let who = match sess.agent {
+        .Opencode => "opencode needs you"
+        .Claude => "Claude needs you"
+    }
+    let text = if sess.says.is_empty() { sess.title.clone() } else { "${sess.title}: ${sess.says}" }
+    ["--app-name=Work OS", "--", who, plain_body(one_line_truncate(text, NOTIFY_MAX))]
+}
+
+fn notify_on(home: str) -> bool needs { std.sys.Fs } {
+    read_file(std.path.join(home, NOTIFY_FILE)).trim() != "off"
+}
+
+/// A missing or failing notify-send is no concern of the user's.
+fn tell_waits(list: Vec<Session>, home: str) needs { std.sys.Process, std.sys.Fs } {
+    if list.is_empty() || !notify_on(home) { return }
+    for sess in list { let _ = run_capture("notify-send", notify_args(sess), CMD_TIMEOUT_NS) }
+}
