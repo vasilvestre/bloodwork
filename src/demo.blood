@@ -8,7 +8,7 @@ struct Demo {
 }
 
 /// The repositories shown on https://vasilvestre.dev/projects.
-const DEMO_REPOS: [str; 7] = [
+const DEMO_REPOS: [str; 8] = [
     "not-oh-my-opencode",
     "opencode-agents",
     "opencode-dots",
@@ -16,6 +16,7 @@ const DEMO_REPOS: [str; 7] = [
     "rrffmpeg",
     "ha-home-energy-report",
     "haos-addons",
+    "bloodwork",
 ]
 /// The submodules of not-oh-my-opencode.
 const DEMO_BRICKS: [str; 17] = [
@@ -103,7 +104,7 @@ fn demo_state() -> State {
     })
     crew.push(Session {
         agent: .Opencode
-        project: 18u64
+        project: 19u64
         id: "ses_demo_3"
         title: "Add a rule for risky commands"
         says: ""
@@ -118,7 +119,7 @@ fn demo_state() -> State {
     })
     crew.push(Session {
         agent: .Claude
-        project: 14u64
+        project: 15u64
         id: "claude_demo_3"
         title: "Speed up PHP hover"
         says: ""
@@ -132,7 +133,7 @@ fn demo_state() -> State {
     })
     crew.push(Session {
         agent: .Opencode
-        project: 8u64
+        project: 9u64
         id: "ses_demo_4"
         title: "Merge duplicate notes"
         says: ""
@@ -144,7 +145,7 @@ fn demo_state() -> State {
     })
     crew.push(Session {
         agent: .Opencode
-        project: 20u64
+        project: 21u64
         id: "ses_demo_5"
         title: "Polish the settings page"
         says: ""
