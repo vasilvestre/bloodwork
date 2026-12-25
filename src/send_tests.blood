@@ -1,0 +1,279 @@
+namespace app
+
+/// `on_msg` with the reply delivered on the spot, for tests that only look at the outcome.
+fn on_run(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let idle = s.sending is .None
+    on_msg(mut s, move msg, mut cmds)
+    if idle && s.sending is .Some(out) {
+        let why = deliver(out.clone(), std.sys.Env.var_non_empty("HOME") ?? "")
+        settle(mut s, why)
+    }
+}
+
+/// Refuses every command.
+layer DownAgents: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, cmd.program)
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+const NO_START: str = "could not send: opencode failed to start"
+
+fn two_agents() -> Vec<Session> { [agent_session("ses_a", false), agent_session("ses_b", false)] }
+
+/// One message as the window handles it; nothing is delivered before `send_queued`.
+fn window(mut s: State, move msg: Msg, board: Shared<Mutex<Board>>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let cmds = ui.Cmds.new<Msg>()
+    update_main(mut s, move msg, mut cmds, board)
+}
+
+fn window_type(mut s: State, text: str, board: Shared<Mutex<Board>>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    for i in 0..std.text.len(text) {
+        window(mut s, .Char { ch: std.text.byte(text, i).to_u32() }, board)
+    }
+}
+
+fn queued(board: Shared<Mutex<Board>>) -> Option<Outgoing> {
+    std.sync.Shared.with_mutex(board, |mut b| b.outgoing.clone())
+}
+
+fn answered(board: Shared<Mutex<Board>>) -> bool {
+    std.sync.Shared.with_mutex(board, |mut b| b.result is .Some(_))
+}
+
+test "send Enter only queues, the window learns the outcome later" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "hello", board)
+        window(mut s, .Send, board)
+        assert s.draft == "hello" && s.status == "sending to ses_a..."
+        assert queued(board) is .Some(_) && !answered(board)
+        let _ = send_queued(board, "")
+        assert s.draft == "hello"
+        window(mut s, .Poll, board)
+        assert s.draft == "" && s.status == "sent to ses_a" && s.sending is .None
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "send a repeated or held Enter never sends twice" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "hello", board)
+        window(mut s, .Send, board)
+        window(mut s, .Send, board)
+        let _ = send_queued(board, "")
+        // Taken, delivered, but not known here yet.
+        window(mut s, .Send, board)
+        assert queued(board) is .None
+        for _ in 0..5u64 { window(mut s, .Send, board) }
+        assert queued(board) is .None && s.status == "sent to ses_a" && s.draft == ""
+        let _ = send_queued(board, "")
+        assert !answered(board)
+        std.sync.Shared.release_mutex(move board)
+    }
+    // After a time-out the message may have left: the key must be released before it can go again.
+    provide { std.sys.Env.Test, SlowAgents, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "hello", board)
+        window(mut s, .Send, board)
+        let _ = send_queued(board, "")
+        for _ in 0..6u64 {
+            window(mut s, .Send, board)
+            window(mut s, .Tick, board)
+            assert queued(board) is .None
+        }
+        assert s.draft == "hello" && s.status.contains("may have been sent")
+        for _ in 0..PERM_TICKS { window(mut s, .Tick, board) }
+        window(mut s, .Send, board)
+        assert queued(board) is .Some(_)
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "send a failure keeps the draft and what was typed since" {
+    provide { std.sys.Env.Test, DownAgents, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "hello", board)
+        window(mut s, .Send, board)
+        window_type(mut s, " you", board)
+        let _ = send_queued(board, "")
+        window(mut s, .Poll, board)
+        assert s.draft == "hello you" && s.draft_for == "oc_ses_a" && s.status == NO_START
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "send text typed after Enter stays, for the same session" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        let long = std.text.repeat("a", DRAFT_MAX)
+        window_type(mut s, long, board)
+        window(mut s, .Send, board)
+        // Even behind a full draft, and Backspace stops at the text being sent.
+        window_type(mut s, "xy", board)
+        for _ in 0..3u64 { window(mut s, .Backspace, board) }
+        assert s.draft == long
+        window_type(mut s, "next", board)
+        // ses_b starts waiting meanwhile, which must not attract the rest.
+        board_publish(board, [agent_session("ses_a", false), agent_session("ses_b", true)])
+        let _ = send_queued(board, "")
+        window(mut s, .Poll, board)
+        assert s.draft == "next" && s.draft_for == "oc_ses_a" && focus_key(s) == "oc_ses_a"
+        window(mut s, .Send, board)
+        let .Some(out) = queued(board) else { assert false; return }
+        assert out.key == "oc_ses_a" && out.text == "next"
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "send the target is the session shown at Enter, and a failure comes back to it" {
+    let crew: Vec<Session> = [agent_at(0u64, "x", false), agent_at(1u64, "y", false), agent_at(3u64, "z", false)]
+    for works in [true, false] {
+        provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+            let board = std.sync.Shared.new_mutex(Board { sessions: crew.clone() })
+            let s = company(crew)
+            window(mut s, .Select { index: 0u64 }, board)
+            window_type(mut s, "hello", board)
+            window(mut s, .Send, board)
+            // Another desk, then another office, with a new draft there.
+            window(mut s, .Select { index: 1u64 }, board)
+            window(mut s, .StepOffice { right: true }, board)
+            assert s.office == "/w/b" && focus_key(s) == "oc_z"
+            window_type(mut s, "other", board)
+            // One at a time: this Enter neither sends nor takes the place of the first.
+            window(mut s, .Send, board)
+            let .Some(out) = queued(board) else { assert false; return }
+            assert out.key == "oc_x" && out.args[2] == "/api/session/x/prompt" && out.args[4] == prompt_body("hello")
+            if works { let _ = send_queued(board, "") } else { provide { DownAgents } { let _ = send_queued(board, "") } }
+            window(mut s, .Poll, board)
+            assert s.draft == "other" && s.draft_for == "oc_z"
+            if works {
+                assert s.status == "sent to x" && s.unsent.is_empty()
+            } else {
+                assert s.status == std.text.concat("x: ", NO_START)
+                window(mut s, .CancelDraft, board)
+                window(mut s, .StepOffice { right: false }, board)
+                window(mut s, .Select { index: 0u64 }, board)
+                assert focus_key(s) == "oc_x" && s.draft == "hello" && s.draft_for == "oc_x"
+                assert s.status == NO_START && s.unsent.is_empty()
+            }
+            std.sync.Shared.release_mutex(move board)
+        }
+    }
+}
+
+test "send Escape then the same words again is a new draft" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "ok", board)
+        window(mut s, .Send, board)
+        window(mut s, .CancelDraft, board)
+        window_type(mut s, "ok then", board)
+        let _ = send_queued(board, "")
+        window(mut s, .Poll, board)
+        assert s.draft == "ok then" && s.status == "sent to ses_a"
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "send a permission answer reaches only the request that was on screen" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let first: Vec<Session> = [asking("ses_a", "per_1", "read: a")]
+        let board = std.sync.Shared.new_mutex(Board { sessions: first.clone() })
+        let s = state_with(first)
+        read_request(mut s)
+        window(mut s, .AllowOnce, board)
+        assert s.status == "answering..." && s.perm_done == ""
+        board_publish(board, [asking("ses_a", "per_2", "read: b")])
+        window(mut s, .Poll, board)
+        // Pressed again while the first is on its way: ignored.
+        window(mut s, .AllowOnce, board)
+        window(mut s, .Reject, board)
+        let .Some(out) = queued(board) else { assert false; return }
+        assert out.args[2] == "/api/session/ses_a/permission/per_1/reply" && out.args[4] == permission_body("once")
+        let _ = send_queued(board, "")
+        window(mut s, .Poll, board)
+        assert s.perm_done.contains("per_1") && s.perm_done != shown_permission(s)
+        assert s.status == "previous request: permission allowed once"
+        assert queued(board) is .None
+        window(mut s, .AllowOnce, board)
+        assert queued(board) is .None && s.status == "new request: read it, then press again"
+        std.sync.Shared.release_mutex(move board)
+    }
+    provide { std.sys.Env.Test, DownAgents, std.sys.MemFs } {
+        let first: Vec<Session> = [asking("ses_a", "per_1", "read: a")]
+        let board = std.sync.Shared.new_mutex(Board { sessions: first.clone() })
+        let s = state_with(first)
+        read_request(mut s)
+        window(mut s, .Reject, board)
+        let _ = send_queued(board, "")
+        window(mut s, .Poll, board)
+        assert s.perm_done == "" && s.status == "could not answer: permission failed"
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "send quitting right after Enter still delivers, then the worker stops" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "bye", board)
+        scope {
+            let sender = fork { send_worker(board.share(), "") }
+            window(mut s, .Send, board)
+            close_board(board)
+            std.tasks.Task.join_ok(move sender)
+        }
+        assert queued(board) is .None && answered(board)
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+/// Runs real, harmless commands in place of the agents': a slow one, then the detached launch.
+fn slow_worker(move out: Shared<Mutex<Vec<str>>>) needs { std.sys.Process } {
+    let got = run_capture("sh", ["-c", "sleep 0.2; echo sent"], CMD_TIMEOUT_NS) ?? "cut"
+    let started = launch("true", [], "/", .Null, .Null) is .Some(.Code { code: 0 })
+    std.sync.Shared.with_mutex(out, |mut v| {
+        v.push(got.clone())
+        v.push(if started { "started" } else { "cut" })
+    })
+    std.sync.Shared.release_mutex(move out)
+}
+
+test "send cancelling the discovery does not cut a command of the sender" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let none: Vec<str> = []
+        let out = std.sync.Shared.new_mutex(none)
+        // Same nesting as `main`.
+        scope {
+            let sender = fork { slow_worker(out.share()) }
+            scope {
+                let worker = fork { scope { let _ = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), CMD_TIMEOUT_NS) } }
+                std.tasks.Task.cancel(move worker)
+            }
+            std.tasks.Task.join_ok(move sender)
+        }
+        let got = std.sync.Shared.with_mutex(out, |mut v| std.text.join(v, " "))
+        assert got == "sent\n started"
+        std.sync.Shared.release_mutex(move out)
+    }
+}

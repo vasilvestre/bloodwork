@@ -574,6 +574,8 @@ fn take_roll(home: str) -> Vec<Project> needs { std.sys.Process, std.sys.Fs } {
     projects
 }
 
+const SEND_CHECK_NS: u64 = 30_000_000
+
 fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Project>) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     scope {
         let done = false
@@ -616,15 +618,48 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
     std.sync.Shared.release_mutex(move board)
 }
 
+/// Sends what the window queues, apart from `discover_worker` whose rounds can last seconds.
+fn send_worker(move board: Shared<Mutex<Board>>, home: str) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    scope {
+        let done = false
+        while !done {
+            let woken = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), SEND_CHECK_NS)
+            done = send_queued(board, home) || woken
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}
+
+fn close_board(board: Shared<Mutex<Board>>) {
+    std.sync.Shared.with_mutex(board, |mut b| { b.closing = true })
+}
+
+/// Sends the queued reply or answer, if any. Returns whether nothing can follow it.
+fn send_queued(board: Shared<Mutex<Board>>, home: str) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let (next, last) = std.sync.Shared.with_mutex(board, |mut b| {
+        let out = b.outgoing.clone()
+        b.outgoing = Option.None
+        (out, b.closing)
+    })
+    if next is .Some(out) {
+        let why = deliver(out, home)
+        std.sync.Shared.with_mutex(board, |mut b| { b.result = Option.Some(why.clone()) })
+    }
+    last
+}
+
 fn board_publish(board: Shared<Mutex<Board>>, sessions: Vec<Session>) {
     std.sync.Shared.with_mutex(board, |mut b| { b.sessions = sessions.clone() })
 }
 
 fn board_snapshot(mut b: Board) -> Board {
-    Board { sessions: b.sessions.clone(), roster: b.roster.clone(), now: b.now }
+    let result = b.result.clone()
+    b.result = Option.None
+    Board { sessions: b.sessions.clone(), roster: b.roster.clone(), now: b.now, result }
 }
 
 fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
+    let result: Option<str> = Option.None
     let got = std.sync.Shared.try_with_mutex(board, board_snapshot)
     match got {
         .Some(seen) => {
@@ -641,10 +676,13 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
             }
             if ghost is .Some(sess) { s.sessions.push(Session { project: s.selected, ..sess.clone() }) }
             if draft_form(s) != form { s.form_moved = true }
+            result = seen.result.clone()
         }
         .None => {}
     }
     sync_draft(mut s)
+    // Last, so that the refresh does not wipe its status.
+    if result is .Some(why) { settle(mut s, why) }
 }
 
 fn slot_index(sessions: Vec<Session>, index: u64) -> u64 {

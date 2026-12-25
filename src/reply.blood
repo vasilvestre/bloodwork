@@ -1,14 +1,41 @@
 namespace app
 
+/// One reply or permission answer, fixed when the key was pressed.
+struct Outgoing {
+    /// The session it is for.
+    key: str
+    title: str
+    text: str = ""
+    form: str = ""
+    /// The permission request it answers, "" for a reply.
+    request: str = ""
+    args: Vec<str> = []
+    /// Set for a claude reply: the folder to resume it in.
+    claude_dir: Option<str> = Option.None
+    /// The status once it worked.
+    done: str
+}
+
+/// A reply that failed while its text was no longer in the box.
+struct Unsent {
+    out: Outgoing
+    why: str
+}
+
 fn sync_draft(mut s: State) {
     sync_permission(mut s)
+    if s.sending is .Some(out) {
+        // Once the sent text left the draft, the draft is something else, even if retyped.
+        if s.draft_for != out.key || !s.draft.starts_with(out.text) { s.sent_shown = false }
+    }
+    give_back(mut s)
     let fk = focus_key(s)
     if s.draft.is_empty() {
         if s.draft_for != fk {
             s.status = ""
             s.draft_for = fk
         }
-    } else if s.draft_for != fk || focus_gone(s) {
+    } else if s.sending is .None && (s.draft_for != fk || focus_gone(s)) {
         s.status = DRAFT_ORPHAN
     }
 }
@@ -160,8 +187,8 @@ fn parse_claude_trusted(text: str, cwd: str) -> bool {
     allowed
 }
 
-fn claude_trusted(cwd: str) -> bool needs { std.sys.Env, std.sys.Fs } {
-    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return false }
+fn claude_trusted(cwd: str, home: str) -> bool needs { std.sys.Fs } {
+    if home.is_empty() { return false }
     let raw = try { Option.Some(std.sys.Fs.read_text(std.path.join(home, ".claude.json"))?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
     let .Some(text) = raw else { return false }
     parse_claude_trusted(text, cwd)
@@ -187,7 +214,8 @@ fn opencode_post(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     }
 }
 
-fn send_reply(mut s: State) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+/// Checks the draft and hands it over as `s.sending`, or says in the status why not.
+fn send_reply(mut s: State) {
     let text = s.draft.clone()
     if text.trim().is_empty() {
         s.status = "nothing to send"
@@ -211,65 +239,53 @@ fn send_reply(mut s: State) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
         s.status = "its question changed: read it, then press Enter again"
         return
     }
-    let agent = s.sessions[fi].agent
-    let id = s.sessions[fi].id.clone()
-    let title = s.sessions[fi].title.clone()
-    if agent is .Opencode {
-        if !s.sessions[fi].form_id.is_empty() {
-            if s.sessions[fi].form_key.is_empty() {
+    let sess = s.sessions[fi].clone()
+    let out = Outgoing { key: fk, title: sess.title.clone(), text, form: sess.form_id.clone(), done: std.text.concat("sent to ", sess.title) }
+    if sess.agent is .Opencode {
+        if !sess.form_id.is_empty() {
+            if sess.form_key.is_empty() {
                 s.status = "form has no answer field"
-            } else {
-                let target = FormTarget { session: id.clone(), form: s.sessions[fi].form_id.clone(), key: s.sessions[fi].form_key.clone() }
-                let args = opencode_form_args(target, text)
-                if opencode_post(args) is .Some(why) {
-                    s.status = why
-                } else {
-                    s.status = std.text.concat("answered ", title)
-                    s.draft = ""
-                }
+                return
             }
-        } else if !s.sessions[fi].perm_id.is_empty() {
+            out.args = opencode_form_args(FormTarget { session: sess.id.clone(), form: sess.form_id.clone(), key: sess.form_key.clone() }, out.text)
+            out.done = std.text.concat("answered ", sess.title)
+        } else if !sess.perm_id.is_empty() {
             s.status = "pending permission: press y or n"
+            return
         } else {
-            let args = opencode_prompt_args(id, text)
-            if opencode_post(args) is .Some(why) {
-                s.status = why
-            } else {
-                s.status = std.text.concat("sent to ", title)
-                s.draft = ""
-            }
+            out.args = opencode_prompt_args(sess.id, out.text)
         }
     } else {
-        if !s.sessions[fi].background {
+        if !sess.background {
             s.status = "reply in its terminal"
-        } else if s.sessions[fi].resume_id.is_empty() {
-            s.status = "could not send: no session id"
-        } else if s.sessions[fi].resume_id.starts_with("-") {
-            s.status = "could not send: bad session id"
-        } else if text.trim().starts_with("-") {
-            s.status = "draft may not start with -"
-        } else if !claude_trusted(s.sessions[fi].cwd.clone()) {
-            s.status = "workspace not trusted"
-        } else {
-            let args = claude_bg_args(true, s.sessions[fi].resume_id.clone(), text)
-            match args {
-                .Some(a) => {
-                    if spawn_claude(a, s.sessions[fi].cwd.clone()) {
-                        s.status = std.text.concat("sent to ", title)
-                        s.draft = ""
-                    } else {
-                        s.status = "could not send: claude failed to start"
-                    }
-                }
-                .None => {
-                    s.status = "could not send: no session id"
-                }
-            }
+            return
         }
+        if sess.resume_id.is_empty() {
+            s.status = "could not send: no session id"
+            return
+        }
+        if sess.resume_id.starts_with("-") {
+            s.status = "could not send: bad session id"
+            return
+        }
+        if out.text.trim().starts_with("-") {
+            s.status = "draft may not start with -"
+            return
+        }
+        let .Some(args) = claude_bg_args(true, sess.resume_id, out.text) else {
+            s.status = "could not send: no session id"
+            return
+        }
+        out.args = args
+        out.claude_dir = Option.Some(sess.cwd.clone())
     }
+    s.status = "sending to ${sess.title}..."
+    s.sent_shown = true
+    s.sending = Option.Some(out)
 }
 
-fn answer_permission(mut s: State, allow: bool) needs { std.sys.Process } {
+/// Hands over the answer to the request on screen, and to no other.
+fn answer_permission(mut s: State, allow: bool) {
     let .Some(fi) = focus_index(s) else { return }
     if s.sessions[fi].agent is .Opencode && !s.sessions[fi].perm_id.is_empty() {
         let key = shown_permission(s)
@@ -292,11 +308,97 @@ fn answer_permission(mut s: State, allow: bool) needs { std.sys.Process } {
         }
         let decision = if allow { "once" } else { "reject" }
         let args = opencode_permission_args(s.sessions[fi].id.clone(), s.sessions[fi].perm_id.clone(), decision)
-        if run_capture("opencode", args, CMD_TIMEOUT_NS) is .Some(_) {
-            s.perm_done = key
-            s.status = if allow { "permission allowed once" } else { "permission rejected" }
+        let done = if allow { "permission allowed once" } else { "permission rejected" }
+        s.status = "answering..."
+        s.sent_shown = false
+        s.sending = Option.Some(Outgoing { key: session_key(s.sessions[fi]), title: s.sessions[fi].title.clone(), request: key, args, done })
+    }
+}
+
+/// Runs the commands of one reply or answer. Returns "" once done, else why it is not known to have worked.
+fn deliver(out: Outgoing, home: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    if !out.request.is_empty() {
+        return if run_capture("opencode", out.args, CMD_TIMEOUT_NS) is .Some(_) { "" } else { "could not answer: permission failed" }
+    }
+    if out.claude_dir is .Some(dir) {
+        if !claude_trusted(dir, home) { return "workspace not trusted" }
+        return if spawn_claude(out.args, dir) { "" } else { "could not send: claude failed to start" }
+    }
+    opencode_post(out.args) ?? ""
+}
+
+/// Applies what `deliver` returned for `s.sending`.
+fn settle(mut s: State, why: str) {
+    let .Some(out) = s.sending.clone() else { return }
+    let shown = s.sent_shown
+    s.sending = Option.None
+    s.sent_shown = false
+    if !why.is_empty() { s.retry_tick = s.tick + PERM_TICKS }
+    if !out.request.is_empty() {
+        if why.is_empty() { s.perm_done = out.request.clone() }
+        let result = if why.is_empty() { out.done.clone() } else { why.clone() }
+        let now_shown = shown_permission(s)
+        s.status = if now_shown.is_empty() || now_shown == out.request { result } else { std.text.concat("previous request: ", result) }
+        return
+    }
+    if why.is_empty() {
+        // What was typed after Enter stays, for the same session.
+        if shown { s.draft = typed_since(s, out) }
+        if s.draft.is_empty() { s.enter_tick = s.tick + PERM_TICKS }
+        s.status = out.done.clone()
+        return
+    }
+    s.status = why.clone()
+    if shown { return }
+    s.status = "${out.title}: $why"
+    s.unsent.push(Unsent { out: out.clone(), why: why.clone() })
+    give_back(mut s)
+}
+
+/// Puts a failed reply back in the box once its session is in front of you and the box is free.
+fn give_back(mut s: State) {
+    if s.unsent.is_empty() || !s.draft.is_empty() || s.sending is .Some(_) { return }
+    let fk = focus_key(s)
+    let left: Vec<Unsent> = []
+    for u in s.unsent {
+        if s.draft.is_empty() && u.out.key == fk {
+            s.draft = u.out.text.clone()
+            s.draft_for = fk.clone()
+            s.form_moved = draft_form(s) != u.out.form
+            s.status = u.why.clone()
+            s.retry_tick = s.tick + PERM_TICKS
         } else {
-            s.status = "could not answer: permission failed"
+            left.push(u.clone())
         }
     }
+    s.unsent = left
+}
+
+/// The draft without the text being sent, which it starts with.
+fn typed_since(s: State, out: Outgoing) -> str {
+    s.draft[std.text.len(out.text)..std.text.len(s.draft)].clone()
+}
+
+/// Edits only what was typed after Enter: the text being sent can no longer change.
+fn edit_behind(mut s: State, out: Outgoing, move msg: Msg) {
+    let bound = s.draft_for.clone()
+    let moved = s.form_moved
+    s.draft = typed_since(s, out)
+    update(mut s, move msg)
+    s.draft = std.text.concat(out.text, s.draft)
+    s.draft_for = bound
+    s.form_moved = moved
+    sync_draft(mut s)
+}
+
+/// Whether Enter, y or n must wait: something is on its way, or the key that just failed is still held.
+fn must_wait(mut s: State) -> bool {
+    if s.sending is .Some(_) {
+        if s.status.is_empty() { s.status = "still sending, wait" }
+        return true
+    }
+    // Ticks stop without sessions.
+    if s.sessions.is_empty() || s.tick >= s.retry_tick { return false }
+    s.retry_tick = s.tick + PERM_TICKS
+    true
 }
