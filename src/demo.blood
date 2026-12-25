@@ -262,6 +262,7 @@ fn demo_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
         .Quit => { cmds.quit() }
         .Poll => {}
         .Update => {}
+        .Attach | .Paste => { s.status = "Demo: adding files needs the desktop app" }
         .Tick => {
             update(mut s, .Tick)
             sync_draft(mut s)

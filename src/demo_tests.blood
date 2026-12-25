@@ -8,3 +8,9 @@ test "the demo seats every showcased repository and every brick" {
         assert s.roster[sess.project].path == sess.cwd
     }
 }
+
+test "the demo never waits for a file picker" {
+    let s = demo_state()
+    let _ = demo_on(mut s, .Attach, ui.Cmds.new<Msg>())
+    assert s.picking.is_empty()
+}
