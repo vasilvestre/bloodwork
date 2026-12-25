@@ -52,11 +52,6 @@ fn sync_talk(mut s: State) {
     if !talking(s) { s.talk = "" }
 }
 
-/// Only opencode and background claude sessions take a reply from outside their terminal.
-fn can_reply(sess: Session) -> bool {
-    sess.agent is .Opencode || sess.background
-}
-
 fn talk_ask(s: State) -> Option<TalkAsk> {
     if !talking(s) { return Option.None }
     let .Some(fi) = focus_index(s) else { return Option.None }
@@ -133,6 +128,27 @@ fn push_say(mut out: Vec<Say>, mine: bool, text: str) {
     if !shown.is_empty() { out.push(Say { mine, text: shown }) }
 }
 
+const PEER_HEAD: str = "Another Claude session sent a message:\n"
+const PEER_TAIL: str = "\n\nThis came from another Claude session"
+
+/// Whether a message came through the inbox without a sender, as those of `post_claude` do.
+fn from_inbox(node: std.json.DocNode) -> bool {
+    let .Some(origin) = node.get("origin") else { return false }
+    node_str(origin, "kind") == "peer" && node_str(origin, "from") == "unknown"
+}
+
+/// A reply sent from here, as claude keeps it: wrapped when it was idle, attached when it was busy.
+fn inbox_reply(root: std.json.DocNode) -> str {
+    if root.get("attachment") is .Some(att) { return if from_inbox(att) { node_str(att, "prompt") } else { "" } }
+    if !from_inbox(root) { return "" }
+    let .Some(msg) = root.get("message") else { return "" }
+    let text = node_str(msg, "content")
+    if !text.starts_with(PEER_HEAD) { return "" }
+    let from = std.text.len(PEER_HEAD)
+    let n = std.text.len(text)
+    text[from..std.text.find_sub_in(text, from, n, PEER_TAIL) ?? n].clone()
+}
+
 /// A transcript line that is not part of the discussion itself.
 fn is_aside(root: std.json.DocNode) -> bool {
     for flag in ["isMeta", "isSidechain", "isCompactSummary"] {
@@ -151,11 +167,19 @@ fn claude_talk(tail: str) -> Vec<Say> {
     while i > 0u64 && back.len() < TALK_MAX {
         i = i - 1u64
         let mine = std.text.contains(lines[i], "\"type\":\"user\"") && !std.text.contains(lines[i], "\"tool_result\"")
-        if !mine && !std.text.contains(lines[i], "\"type\":\"text\"") { continue }
+        let posted = std.text.contains(lines[i], "\"kind\":\"peer\"")
+        if !mine && !posted && !std.text.contains(lines[i], "\"type\":\"text\"") { continue }
         let parsed = try { Option.Some(std.json.Doc.parse(lines[i])?) } catch { std.json.Bad { .. } => .None }
         let .Some(doc) = parsed else { continue }
         let root = doc.root()
         let kind = node_str(root, "type")
+        if posted {
+            let reply = inbox_reply(root)
+            if !reply.is_empty() {
+                push_say(mut back, true, reply)
+                continue
+            }
+        }
         if kind != "user" && kind != "assistant" { continue }
         if is_aside(root) { continue }
         let .Some(msg) = root.get("message") else { continue }

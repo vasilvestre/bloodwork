@@ -525,7 +525,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             update(mut s, move msg)
             // Ready to type, unless y or n is what it waits for.
             if focus_index(s) is .Some(fi) {
-                if can_reply(s.sessions[fi]) && s.sessions[fi].perm_id.is_empty() { cmds.focus(ui.key("root").child("footer").child("reply")) }
+                if s.sessions[fi].perm_id.is_empty() { cmds.focus(ui.key("root").child("footer").child("reply")) }
             }
         }
         .CloseTalk => {

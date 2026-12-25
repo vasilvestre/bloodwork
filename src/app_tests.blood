@@ -686,14 +686,14 @@ test "a successful send keeps its status and binding through same-focus sync and
     }
 }
 
-test "claude interactive refusal and trusted background spawn failure are reported" {
+test "claude closed session and trusted background spawn failure are reported" {
     provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
         let si = focused_state(Session { agent: .Claude, project: 0u64, id: "uuid-1", title: "Chat", says: "hi", thinks: "", attention: true, busy: false, resume_id: "uuid-1", background: false, cwd: "/p/alpha" })
         si.draft = "hello"
         si.draft_for = focus_key(si)
         let ci = ui.Cmds.new<Msg>()
         on_run(mut si, .Send, mut ci)
-        assert si.status == "reply in its terminal"
+        assert si.status == "could not send: its session is closed"
         assert si.draft == "hello"
         std.sys.Env.Test.set("HOME", "/home/tester")
         std.sys.Fs.make_dir_all("/home/tester")?

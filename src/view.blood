@@ -133,7 +133,7 @@ fn footer_speech(sess: Session) -> str {
 /// Under an open discussion, what is asked, else how to answer.
 fn talk_hint(sess: Session) -> str {
     if sess.attention { return footer_speech(sess) }
-    if can_reply(sess) { "Type your reply on the right, Enter sends it." } else { "This session runs in its own terminal: answer it there." }
+    "Type your reply on the right, Enter sends it."
 }
 
 fn footer_status(s: State, fi: u64) -> str {
@@ -453,7 +453,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
             let field = v.style(ui.Style { bg: .Some(if s.dark { hex(0x14151Fu32) } else { hex(0xFFFFFFu32) }), border_w: 2.0, border: .Some(if s.draft.is_empty() { look.edge } else { t.accent }), pressed_border: .Some(t.accent), corners: .Sharp, clip_children: true, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 } })
             v.col("reply", ui.Box { w: .Fixed(REPLY_W), h: .Fixed(inner), style: field }) { mut v =>
                 if s.draft.is_empty() {
-                    v.text("draft", if can_reply(s.sessions[fi]) { "Reply to $kind..." } else { "Reply in its terminal" }, quiet)
+                    v.text("draft", "Reply to $kind...", quiet)
                 } else {
                     v.text("draft", std.text.concat(draft_tail(s.draft), "_"), text)
                 }
