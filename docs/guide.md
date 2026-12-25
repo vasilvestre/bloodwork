@@ -79,6 +79,8 @@ On the map and in an office:
 | `Esc` | drop the reply you were typing, close the discussion, go back to the map, then to the settings: one at a time |
 | `q` | quit |
 
+Shortcuts follow the character your keyboard layout produces: on AZERTY the key labelled `q` quits and the key labelled `a` does nothing. Digits work whether your layout needs Shift for them or not.
+
 While a reply is unsent, arrows and page changes wait: send it, or press `Esc`. Clicking another project drops it. In the reply box, letters are text and not shortcuts.
 
 On the other pages:

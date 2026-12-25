@@ -1,0 +1,104 @@
+namespace app
+
+// A produced character as the shell sends it: EV_TEXT with the layout's Unicode scalar in b.
+fn keys_text(mut w: ui.Scene<Msg>, mut p: Probe, ch: u32, mods: u32) -> Option<Msg> {
+    p.last = Option.None
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods, a: 0, b: ch.to_i32(), t_ns: 1u64 }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut w, mut p, probe_draw, probe_on)
+    p.last
+}
+
+fn keys_byte(ch: str) -> u32 { std.text.byte(ch, 0u64).to_u32() }
+
+test "every single-character shortcut acts on the produced character" {
+    let cases: Vec<(str, Msg)> = [
+        ("r", .Poll),
+        ("t", .ToggleTheme),
+        ("m", .ToggleMusic),
+        ("w", .Turn { page: .Worlds }),
+        ("o", .Turn { page: .Campus }),
+        (",", .Turn { page: .Campus }),
+        ("h", .Turn { page: .Archive }),
+        ("u", .Turn { page: .News }),
+        ("q", .Quit),
+        ("f", .Fire),
+        ("e", .Open),
+    ]
+    for (text, want) in cases {
+        let p = Probe { app: sample_state() }
+        let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+        assert keys_text(mut w, mut p, keys_byte(text), 0u32) == Option.Some(want)
+    }
+}
+
+test "AZERTY swapped keys follow the produced character, not the QWERTY label" {
+    // The Linux host sends EV_TEXT with the layout's character: on AZERTY the key labelled A
+    // (US Q) produces 'a', and the key labelled Q (US A) produces 'q'. Both layouts' keys reach
+    // the app as these produced characters, so 'a' must not act as q and 'q' must quit.
+    let p = Probe { app: sample_state() }
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+    assert keys_text(mut w, mut p, keys_byte("a"), 0u32) is .None
+    assert keys_text(mut w, mut p, keys_byte("z"), 0u32) is .None
+    match keys_text(mut w, mut p, keys_byte("q"), 0u32) {
+        .Some(msg) => assert msg is .Quit
+        .None => assert false
+    }
+    assert keys_text(mut w, mut p, keys_byte("w"), 0u32) == Option.Some(.Turn { page: .Worlds })
+}
+
+test "digits follow the layout, shifted or not" {
+    for i in 0..9u64 {
+        let p = Probe { app: projects_state(9u64) }
+        let w = ui.Scene.open<Msg>(128, WIN_W, WIN_H)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+        let ch = '1' + i.to_u32()
+        assert keys_text(mut w, mut p, ch, 0u32) == Option.Some(.Select { index: i })
+    }
+    // AZERTY types a digit with Shift held, so the shifted binding must still select.
+    let p = Probe { app: projects_state(9u64) }
+    let w = ui.Scene.open<Msg>(128, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+    assert keys_text(mut w, mut p, keys_byte("4"), 2u32) == Option.Some(.Select { index: 3u64 })
+}
+
+test "permission answers y and n act on the produced character" {
+    let perm = Session { agent: .Opencode, project: 0u64, id: "ses_p", title: "Perm", says: "Allow?", thinks: "", attention: true, busy: false, perm_id: "per_1", perm_text: "shell: ls", perm_full: true }
+    let p = Probe { app: focused_state(perm) }
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+    assert keys_text(mut w, mut p, keys_byte("y"), 0u32) == Option.Some(.AllowOnce)
+    let p2 = Probe { app: focused_state(perm) }
+    let w2 = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh2 = ui.FakeShell {}
+    let _ = w2.step_with(p2, mut sh2, ui.OutlineText {}, probe_draw)
+    assert keys_text(mut w2, mut p2, keys_byte("n"), 0u32) == Option.Some(.Reject)
+}
+
+test "reply box types produced text and never runs a shortcut" {
+    let p = Probe { app: session_two_state() }
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+    w.input_with(mut p, ui.Input.Focus { id: reply_id() }, probe_draw, probe_on)
+    for ch in ["t", "q", "1", " ", "y", "n", "e", "f", "w"] {
+        match keys_text(mut w, mut p, keys_byte(ch), 0u32) {
+            .Some(msg) => assert msg is .Char { .. }
+            .None => assert false
+        }
+    }
+    assert p.app.draft == "tq1 ynefw"
+    assert p.app.dark && p.app.page is .Office && p.app.selected == 0u64
+    w.input_with(mut p, ui.Input.Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, probe_draw, probe_on)
+    assert p.app.draft == ""
+    match keys_text(mut w, mut p, keys_byte("q"), 0u32) {
+        .Some(msg) => assert msg is .Quit
+        .None => assert false
+    }
+}
