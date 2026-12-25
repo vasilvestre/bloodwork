@@ -1,0 +1,393 @@
+namespace app
+
+/// One project entry.
+pub struct Project {
+    pub name: str
+    pub path: str
+}
+
+@derive(Copy, Eq)
+pub enum Agent {
+    Opencode
+    Claude
+}
+
+@derive(Eq)
+pub struct Session {
+    pub agent: Agent
+    pub project: u64
+    pub id: str
+    pub title: str
+    pub says: str
+    pub thinks: str
+    pub attention: bool
+    pub busy: bool
+    pub form_id: str = ""
+    pub form_key: str = ""
+    pub perm_id: str = ""
+    /// The pending request, verbatim.
+    pub perm_text: str = ""
+    /// `perm_text` is the whole request and fits the footer, so it may be allowed from here.
+    pub perm_full: bool = false
+    /// No longer reported by its agent; kept only to hold an unsent draft.
+    pub gone: bool = false
+    pub resume_id: str = ""
+    pub background: bool = false
+    pub cwd: str = ""
+}
+
+struct Board {
+    sessions: Vec<Session> = []
+}
+
+pub struct State {
+    pub tick: u64 = 0
+    pub projects: Vec<Project>
+    /// Why `projects` is empty, for the empty state.
+    pub problem: str = ""
+    pub selected: u64 = 0
+    pub opened: Option<str> = Option.None
+    pub dark: bool = true
+    pub sessions: Vec<Session> = []
+    pub draft: str = ""
+    pub draft_for: str = ""
+    pub status: str = ""
+    /// Session key picked with Tab.
+    pub chosen: str = ""
+    /// The permission request on screen, the tick it appeared at, and the last one answered.
+    pub perm_seen: str = ""
+    pub perm_tick: u64 = 0
+    pub perm_done: str = ""
+    /// The form of the draft's session changed after the draft was started.
+    pub form_moved: bool = false
+    /// Until this tick, Enter with nothing typed is a repeat of the one that sent.
+    pub enter_tick: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Tick
+    Select { index: u64 }
+    Move { cols: i64, rows: i64 }
+    Open
+    ToggleTheme
+    Poll
+    Char { ch: u32 }
+    Backspace
+    Send
+    CancelDraft
+    PinFocus
+    AllowOnce
+    Reject
+    NextSession
+    Quit
+}
+
+const COLS: u64 = 3
+const TILE_W: f32 = 116.0
+const TILE_H: f32 = 116.0
+const WALKER_W: f32 = 16.0
+const WALKER_H: f32 = 40.0
+const ROOT_PAD: f32 = 20.0
+const GAP: f32 = 12.0
+const WIN_W: f32 = 876.0
+const WIN_H: f32 = 645.0
+const NPC_W: f32 = 16.0
+const NPC_H: f32 = 40.0
+const SPEECH_MAX: u64 = 130
+const SAYS_MAX: u64 = 120
+const THINKS_MAX: u64 = 100
+const POLL_MS: i64 = 2000
+const TICK_MS: i64 = 450
+const POLL_NS: u64 = 2_000_000_000
+const POLL_QUIET_NS: u64 = 5_000_000_000
+const CMD_TIMEOUT_NS: u64 = 1_000_000_000
+const FOOTER_H: f32 = 92.0
+const REPLY_W: f32 = 230.0
+const SPEECH_INPUT_MAX: u64 = 130
+const STATUS_MAX: u64 = 62
+// 100 of the widest letters still fit the footer once wrapped.
+const PERM_MAX: u64 = 100
+const PERM_TICKS: u64 = 2
+const LABEL_MAX: u64 = 22
+const DRAFT_MAX: u64 = 200
+const DRAFT_TAIL: u64 = 72
+const TEXT_CAP_FACTOR: u64 = 4
+const LABEL_H: f32 = 16.0
+
+fn state() -> State needs { std.sys.Fs, std.sys.Env } {
+    let (projects, problem) = load_projects()
+    State { projects, problem, selected: 0 }
+}
+
+pub fn focus_index(s: State) -> Option<u64> {
+    if s.projects.is_empty() { return Option.None }
+    let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
+    // An unsent draft pins the focus, then the Tab choice, then whoever waits.
+    if !s.draft.is_empty() {
+        if session_at(s, sel, s.draft_for) is .Some(i) { return Option.Some(i) }
+    }
+    if session_at(s, sel, s.chosen) is .Some(i) { return Option.Some(i) }
+    let first_any: Option<u64> = Option.None
+    for i in 0..s.sessions.len() {
+        if s.sessions[i].project == sel {
+            if s.sessions[i].attention { return Option.Some(i) }
+            if first_any is .None { first_any = Option.Some(i) }
+        }
+    }
+    first_any
+}
+
+fn session_at(s: State, project: u64, key: str) -> Option<u64> {
+    if key.is_empty() { return Option.None }
+    for i in 0..s.sessions.len() {
+        if s.sessions[i].project == project && session_key(s.sessions[i]) == key { return Option.Some(i) }
+    }
+    Option.None
+}
+
+/// The project one cell away on the grid, or the current one when no project is there.
+fn neighbour(s: State, col_step: i64, row_step: i64) -> u64 {
+    let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
+    let col = (sel % COLS).to_i64() + col_step
+    let row = (sel / COLS).to_i64() + row_step
+    if col < 0 || col >= COLS.to_i64() || row < 0 { return sel }
+    let next = (row * COLS.to_i64() + col).to_u64()
+    if next < s.projects.len() { next } else { sel }
+}
+
+fn selection_keys(mut v: ui.View<Msg>) {
+    for i in 0..9u64 {
+        let key = ui.KeyIn.Char { ch: '1' + i.to_u32() }
+        v.key(key, ui.Mods {}, .Select { index: i })
+        // Digits are shifted on AZERTY, and bindings match modifiers exactly.
+        v.key(key, ui.Mods { shift: true }, .Select { index: i })
+    }
+    // On screen a column step goes down-right and a row step goes down-left.
+    v.key(ui.KeyIn.Right, ui.Mods {}, .Move { cols: 1, rows: 0 })
+    v.key(ui.KeyIn.Left, ui.Mods {}, .Move { cols: -1, rows: 0 })
+    v.key(ui.KeyIn.Down, ui.Mods {}, .Move { cols: 0, rows: 1 })
+    v.key(ui.KeyIn.Up, ui.Mods {}, .Move { cols: 0, rows: -1 })
+}
+
+fn npc_key(agent: Agent, id: str) -> str {
+    match agent {
+        .Opencode => std.text.concat("oc_", id)
+        .Claude => std.text.concat("cl_", id)
+    }
+}
+
+fn session_key(sess: Session) -> str {
+    npc_key(sess.agent, sess.id)
+}
+
+fn focus_key(s: State) -> str {
+    match focus_index(s) {
+        .Some(i) => session_key(s.sessions[i])
+        .None => ""
+    }
+}
+
+fn app_shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let (w, h) = window_size(s.projects.len())
+    sh.window(ui.app.MAIN, "Work OS", w, h)
+    sh.every("poll", std.time.millis(POLL_MS), .Poll)
+    if !s.sessions.is_empty() { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
+}
+
+fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Shared<Mutex<Board>>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if msg is .Poll {
+        board_read(mut s, board)
+    } else {
+        on_run(mut s, move msg, mut cmds)
+        board_read(mut s, board)
+    }
+}
+
+fn update(mut s: State, move msg: Msg) {
+    match move msg {
+        .Select { index } => {
+            if index < s.projects.len() && s.selected != index {
+                s.selected = index
+                s.draft = ""
+                s.status = ""
+                s.draft_for = ""
+                s.chosen = ""
+            }
+        }
+        .Move { cols, rows } => {
+            // Selecting another project drops the draft, so arrows wait until it is empty.
+            if s.draft.is_empty() {
+                let index = neighbour(s, cols, rows)
+                update(mut s, .Select { index })
+            }
+        }
+        .Open => {
+            if s.selected < s.projects.len() {
+                s.opened = Option.Some(s.projects[s.selected].name.clone())
+            }
+        }
+        .ToggleTheme => {
+            s.dark = !s.dark
+        }
+        .Char { ch } => {
+            if printable(ch) {
+                let next = append_char(s.draft, ch)
+                if std.text.len(next) <= DRAFT_MAX {
+                    if s.draft.is_empty() {
+                        s.draft_for = focus_key(s)
+                        s.form_moved = false
+                    }
+                    s.draft = next
+                    s.status = ""
+                }
+            }
+        }
+        .Backspace => {
+            s.draft = drop_last_char(s.draft)
+            s.status = ""
+        }
+        .CancelDraft => {
+            s.draft = ""
+            s.status = ""
+            s.draft_for = ""
+            s.chosen = ""
+        }
+        .PinFocus => { s.chosen = focus_key(s) }
+        .Send => {}
+        .AllowOnce => {}
+        .Reject => {}
+        .NextSession => { next_session(mut s) }
+        .Tick => { s.tick = s.tick + 1u64 }
+        .Poll => {}
+        .Quit => {}
+    }
+}
+
+fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .CancelDraft => {
+            update(mut s, move msg)
+            cmds.focus(ui.Id.none())
+        }
+        _ => update(mut s, move msg)
+    }
+    sync_draft(mut s)
+}
+
+// EDITOR takes a bare program and space-separated flags; a program path with spaces is unsupported.
+fn editor_parts(editor: str) -> (str, Vec<str>) {
+    let flat = editor.trim().replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    let program = ""
+    let args: Vec<str> = []
+    for part in flat.split(" ") {
+        if part.is_empty() {
+            continue
+        }
+        if program.is_empty() {
+            program = part.clone()
+        } else {
+            args.push(part.clone())
+        }
+    }
+    if program.is_empty() {
+        return ("code", [])
+    }
+    (program, args)
+}
+
+// The shell backgrounds the program and exits, so init adopts and reaps it instead of this app.
+const LAUNCH: str = "command -v \"$1\" >/dev/null || exit 127; \"$@\" &"
+
+/// Runs `program` in `dir` through LAUNCH: exit code 0 once started, 127 when it is not installed.
+fn launch(program: str, args: Vec<str>, dir: str, stdin: std.sys.StdinMode, out: std.sys.Stream) -> Option<std.sys.Exit> needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    for a in ["-c", LAUNCH, "sh", program.clone()] {
+        std.sys.arg(mut cmd, a)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.in_dir(mut cmd, dir)
+    let opts = std.sys.SpawnOptions {
+        stdin
+        stdout: out.clone()
+        stderr: out.clone()
+        own_group: false
+        reset_sigpipe: false
+        detached: true
+    }
+    try { Option.Some(std.sys.IoChild.wait(std.sys.spawn_io(cmd, opts)?)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Start the editor on `path`. Returns the reason when it could not start.
+fn spawn_editor(path: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let raw = std.sys.Env.var_non_empty("EDITOR") ?? ""
+    let (program, args) = editor_parts(raw)
+    args.push(path.clone())
+    let exit = launch(program, args, path, .Inherit, .Inherit)
+    match exit {
+        .Some(.Code { code: 0 }) => .None
+        .Some(.Code { code: 127 }) => .Some("editor not found: ${program} (set EDITOR)")
+        _ => .Some("could not open editor in ${path}")
+    }
+}
+
+fn on_run(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if msg is .Quit {
+        cmds.quit()
+        return
+    }
+    // Enter in the reply box with nothing typed opens the project, like Enter elsewhere.
+    if msg is .Send && !s.draft.trim().is_empty() {
+        send_reply(mut s)
+        if s.draft.is_empty() { s.enter_tick = s.tick + PERM_TICKS }
+        return
+    }
+    if msg is .AllowOnce {
+        answer_permission(mut s, true)
+        return
+    }
+    if msg is .Reject {
+        answer_permission(mut s, false)
+        return
+    }
+    if msg is .Open || msg is .Send {
+        // Ticks stop without sessions, so the wait only counts while there are some.
+        if !s.sessions.is_empty() && s.tick < s.enter_tick { return }
+        if s.selected < s.projects.len() {
+            if spawn_editor(s.projects[s.selected].path) is .Some(why) {
+                s.status = why
+            } else {
+                s.status = ""
+                update(mut s, .Open)
+            }
+        }
+        return
+    }
+    apply(mut s, move msg, mut cmds)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks } {
+        let home = std.sys.Env.var_non_empty("HOME") ?? ""
+        let s = state()
+        let projects = s.projects.clone()
+        let board = std.sync.Shared.new_mutex(Board { sessions: [] })
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        scope {
+            let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
+            board_read(mut s, board)
+            let running = true
+            while running {
+                running = r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+                if r.open_error_count() > 0u64 { running = false }
+            }
+            std.tasks.Task.cancel(move worker)
+            r.close()
+        }
+        let code: u8 = if r.open_error_count() > 0u64 { 2u8 } else { 0u8 }
+        std.sync.Shared.release_mutex(move board)
+        code
+    }
+}

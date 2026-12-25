@@ -1,0 +1,163 @@
+namespace app
+
+/// Every command outlives its time budget.
+layer SlowAgents: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.TimedOut, cmd.program)
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+fn type_text(mut s: State, text: str) {
+    for i in 0..std.text.len(text) {
+        act(mut s, .Char { ch: std.text.byte(text, i).to_u32() })
+    }
+}
+
+/// The message `y` sends once the footer has drawn `text` as the pending request.
+fn y_message_at(text: str, width: f32) -> Option<Msg> {
+    let p = Probe { app: state_with([asking("ses_a", "per_1", text)]) }
+    let w = ui.Scene.open<Msg>(128, width, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+    w.input_with(mut p, ui.Input.Key { key: ui.KeyIn.Char { ch: 'y' }, mods: ui.Mods {} }, probe_draw, probe_on)
+    p.last
+}
+
+fn y_message(text: str) -> Option<Msg> { y_message_at(text, WIN_W) }
+
+test "audit y is offered only when the footer draws the request uncut" {
+    assert y_message("read: /tmp/a.txt") is .Some(.AllowOnce)
+    let wide = std.text.concat("read: ", std.text.repeat("W", 94u64))
+    assert showable(wide)
+    let (w, _) = window_size(state_with([]).projects.len())
+    assert y_message_at(wide, w) is .None
+}
+
+test "audit y follows the width the footer is drawn at, not the full scene" {
+    let text = std.text.concat("read: /", std.text.repeat("a", 70u64))
+    assert y_message(text) is .Some(.AllowOnce)
+    assert y_message_at(text, 500.0) is .None
+}
+
+test "audit only actions that their resources fully describe can be allowed" {
+    // opencode removes a worktree, and writes some files, under a bare "edit: <path>".
+    assert !one_permission("\"action\":\"edit\",\"resources\":[\"/work/tree\"]").full
+    assert !one_permission("\"action\":\"subagent\",\"resources\":[\"general\"]").full
+    assert !one_permission("\"action\":\"browser\",\"resources\":[\"click\"]").full
+    assert one_permission("\"action\":\"external_directory\",\"resources\":[\"/tmp/*\"]").full
+}
+
+test "audit a second Enter right after a send does not open the editor" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = state_with([agent_session("ses_a", false)])
+        type_text(mut s, "hello")
+        send_msg(mut s, .Send)
+        assert s.status == "sent to ses_a"
+        send_msg(mut s, .Send)
+        send_msg(mut s, .Open)
+        assert s.status == "sent to ses_a"
+        for _ in 0..PERM_TICKS { act(mut s, .Tick) }
+        send_msg(mut s, .Open)
+        assert s.status == "could not open editor in /p/alpha"
+    }
+}
+
+test "audit shortcut chords do not type into the draft" {
+    let s = state_with([agent_session("ses_a", false)])
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Focus { id: reply_id() }, draw_ui, on_test)
+    press(mut w, mut s, ui.KeyIn.Char { ch: 'v' }, ui.Mods { ctrl: true })
+    press(mut w, mut s, ui.KeyIn.Char { ch: 'a' }, ui.Mods { opt: true })
+    assert s.draft == ""
+}
+
+test "audit a draft is not sent to a form that appeared or changed meanwhile" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let plain = agent_session("ses_a", true)
+        let s = state_with([plain.clone()])
+        type_text(mut s, "ship it")
+        refresh(mut s, [Session { form_id: "frm_1", form_key: "k", ..plain.clone() }])
+        send_msg(mut s, .Send)
+        assert s.draft == "ship it" && std.text.contains(s.status, "question changed")
+        send_msg(mut s, .Send)
+        assert s.draft == "" && s.status == "answered ses_a"
+        type_text(mut s, "yes")
+        refresh(mut s, [plain])
+        send_msg(mut s, .Send)
+        assert s.draft == "yes"
+        act(mut s, .CancelDraft)
+        type_text(mut s, "new")
+        send_msg(mut s, .Send)
+        assert s.status == "sent to ses_a"
+    }
+}
+
+test "audit clicking the reply box keeps its session when another starts waiting" {
+    let s = state_with([agent_session("ses_a", false), agent_session("ses_b", false)])
+    let scene = ui.Scene.open<Msg>(128, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let .Some(r) = ui.Scene.rect_of(scene, reply_id()) else { assert false; return }
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    scene.input_with(mut s, .Move { x, y }, draw_ui, on_test)
+    scene.input_with(mut s, .Down { x, y }, draw_ui, on_test)
+    scene.input_with(mut s, .Up { x, y }, draw_ui, on_test)
+    refresh(mut s, [agent_session("ses_a", false), agent_session("ses_b", true)])
+    scene.input_with(mut s, ui.Input.Commit { text: "h", composed: false }, draw_ui, on_test)
+    assert s.draft == "h" && s.draft_for == "oc_ses_a"
+    // Escape hands the focus back to whoever waits.
+    act(mut s, .CancelDraft)
+    assert focus_key(s) == "oc_ses_b"
+}
+
+test "audit a send that timed out does not claim it failed" {
+    provide { std.sys.Env.Test, SlowAgents, std.sys.MemFs } {
+        let s = state_with([agent_session("ses_a", false)])
+        type_text(mut s, "hello")
+        send_msg(mut s, .Send)
+        assert s.draft == "hello" && std.text.contains(s.status, "may have been sent")
+    }
+}
+
+test "audit a one-word reply is never a claude subcommand" {
+    let .Some(args) = claude_bg_args(true, "uuid-1", "update") else { assert false; return }
+    assert args[3] == "update "
+    let .Some(more) = claude_bg_args(true, "uuid-1", "update it") else { assert false; return }
+    assert more[3] == "update it"
+}
+
+test "audit a launched program is not left behind as a zombie" {
+    provide { std.sys.Host } {
+        assert launch("true", [], "/", .Null, .Null) is .Some(.Code { code: 0 })
+        assert launch("work-os-no-such-program", [], "/", .Null, .Null) is .Some(.Code { code: 127 })
+        let seen = run_capture("sh", ["-c", "sleep 0.2; ps -o stat= --ppid $$PPID"], CMD_TIMEOUT_NS) ?? "Z"
+        assert !std.text.contains(seen, "Z")
+    }
+}
+
+test "audit launch passes awkward arguments and folders through unchanged" {
+    provide { std.sys.Host } {
+        let dir = run_capture("mktemp", ["-d"], CMD_TIMEOUT_NS) ?? ""
+        let odd = std.path.join(dir.trim(), "a 'b' \"c\" $$HOME `id`\n;d")
+        let _ = run_capture("mkdir", [odd.clone()], CMD_TIMEOUT_NS)
+        assert launch("touch", ["-r", odd.clone(), std.path.join(odd, "$$(x) y")], odd, .Null, .Null) is .Some(.Code { code: 0 })
+        let got = run_capture("sh", ["-c", "sleep 0.2; ls \"$$1\"", "sh", odd], CMD_TIMEOUT_NS) ?? ""
+        let _ = run_capture("rm", ["-r", dir.trim()], CMD_TIMEOUT_NS)
+        assert got == "$$(x) y\n"
+    }
+}

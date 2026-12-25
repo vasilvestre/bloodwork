@@ -1,0 +1,530 @@
+namespace app
+
+/// The app palette: the stock dark or light theme with our amber accent override.
+fn palette(dark: bool) -> ui.Theme {
+    let base = if dark { ui.Theme.dark() } else { ui.Theme.light() }
+    ui.Theme { accent: ui.Color.srgb(245u8, 158u8, 11u8, 1.0), ..base }
+}
+
+// What a 1366x768 laptop shows once a panel and a title bar are taken off.
+const WIN_MAX_W: f32 = 1300.0
+const WIN_MAX_H: f32 = 704.0
+
+/// The scene plus padding and footer, capped to a small screen.
+fn window_size(count: u64) -> (f32, f32) {
+    let (w, h) = scene_size(count)
+    let w = w + 2.0 * ROOT_PAD
+    let h = h + 2.0 * ROOT_PAD + GAP + FOOTER_H
+    (if w > WIN_MAX_W { WIN_MAX_W } else { w }, if h > WIN_MAX_H { WIN_MAX_H } else { h })
+}
+
+/// How the scene lands in the window: scale, left margin, and the box it shares with the counters.
+@derive(Copy)
+struct Fit {
+    k: f32
+    dx: f32
+    w: f32
+    h: f32
+}
+
+/// Shrinks the scene to the window, never enlarges it, and centres it.
+fn fit_scene(count: u64, win_w: f32, win_h: f32) -> Fit {
+    let (sw, sh) = scene_size(count)
+    let w = win_w - 2.0 * ROOT_PAD
+    let kw = w / sw
+    let kh = (win_h - 2.0 * ROOT_PAD - GAP - FOOTER_H) / sh
+    let k = if kw < kh { kw } else { kh }
+    // A tiny window clips instead of making the office unreadable.
+    let k = if k > 1.0 { 1.0 } else if k < 0.3 { 0.3 } else { k }
+    let dx = (w - sw * k) * 0.5
+    Fit { k, dx: if dx > 0.0 { dx } else { 0.0 }, w, h: sh * k }
+}
+
+/// Floor position to window position.
+fn Fit.at(f: Fit, r: Room, u: f32, v: f32) -> (f32, f32) {
+    let (x, y) = project_uv(r, u, v, 0.0)
+    (x * f.k + f.dx, y * f.k)
+}
+
+/// Scales, then shifts, every triangle.
+fn move_mesh(mesh: Vec<ui.engine.TriInst>, k: f32, dx: f32, dy: f32) -> Vec<ui.engine.TriInst> {
+    let k = std.simd.f32x2.splat(k)
+    let at = std.simd.f32x2.from_array([dx, dy])
+    let out: Vec<ui.engine.TriInst> = []
+    for tri in mesh {
+        out.push(ui.engine.TriInst {
+            a: std.simd.f32x2.fma(tri.a, k, at)
+            b: std.simd.f32x2.fma(tri.b, k, at)
+            c: std.simd.f32x2.fma(tri.c, k, at)
+            ..tri
+        })
+    }
+    out
+}
+
+fn speech_line(sess: Session) -> str {
+    let says = sess.says.clone()
+    let thinks = sess.thinks.clone()
+    let title = sess.title.clone()
+    let line = ""
+    if sess.attention {
+        if !says.is_empty() {
+            line = std.text.concat("asks: ", says)
+        } else if !thinks.is_empty() {
+            line = std.text.concat("thinks: ", thinks)
+        } else {
+            line = "needs you"
+        }
+    } else if !says.is_empty() && !thinks.is_empty() {
+        line = std.text.concat("says: ", std.text.concat(says, std.text.concat(" | thinks: ", thinks)))
+    } else if !says.is_empty() {
+        line = std.text.concat("says: ", says)
+    } else if !thinks.is_empty() {
+        line = std.text.concat("thinks: ", thinks)
+    } else if !title.is_empty() {
+        line = title
+    } else {
+        line = "working"
+    }
+    one_line_truncate(line, SPEECH_MAX)
+}
+
+fn reply_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        // Ctrl, Alt and Super chords carry a letter too, but type nothing.
+        .Key { key: .Char { .. }, .. } if e.mods.ctrl || e.mods.opt || e.mods.cmd => .Pass
+        .Key { key, repeat } => {
+            match key {
+                .Char { ch } => {
+                    if printable(ch) { .Send(.Char { ch }) } else { .Pass }
+                }
+                .Space => .Send(.Char { ch: 32u32 })
+                .Backspace => .Send(.Backspace)
+                .Enter => if repeat { .Take } else { .Send(.Send) }
+                .Escape => .Send(.CancelDraft)
+                _ => .Pass
+            }
+        }
+        // A real keyboard delivers printable keys here; passing them on would run the shortcuts.
+        .Text { text } => {
+            let ch = std.text.scalar_at(text, 0u64)
+            if printable(ch) && std.text.from_scalar(ch) == text { .Send(.Char { ch }) } else { .Take }
+        }
+        // The reply goes to whoever was shown at the click, even if another agent starts waiting.
+        .Down { .. } => .Send(.PinFocus)
+        _ => .Pass
+    }
+}
+
+fn footer_speech(sess: Session) -> str {
+    if !sess.perm_id.is_empty() && sess.form_id.is_empty() {
+        // Verbatim when it may be allowed: truncation also strips markdown.
+        if sess.perm_full { return sess.perm_text.clone() }
+        return one_line_truncate(sess.perm_text, SPEECH_INPUT_MAX)
+    }
+    one_line_truncate(speech_line(sess), SPEECH_INPUT_MAX)
+}
+
+fn footer_status(s: State, fi: u64) -> str {
+    if !s.status.is_empty() {
+        return one_line_truncate(s.status, STATUS_MAX)
+    }
+    let has_perm = !s.sessions[fi].perm_id.is_empty()
+    let has_form = !s.sessions[fi].form_id.is_empty()
+    if has_perm && has_form {
+        return "form pending: answer it first, then allow or reject"
+    }
+    if has_perm && !s.sessions[fi].perm_full {
+        return PERM_CUT
+    }
+    if has_perm {
+        return "y allow once | n reject"
+    }
+    if has_form {
+        return "form pending: answer + Enter"
+    }
+    if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 {
+        return "click reply, type, Enter sends | Tab next agent"
+    }
+    "click reply, type, Enter sends"
+}
+
+fn display_name(name: str) -> str {
+    let capped = safe_prefix(name, LABEL_MAX * TEXT_CAP_FACTOR)
+    let cleaned = clean_markdown(capped)
+    let flat = std.text.join(std.text.split_whitespace(cleaned), " ")
+    if std.text.len(flat) <= LABEL_MAX {
+        return flat
+    }
+    let cut = LABEL_MAX
+    while cut > 0u64 && !std.text.is_char_boundary(flat, cut) {
+        cut = cut - 1u64
+    }
+    std.text.concat(flat[0..cut].clone(), "…")
+}
+
+// Two wrapped lines lose up to a word each, hence less than twice the width.
+const SPEECH_LINES: f32 = 1.75
+const HUD_H: f32 = 26.0
+const PLATE_MAX: f32 = 80.0
+const ALERT: u32 = 0xD9431Eu32
+
+struct Frame {
+    bg: ui.Color
+    edge: ui.Color
+    lit: ui.Color
+    text: ui.Color
+    quiet: ui.Color
+}
+
+fn frame(dark: bool) -> Frame {
+    if dark {
+        Frame { bg: hex(0x23253Au32), edge: hex(0x565B7Cu32), lit: hex(0x32354Fu32), text: hex(0xF4F1EAu32), quiet: hex(0xA9AEC8u32) }
+    } else {
+        Frame { bg: hex(0xFFF8E7u32), edge: hex(0x34406Bu32), lit: hex(0xFFFFFFu32), text: hex(0x20222Du32), quiet: hex(0x5A6078u32) }
+    }
+}
+
+/// Bevel and notched corners that turn the open box into a pixel-art frame. Call before its first child.
+fn paint_bevel(mut v: ui.View<Msg>, w: f32, h: f32, lit: ui.Color, back: ui.Color) {
+    v.paint_rect(ui.PaintRect { at: ui.Rect { x: 2.0, y: 2.0, w: w - 4.0, h: 2.0 }, fill: lit })
+    v.paint_rect(ui.PaintRect { at: ui.Rect { x: 2.0, y: h - 5.0, w: w - 4.0, h: 3.0 }, fill: ui.Color.from_rgb(0x000000u32, 0.18) })
+    for i in 0..4u64 {
+        let x = if i % 2u64 == 0u64 { 0.0 } else { w - 2.0 }
+        let y = if i < 2u64 { 0.0 } else { h - 2.0 }
+        v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w: 2.0, h: 2.0 }, fill: back })
+    }
+}
+
+/// A pen whose floor origin is the local (0, 0).
+fn local_pen() -> Pen {
+    Pen { r: Room { u: 0.0, v: 0.0, ox: 0.0, oy: 0.0 }, out: [] }
+}
+
+/// Head and shoulders of a character, enlarged into a `size` square.
+fn portrait_mesh(look: Look, cap: bool, size: f32) -> Vec<ui.engine.TriInst> {
+    let p = local_pen()
+    paint_stander(mut p, 0.0, 0.0, look, (0.0, 1.0), 0.0, .Stand, 1u64)
+    if cap { p.rect(-1.0, -35.5, 9.0, 2.0, hex(0xB93F1Du32)) }
+    move_mesh(p.out, size / 26.0, size * 0.5, size * 1.6)
+}
+
+/// Cuts `text` so that it covers at most `width` points once laid out.
+fn fit_text(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    let w = v.measure_text(text, font)
+    if w <= width { return text.clone() }
+    let short = one_line_truncate(text, (std.text.len(text).to_f32() * width / w).to_u64().saturating_sub(3u64))
+    // Wide letters at the start can still overflow after one cut.
+    if std.text.len(short) < std.text.len(text) { fit_text(mut v, short, font, width) } else { short }
+}
+
+/// Splits a long project name at the separator that best balances two lines.
+fn plate_split(name: str) -> (str, str) {
+    let n = std.text.len(name)
+    let best = 0u64
+    let best_len = n
+    for i in 1..n {
+        let c = std.text.byte(name, i - 1u64)
+        if c != 45u8 && c != 95u8 && c != 46u8 && c != 32u8 { continue }
+        let longest = if i > n - i { i } else { n - i }
+        if longest < best_len {
+            best = i
+            best_len = longest
+        }
+    }
+    if best == 0u64 { best = std.text.floor_char_boundary(name, (n + 1u64) / 2u64) }
+    (name[0..best].clone(), name[best..n].clone())
+}
+
+/// (working, idle, waiting) over all sessions.
+fn head_counts(sessions: Vec<Session>) -> (u64, u64, u64) {
+    let working = 0u64
+    let waiting = 0u64
+    for i in 0..sessions.len() {
+        if sessions[i].attention {
+            waiting = waiting + 1u64
+        } else if sessions[i].busy {
+            working = working + 1u64
+        }
+    }
+    (working, sessions.len() - working - waiting, waiting)
+}
+
+fn waiting_on(sessions: Vec<Session>, project: u64) -> u64 {
+    let n = 0u64
+    for i in 0..sessions.len() {
+        if sessions[i].project == project && sessions[i].attention { n = n + 1u64 }
+    }
+    n
+}
+
+fn draw_counter(mut v: ui.View<Msg>, key: str, label: str, icon: Vec<ui.engine.TriInst>, look: Frame, back: ui.Color) {
+    let font = ui.Font { scale: 0.92, face: ui.FACE_SEMIBOLD, ..ui.Font.body() }
+    let w = v.measure_text(label, font) + 42.0
+    let box = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp })
+    let ink = v.style(ui.Style { color: .Some(look.text), font })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(HUD_H), align: .Center, pad: ui.Insets { left: 31.0, top: 0.0, right: 0.0, bottom: 0.0 }, style: box }) { mut v =>
+        paint_bevel(mut v, w, HUD_H, look.lit, back)
+        v.tris(icon)
+        v.text("label", label, ink)
+    }
+}
+
+/// Live head counts in the empty corner above the right wall.
+fn draw_hud(s: State, mut v: ui.View<Msg>, stack_w: f32) {
+    let (working, idle, waiting) = head_counts(s.sessions)
+    let look = frame(s.dark)
+    let back = palette(s.dark).bg
+    v.row("hud", ui.Box { w: .Fixed(stack_w), h: .Fixed(HUD_H), gap: 6.0, justify: .End }) { mut v =>
+        let p = local_pen()
+        p.rect(8.0, 6.0, 17.0, 11.0, look.edge)
+        p.rect(9.5, 7.5, 14.0, 8.0, hex(0x0E1730u32))
+        p.rect(11.0, 9.0, 8.0, 1.5, hex(0x2BC4B0u32))
+        p.rect(11.0, 12.0, 5.0, 1.5, hex(0xF4F1EAu32))
+        p.rect(14.5, 17.0, 4.0, 2.0, look.edge)
+        p.rect(12.0, 19.0, 9.0, 1.5, look.edge)
+        draw_counter(mut v, "working", "$working working", p.out, look, back)
+        let z = local_pen()
+        paint_zed(mut z, 9.0, 12.0, 1.2, look.quiet)
+        paint_zed(mut z, 17.0, 5.0, 1.5, look.text)
+        draw_counter(mut v, "idle", "$idle idle", z.out, look, back)
+        let hot = waiting > 0u64
+        let a = local_pen()
+        let bubble = if hot { hex(0xFFFFFFu32) } else { look.quiet }
+        let mark = if hot { hex(ALERT) } else { look.bg }
+        a.rect(10.0, 5.0, 13.0, 12.0, bubble)
+        a.quad((12.0, 17.0), (17.0, 17.0), (12.0, 21.0), (12.0, 21.0), bubble)
+        a.rect(15.4, 7.0, 2.4, 5.0, mark)
+        a.rect(15.4, 13.0, 2.4, 2.2, mark)
+        let tone = if hot { Frame { bg: hex(ALERT), edge: hex(0xFFD166u32), lit: hex(0xF4735Au32), text: hex(0xFFFFFFu32), quiet: hex(0xFFFFFFu32) } } else { look }
+        draw_counter(mut v, "waiting", "$waiting waiting for you", a.out, tone, back)
+    }
+}
+
+/// Name plate at the front of a desk area, with the number of agents waiting there.
+fn draw_plate(s: State, mut v: ui.View<Msg>, fit: Fit, i: u64, picked: bool) {
+    let (cu, cv) = cell_uv(i)
+    let (cx, cy) = fit.at(room(s.projects.len()), cu, cv)
+    let font = ui.Font { scale: 0.8, align: .Center, ..ui.Font.body() }
+    let first = display_name(s.projects[i].name)
+    let second = ""
+    let w = v.measure_text(first, font)
+    // A full desk area only has room for one line, below its fourth seat.
+    let crowded = count_on_project(s.sessions, i) >= SEATS
+    if w > PLATE_MAX && crowded {
+        first = fit_text(mut v, first, font, PLATE_MAX)
+        w = v.measure_text(first, font)
+    } else if w > PLATE_MAX {
+        let (head, rest) = plate_split(first)
+        first = fit_text(mut v, head, font, PLATE_MAX)
+        second = fit_text(mut v, rest, font, PLATE_MAX)
+        let (a, b) = (v.measure_text(first, font), v.measure_text(second, font))
+        w = if a > b { a } else { b }
+    }
+    let w = w + 14.0
+    let h = if second.is_empty() { LABEL_H } else { LABEL_H + 12.0 }
+    let (bg, ink) = if picked { (palette(s.dark).accent, hex(0x20222Du32)) } else { (hex(0x14151Fu32), hex(0xF4F1EAu32)) }
+    let plate = v.style(ui.Style { bg: .Some(bg), radius: 3.0, color: .Some(ink), font })
+    // The second seat reaches about 36 points left of the centre line, so wide plates grow to the right,
+    // except beside the lounge, where they would hide waiting agents.
+    // The fourth queue row reaches the plate of the last project in the first row.
+    let pushed = i == COLS - 1u64 && head_counts(s.sessions).2 > QUEUE_COLS * 3u64
+    let left = if crowded || pushed {
+        cx - 2.0 - w
+    } else if w * 0.5 <= 36.0 {
+        cx - w * 0.5
+    } else if i % COLS == COLS - 1u64 {
+        cx + 36.0 - w
+    } else {
+        cx - 36.0
+    }
+    let top = cy + fit.k * if crowded { 84.0 } else if second.is_empty() { 69.0 } else { 59.0 }
+    v.col("plate_$i", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("plate", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 }, style: plate }) { mut v =>
+            v.text_box("name", first, ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: 13.0 }, plate)
+            if !second.is_empty() {
+                v.text_box("name2", second, ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: 13.0 }, plate)
+            }
+        }
+    }
+    let waiting = waiting_on(s.sessions, i)
+    if waiting > 0u64 {
+        let badge = v.style(ui.Style { bg: .Some(hex(ALERT)), border_w: 1.0, border: .Some(hex(0xFFFFFFu32)), radius: 3.0, color: .Some(hex(0xFFFFFFu32)), font: ui.Font { scale: 0.75, face: ui.FACE_BOLD, align: .Center, ..ui.Font.body() } })
+        v.col("badge_$i", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: ui.Insets { left: left + w - 6.0, top: top - 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("box", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), justify: .Center, style: badge }) { mut v =>
+                v.text_box("count", "$waiting", ui.Sizing.Fixed { pt: 15.0 }, ui.Sizing.Fixed { pt: 13.0 }, badge)
+            }
+        }
+    }
+}
+
+/// The last bytes of a draft, so the end being typed stays visible.
+fn draft_tail(draft: str) -> str {
+    let n = std.text.len(draft)
+    if n <= DRAFT_TAIL { return draft.clone() }
+    let cut = n - DRAFT_TAIL
+    while !std.text.is_char_boundary(draft, cut) { cut = cut + 1u64 }
+    std.text.concat("…", draft[cut..n].clone())
+}
+
+/// Width of the text column beside the portrait and the reply box.
+fn speech_width(panel_w: f32, reply: bool) -> f32 {
+    panel_w - 20.0 - (FOOTER_H - 20.0) - 12.0 - if reply { REPLY_W + 12.0 } else { 0.0 }
+}
+
+/// The footer draws the whole pending request, so `y` may allow it.
+fn perm_shown(s: State, mut v: ui.View<Msg>, fi: u64, panel_w: f32) -> bool {
+    s.sessions[fi].perm_full && v.measure_text(s.sessions[fi].perm_text, ui.Font.body()) <= speech_width(panel_w, true) * SPEECH_LINES
+}
+
+const PERM_CUT: str = "too much to show: n reject | allow in its terminal"
+
+/// Dialogue panel: portrait, who is talking, what they say, and the reply box.
+fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32) {
+    let look = frame(s.dark)
+    let t = palette(s.dark)
+    let inner = FOOTER_H - 20.0
+    let title_font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.88, ..ui.Font.body() }
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, pad: ui.Insets.all(10.0) })
+    let text = v.style(ui.Style { color: .Some(look.text) })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let strong = v.style(ui.Style { color: .Some(look.text), font: title_font })
+    let speech_w = speech_width(panel_w, focused is .Some(_))
+    v.row("footer", ui.Box { w: .Fixed(panel_w), h: .Fixed(FOOTER_H), gap: 12.0, style: panel }) { mut v =>
+        paint_bevel(mut v, panel_w, FOOTER_H, look.lit, t.bg)
+        let (person, wall) = if focused is .Some(fi) {
+            (agent_look(s.sessions[fi].agent, s.sessions[fi].id), shade(agent_color(s.sessions[fi].agent, s.dark), 0.55))
+        } else {
+            (you_look(t.accent), hex(0x34406Bu32))
+        }
+        let photo = v.style(ui.Style { bg: .Some(wall), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true })
+        v.stack("portrait", ui.Box { w: .Fixed(inner), h: .Fixed(inner), style: photo }) { mut v =>
+            v.tris(portrait_mesh(person, focused is .None, inner))
+        }
+        if focused is .Some(fi) {
+            let kind = match s.sessions[fi].agent {
+                .Opencode => "opencode"
+                .Claude => "claude"
+            }
+            v.col("speech_box", ui.Box { w: .Fixed(speech_w), h: .Fixed(inner), justify: .SpaceBetween }) { mut v =>
+                v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let tag_font = ui.Font { scale: 0.8, face: ui.FACE_BOLD, align: .Center, ..ui.Font.body() }
+                    let tag = v.style(ui.Style { bg: .Some(agent_color(s.sessions[fi].agent, s.dark)), color: .Some(hex(0x14151Fu32)), radius: 2.0, font: tag_font })
+                    let tag_w = v.measure_text(kind, tag_font) + 12.0
+                    v.col("tag", ui.Box { w: .Fixed(tag_w), h: .Fixed(16.0), justify: .Center, style: tag }) { mut v =>
+                        v.text_box("kind", kind, ui.Sizing.Fixed { pt: tag_w }, ui.Sizing.Fixed { pt: 14.0 }, tag)
+                    }
+                    v.text("title", fit_text(mut v, s.sessions[fi].title, title_font, speech_w - tag_w - 8.0), strong)
+                }
+                v.text("speech", fit_text(mut v, footer_speech(s.sessions[fi]), ui.Font.body(), speech_w * SPEECH_LINES), text)
+                let cut = s.status.is_empty() && !shown_permission(s).is_empty() && !perm_shown(s, mut v, fi, panel_w)
+                let status = if cut { PERM_CUT } else { footer_status(s, fi) }
+                v.text("status", fit_text(mut v, status, small, speech_w), quiet)
+            }
+            let field = v.style(ui.Style { bg: .Some(if s.dark { hex(0x14151Fu32) } else { hex(0xFFFFFFu32) }), border_w: 2.0, border: .Some(if s.draft.is_empty() { look.edge } else { t.accent }), pressed_border: .Some(t.accent), corners: .Sharp, clip_children: true, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 } })
+            v.col("reply", ui.Box { w: .Fixed(REPLY_W), h: .Fixed(inner), style: field }) { mut v =>
+                if s.draft.is_empty() {
+                    v.text("draft", "Reply to $kind...", quiet)
+                } else {
+                    v.text("draft", std.text.concat(draft_tail(s.draft), "_"), text)
+                }
+            }
+            v.on_input(reply_input)
+        } else {
+            v.col("speech_box", ui.Box { w: .Fixed(speech_w), h: .Fixed(inner), justify: .SpaceEvenly }) { mut v =>
+                let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
+                v.text("title", fit_text(mut v, s.projects[sel].name, title_font, speech_w), strong)
+                let line = "No agent here. Press Enter to open the project."
+                if s.opened is .Some(name) { line = "Opened $name." }
+                v.text("speech", fit_text(mut v, line, ui.Font.body(), speech_w), text)
+                v.text("hint", if s.status.is_empty() { "Click, 1-9 or arrows  |  Enter open  |  t theme  |  q quit" } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
+            }
+        }
+    }
+}
+
+fn draw_ui(s: State, mut v: ui.View<Msg>) {
+    let t = palette(s.dark)
+    let focused = focus_index(s)
+    let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text), pad: ui.Insets { left: ROOT_PAD, top: ROOT_PAD, right: ROOT_PAD, bottom: ROOT_PAD } })
+    let text = v.style(ui.Style { color: .Some(t.text) })
+    v.col("root", ui.Box { h: .Fill, gap: GAP, style: root }) { mut v =>
+        if s.projects.is_empty() {
+            v.text("empty", empty_text(s), text)
+        } else {
+            let r = room(s.projects.len())
+            let fit = fit_scene(s.projects.len(), v.width(), v.height())
+            let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
+            let you = walk_to(mut v, "walker", you_target(sel))
+            let agents: Vec<(f32, f32)> = []
+            for i in 0..s.sessions.len() {
+                let key = npc_key(s.sessions[i].agent, s.sessions[i].id)
+                agents.push(walk_to(mut v, "npc_$key", agent_target(s, i)))
+            }
+            let mesh = office_mesh(s, sel, you, agents)
+            if fit.k < 1.0 || fit.dx > 0.0 { mesh = move_mesh(mesh, fit.k, fit.dx, 0.0) }
+            let ghost_style = v.style(ui.Style {})
+            v.stack("tiles", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h) }) { mut v =>
+                v.tris(mesh)
+                draw_hud(s, mut v, fit.w)
+                for i in 0..s.projects.len() {
+                    let (cu, cv) = cell_uv(i)
+                    let (cx, cy) = fit.at(r, cu, cv)
+                    let pos = ui.Insets { left: cx - TILE_W * fit.k * 0.5, top: cy, right: 0.0, bottom: 0.0 }
+                    v.col_ix(i, ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: pos }) { mut v =>
+                        v.stack("tile", ui.Box { w: .Fixed(TILE_W * fit.k), h: .Fixed(TILE_H * fit.k), style: ghost_style }) { mut v =>
+                            v.on_click(.Select { index: i })
+                        }
+                    }
+                    draw_plate(s, mut v, fit, i, i == sel)
+                }
+                // Invisible boxes give each character a node for layout queries.
+                for i in 0..s.sessions.len() {
+                    let (x, y) = fit.at(r, agents[i].0, agents[i].1)
+                    let pos = ui.Insets { left: x - NPC_W * fit.k * 0.5, top: y - NPC_H * fit.k, right: 0.0, bottom: 0.0 }
+                    let nkey = std.text.concat("npc_", npc_key(s.sessions[i].agent, s.sessions[i].id))
+                    v.col(nkey, ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: pos }) { mut v =>
+                        v.rect("body", ui.Box { w: .Fixed(NPC_W * fit.k), h: .Fixed(NPC_H * fit.k), style: ghost_style })
+                    }
+                }
+                let (x, y) = fit.at(r, you.0, you.1)
+                let walk_pos = ui.Insets { left: x - WALKER_W * fit.k * 0.5, top: y - WALKER_H * fit.k, right: 0.0, bottom: 0.0 }
+                v.col("walker", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: walk_pos }) { mut v =>
+                    v.rect("body", ui.Box { w: .Fixed(WALKER_W * fit.k), h: .Fixed(WALKER_H * fit.k), style: ghost_style })
+                }
+            }
+            draw_footer(s, mut v, focused, fit.w)
+        }
+        selection_keys(mut v)
+        v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
+        v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
+        v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods {}, .Quit)
+        if focused is .Some(fi) {
+            v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
+            if !s.sessions[fi].perm_id.is_empty() {
+                // The width the footer is drawn at, which is less than the scene when the window is small.
+                let panel_w = fit_scene(s.projects.len(), v.width(), v.height()).w
+                if perm_shown(s, mut v, fi, panel_w) { v.key(ui.KeyIn.Char { ch: 'y' }, ui.Mods {}, .AllowOnce) }
+                v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods {}, .Reject)
+            }
+            if !s.draft.trim().is_empty() {
+                v.key(ui.KeyIn.Enter, ui.Mods {}, .Send)
+            } else {
+                v.key(ui.KeyIn.Enter, ui.Mods {}, .Open)
+            }
+            if !s.draft.is_empty() {
+                v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelDraft)
+            } else {
+                v.key(ui.KeyIn.Escape, ui.Mods {}, .Quit)
+            }
+        } else {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .Open)
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Quit)
+        }
+    }
+}
+
+fn draw_win(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    draw_ui(s, mut v)
+}

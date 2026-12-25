@@ -1,0 +1,92 @@
+namespace app
+
+fn press(mut w: ui.Scene<Msg>, mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    w.input_with(mut s, ui.Input.Key { key, mods }, draw_ui, on_test)
+}
+
+test "digits reach nine projects, shifted or not, and never a missing one" {
+    let s = projects_state(9u64)
+    let w = ui.Scene.open<Msg>(128, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    press(mut w, mut s, ui.KeyIn.Char { ch: '9' }, ui.Mods {})
+    assert s.selected == 8u64
+    press(mut w, mut s, ui.KeyIn.Char { ch: '4' }, ui.Mods { shift: true })
+    assert s.selected == 3u64
+    let few = projects_state(4u64)
+    let w2 = ui.Scene.open<Msg>(128, WIN_W, WIN_H)
+    let _ = w2.step_with(few, mut sh, ui.OutlineText {}, draw_ui)
+    press(mut w2, mut few, ui.KeyIn.Char { ch: '5' }, ui.Mods {})
+    assert few.selected == 0u64
+}
+
+test "arrows walk the grid, stop at edges and missing cells, and spare a draft" {
+    let s = projects_state(5u64)
+    let w = ui.Scene.open<Msg>(128, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    press(mut w, mut s, ui.KeyIn.Left, ui.Mods {})
+    press(mut w, mut s, ui.KeyIn.Up, ui.Mods {})
+    assert s.selected == 0u64
+    press(mut w, mut s, ui.KeyIn.Right, ui.Mods {})
+    assert s.selected == 1u64
+    press(mut w, mut s, ui.KeyIn.Down, ui.Mods {})
+    assert s.selected == 4u64
+    press(mut w, mut s, ui.KeyIn.Right, ui.Mods {})
+    press(mut w, mut s, ui.KeyIn.Down, ui.Mods {})
+    assert s.selected == 4u64
+    press(mut w, mut s, ui.KeyIn.Up, ui.Mods {})
+    press(mut w, mut s, ui.KeyIn.Right, ui.Mods {})
+    assert s.selected == 2u64
+    press(mut w, mut s, ui.KeyIn.Right, ui.Mods {})
+    press(mut w, mut s, ui.KeyIn.Down, ui.Mods {})
+    assert s.selected == 2u64
+    s.draft = "hello"
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    press(mut w, mut s, ui.KeyIn.Left, ui.Mods {})
+    assert s.selected == 2u64 && s.draft == "hello"
+}
+
+test "Enter tries the editor with or without a session and reports failure" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        // Process.Test denies native spawns, so each attempt shows up as the failure status.
+        let plain = sample_state()
+        let c = ui.Cmds.new<Msg>()
+        on_run(mut plain, .Open, mut c)
+        assert plain.status == "could not open editor in /p/alpha" && plain.opened is .None
+        let live = session_two_state()
+        on_run(mut live, .Open, mut c)
+        assert live.status == "could not open editor in /p/alpha" && live.opened is .None
+        live.status = ""
+        live.draft = "  "
+        on_run(mut live, .Send, mut c)
+        assert live.status == "could not open editor in /p/alpha"
+    }
+}
+
+test "config tolerates CRLF, repeated lines and shared names" {
+    let got = parse_projects("api = /work/api\r\napi=/work/api\r\n\r\napi=/old/api\r\n")
+    assert got.len() == 2u64
+    assert got[0].name == "api" && got[0].path == "/work/api"
+    assert got[1].name == "api" && got[1].path == "/old/api"
+}
+
+test "an empty project list says why and where the config goes" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        assert load_projects().1 == "HOME is not set."
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        assert load_projects().1.contains("~/projects could not be read")
+        std.sys.Fs.make_dir_all("/home/tester/projects")?
+        assert load_projects().1.contains("~/projects has no folders")
+        seed_config("/home/tester", "nothing here\n")?
+        let s = state()
+        assert s.problem == "~/.config/work-os/projects has no name=path line."
+        assert empty_text(s).contains("Add one name=path line per project to ~/.config/work-os/projects")
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Fs.make_dir_all("/home/tester/.config/work-os/projects")?
+        assert load_projects().1 == "Could not read ~/.config/work-os/projects."
+    }
+}

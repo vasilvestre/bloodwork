@@ -1,0 +1,302 @@
+namespace app
+
+fn sync_draft(mut s: State) {
+    sync_permission(mut s)
+    let fk = focus_key(s)
+    if s.draft.is_empty() {
+        if s.draft_for != fk {
+            s.status = ""
+            s.draft_for = fk
+        }
+    } else if s.draft_for != fk || focus_gone(s) {
+        s.status = DRAFT_ORPHAN
+    }
+}
+
+const DRAFT_ORPHAN: str = "not sent: its session is gone, Esc clears the draft"
+
+fn focus_gone(s: State) -> bool {
+    let .Some(fi) = focus_index(s) else { return false }
+    s.sessions[fi].gone
+}
+
+/// The form an unsent draft would answer, "" when there is none.
+fn draft_form(s: State) -> str {
+    if s.draft.is_empty() { return "" }
+    for sess in s.sessions {
+        if session_key(sess) == s.draft_for { return sess.form_id.clone() }
+    }
+    ""
+}
+
+/// The session holding the draft when `list` no longer has it, stripped of anything to answer.
+fn draft_ghost(s: State, list: Vec<Session>) -> Option<Session> {
+    if s.draft.is_empty() { return Option.None }
+    for sess in list {
+        if session_key(sess) == s.draft_for { return Option.None }
+    }
+    for sess in s.sessions {
+        if session_key(sess) == s.draft_for {
+            return Option.Some(Session { attention: false, busy: false, form_id: "", form_key: "", perm_id: "", perm_text: "", perm_full: false, gone: true, ..sess.clone() })
+        }
+    }
+    Option.None
+}
+
+fn next_session(mut s: State) {
+    let .Some(fi) = focus_index(s) else { return }
+    if !s.draft.is_empty() {
+        s.status = "send the draft or press Esc first"
+        return
+    }
+    let n = s.sessions.len()
+    for step in 1..n {
+        let i = (fi + step) % n
+        if s.sessions[i].project == s.sessions[fi].project {
+            s.chosen = session_key(s.sessions[i])
+            s.draft_for = s.chosen.clone()
+            s.status = std.text.concat("session ", s.sessions[i].title)
+            return
+        }
+    }
+}
+
+/// Identifies the permission request the footer shows, "" when it shows none.
+/// A pending form hides the request, so it does not count as shown.
+fn shown_permission(s: State) -> str {
+    let .Some(fi) = focus_index(s) else { return "" }
+    if s.sessions[fi].perm_id.is_empty() || !s.sessions[fi].form_id.is_empty() { return "" }
+    std.text.join([session_key(s.sessions[fi]), s.sessions[fi].perm_id.clone(), s.sessions[fi].perm_text.clone()], "/")
+}
+
+fn sync_permission(mut s: State) {
+    let key = shown_permission(s)
+    if s.perm_seen != key {
+        if !key.is_empty() { s.status = "" }
+        s.perm_seen = key
+        s.perm_tick = s.tick
+    }
+}
+
+fn drop_last_char(text: str) -> str {
+    let n = std.text.len(text)
+    if n == 0u64 { return "" }
+    let cut = n - 1u64
+    while cut > 0u64 && !std.text.is_char_boundary(text, cut) {
+        cut = cut - 1u64
+    }
+    text[0..cut].clone()
+}
+
+fn valid_scalar(ch: u32) -> bool {
+    ch <= 0x10FFFFu32 && !(ch >= 0xD800u32 && ch <= 0xDFFFu32)
+}
+
+fn printable(ch: u32) -> bool {
+    valid_scalar(ch) && ch >= 32u32 && ch != 127u32
+}
+
+fn append_char(draft: str, ch: u32) -> str {
+    if !valid_scalar(ch) { return draft.clone() }
+    std.text.concat(draft, std.text.from_scalar(ch))
+}
+
+fn json_string(text: str) -> str {
+    std.json.encode(text)
+}
+
+fn prompt_body(text: str) -> str {
+    std.text.concat("{\"text\":", std.text.concat(json_string(text), "}"))
+}
+
+fn form_body(key: str, text: str) -> str {
+    std.text.concat("{\"answer\":{", std.text.concat(json_string(key), std.text.concat(":", std.text.concat(json_string(text), "}}"))) )
+}
+
+fn permission_body(decision: str) -> str {
+    std.text.concat("{\"decision\":", std.text.concat(json_string(decision), "}"))
+}
+
+fn opencode_prompt_args(id: str, text: str) -> Vec<str> {
+    let path = std.text.concat("/api/session/", std.text.concat(id, "/prompt"))
+    ["api", "POST", path, "-d", prompt_body(text)]
+}
+
+fn opencode_form_args(target: FormTarget, text: str) -> Vec<str> {
+    let path = std.text.concat("/api/session/", std.text.concat(target.session, std.text.concat("/form/", std.text.concat(target.form, "/reply"))))
+    ["api", "POST", path, "-d", form_body(target.key, text)]
+}
+
+fn opencode_permission_args(id: str, request_id: str, decision: str) -> Vec<str> {
+    let path = std.text.concat("/api/session/", std.text.concat(id, std.text.concat("/permission/", std.text.concat(request_id, "/reply"))))
+    ["api", "POST", path, "-d", permission_body(decision)]
+}
+
+fn claude_bg_args(background: bool, resume_id: str, text: str) -> Option<Vec<str>> {
+    if !background || resume_id.is_empty() || resume_id.starts_with("-") { return Option.None }
+    if text.trim().starts_with("-") { return Option.None }
+    let args: Vec<str> = ["--bg", "--resume"]
+    args.push(resume_id.clone())
+    // A lone word such as "update" would run that claude subcommand; the space makes it a prompt.
+    args.push(if text.contains(" ") { text.clone() } else { std.text.concat(text, " ") })
+    Option.Some(args)
+}
+
+fn parse_claude_trusted(text: str, cwd: str) -> bool {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return false }
+    let root = doc.root()
+    let .Some(projects) = root.get("projects") else { return false }
+    let allowed = false
+    match projects.get(trim_slash(cwd)) {
+        .Some(entry) => {
+            match entry.get("hasTrustDialogAccepted") {
+                .Some(v) => { allowed = v.as_bool() ?? false }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    allowed
+}
+
+fn claude_trusted(cwd: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return false }
+    let raw = try { Option.Some(std.sys.Fs.read_text(std.path.join(home, ".claude.json"))?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    let .Some(text) = raw else { return false }
+    parse_claude_trusted(text, cwd)
+}
+
+fn spawn_claude(args: Vec<str>, cwd: str) -> bool needs { std.sys.Process } {
+    launch("claude", args, cwd, .Null, .Null) is .Some(.Code { code: 0 })
+}
+
+/// Runs an opencode POST. Returns why it is not known to have worked.
+fn opencode_post(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("opencode")
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, CMD_TIMEOUT_NS)
+    try {
+        let _ = std.sys.Process.run(cmd)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .TimedOut { .Some("no answer: it may have been sent, check first") } else { .Some("could not send: opencode failed to start") }
+        std.sys.Nonzero { .. } => .Some("could not send: opencode refused it")
+    }
+}
+
+fn send_reply(mut s: State) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let text = s.draft.clone()
+    if text.trim().is_empty() {
+        s.status = "nothing to send"
+        return
+    }
+    let .Some(fi) = focus_index(s) else {
+        s.status = "no session"
+        return
+    }
+    let fk = focus_key(s)
+    if s.draft_for != fk {
+        s.status = "draft is for another session"
+        return
+    }
+    if s.sessions[fi].gone {
+        s.status = DRAFT_ORPHAN
+        return
+    }
+    if s.form_moved {
+        s.form_moved = false
+        s.status = "its question changed: read it, then press Enter again"
+        return
+    }
+    let agent = s.sessions[fi].agent
+    let id = s.sessions[fi].id.clone()
+    let title = s.sessions[fi].title.clone()
+    if agent is .Opencode {
+        if !s.sessions[fi].form_id.is_empty() {
+            if s.sessions[fi].form_key.is_empty() {
+                s.status = "form has no answer field"
+            } else {
+                let target = FormTarget { session: id.clone(), form: s.sessions[fi].form_id.clone(), key: s.sessions[fi].form_key.clone() }
+                let args = opencode_form_args(target, text)
+                if opencode_post(args) is .Some(why) {
+                    s.status = why
+                } else {
+                    s.status = std.text.concat("answered ", title)
+                    s.draft = ""
+                }
+            }
+        } else if !s.sessions[fi].perm_id.is_empty() {
+            s.status = "pending permission: press y or n"
+        } else {
+            let args = opencode_prompt_args(id, text)
+            if opencode_post(args) is .Some(why) {
+                s.status = why
+            } else {
+                s.status = std.text.concat("sent to ", title)
+                s.draft = ""
+            }
+        }
+    } else {
+        if !s.sessions[fi].background {
+            s.status = "reply in its terminal"
+        } else if s.sessions[fi].resume_id.is_empty() {
+            s.status = "could not send: no session id"
+        } else if s.sessions[fi].resume_id.starts_with("-") {
+            s.status = "could not send: bad session id"
+        } else if text.trim().starts_with("-") {
+            s.status = "draft may not start with -"
+        } else if !claude_trusted(s.sessions[fi].cwd.clone()) {
+            s.status = "workspace not trusted"
+        } else {
+            let args = claude_bg_args(true, s.sessions[fi].resume_id.clone(), text)
+            match args {
+                .Some(a) => {
+                    if spawn_claude(a, s.sessions[fi].cwd.clone()) {
+                        s.status = std.text.concat("sent to ", title)
+                        s.draft = ""
+                    } else {
+                        s.status = "could not send: claude failed to start"
+                    }
+                }
+                .None => {
+                    s.status = "could not send: no session id"
+                }
+            }
+        }
+    }
+}
+
+fn answer_permission(mut s: State, allow: bool) needs { std.sys.Process } {
+    let .Some(fi) = focus_index(s) else { return }
+    if s.sessions[fi].agent is .Opencode && !s.sessions[fi].perm_id.is_empty() {
+        let key = shown_permission(s)
+        if key.is_empty() {
+            s.status = "answer the form first"
+            return
+        }
+        if key == s.perm_done {
+            s.status = "already answered"
+            return
+        }
+        // The list refreshes under the user's fingers: only a request that stayed on screen counts.
+        if s.perm_seen != key || s.tick < s.perm_tick + PERM_TICKS {
+            s.status = "new request: read it, then press again"
+            return
+        }
+        if allow && !s.sessions[fi].perm_full {
+            s.status = "not allowed: open its terminal to see it all"
+            return
+        }
+        let decision = if allow { "once" } else { "reject" }
+        let args = opencode_permission_args(s.sessions[fi].id.clone(), s.sessions[fi].perm_id.clone(), decision)
+        if run_capture("opencode", args, CMD_TIMEOUT_NS) is .Some(_) {
+            s.perm_done = key
+            s.status = if allow { "permission allowed once" } else { "permission rejected" }
+        } else {
+            s.status = "could not answer: permission failed"
+        }
+    }
+}

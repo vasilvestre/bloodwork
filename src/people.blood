@@ -1,0 +1,359 @@
+namespace app
+
+/// Office chair seen from behind. Its seat goes under the sitter, its back goes over.
+fn paint_chair_seat(mut p: Pen, u: f32, v: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    p.disc(x, y, 9.0, 4.5, ui.Color.from_rgb(0x000000u32, 0.28))
+    p.rect(x - 1.0, y - 9.0, 2.0, 9.0, hex(0x8E99ABu32))
+    p.block(u - 6.0, v - 6.0, 12.0, 12.0, 8.0, 3.0, hex(0x3B3E50u32))
+}
+
+fn paint_chair_back(mut p: Pen, u: f32, v: f32) {
+    p.block(u - 6.0, v + 5.0, 12.0, 2.5, 11.0, 12.0, hex(0x3B3E50u32))
+}
+
+@derive(Copy, Eq)
+enum Hair {
+    Short
+    Long
+    Bun
+    Bald
+    Beanie
+    /// Only "You" wears it.
+    Cap
+}
+
+@derive(Copy, Eq)
+struct Look {
+    shirt: ui.Color
+    hair: ui.Color
+    skin: ui.Color
+    style: Hair
+    hat: ui.Color
+    glasses: bool
+    phones: bool
+}
+
+@derive(Copy, Eq)
+enum Act {
+    Stand
+    Wave
+    Laptop
+    Doze
+    Clipboard
+}
+
+/// Screen-space rectangle at `dx` from `x`, mirrored when `m` is negative.
+fn side(mut p: Pen, x: f32, m: f32, dx: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    p.rect(if m > 0.0 { x + dx } else { x - dx - w }, y, w, h, ink)
+}
+
+/// Arm or leg from `a` to `b`, `w` wide.
+fn limb(mut p: Pen, a: (f32, f32), b: (f32, f32), w: f32, ink: ui.Color) {
+    // Mostly level limbs get their width vertically, or they would vanish.
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    if dx * dx > dy * dy {
+        p.quad((a.0, a.1 - w * 0.5), (b.0, b.1 - w * 0.5), (b.0, b.1 + w * 0.5), (a.0, a.1 + w * 0.5), ink)
+    } else {
+        p.quad((a.0 - w * 0.5, a.1), (a.0 + w * 0.5, a.1), (b.0 + w * 0.5, b.1), (b.0 - w * 0.5, b.1), ink)
+    }
+}
+
+/// Head centred on `x`, `y`. `m` is the side it looks to, `back` hides the face.
+fn paint_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool, awake: bool) {
+    let ink = hex(0x20222Du32)
+    let hair = look.hair
+    if look.style == .Long && !back { p.rect(x - 6.5, y - 3.0, 13.0, 11.0, shade(hair, 0.25)) }
+    if look.style == .Bun { p.disc(x - m * 3.0, y - 8.5, 3.6, 3.4, shade(hair, 0.12)) }
+    p.disc(x, y, 5.5, 6.0, look.skin)
+    if back {
+        match look.style {
+            .Bald => {
+                p.disc(x - m * 1.8, y + 2.0, 4.4, 3.4, hair)
+                side(mut p, x, m, -1.0, y - 4.5, 2.5, 1.5, tint(look.skin, 0.5))
+            }
+            _ => p.disc(x - m * 1.2, y - 1.0, 5.6, 6.0, hair)
+        }
+        if look.style == .Long { side(mut p, x, m, -6.8, y - 1.0, 10.5, 11.0, hair) }
+    } else {
+        match look.style {
+            .Bald => {
+                side(mut p, x, m, -5.8, y - 1.5, 2.2, 4.0, hair)
+                side(mut p, x, m, 0.5, y - 5.0, 2.5, 1.5, tint(look.skin, 0.5))
+            }
+            _ => {
+                p.disc(x, y - 3.2, 6.0, 3.8, hair)
+                side(mut p, x, m, -6.0, y - 3.2, 3.0, 5.0, hair)
+            }
+        }
+        if awake {
+            side(mut p, x, m, -1.0, y, 1.5, 2.2, ink)
+            side(mut p, x, m, 3.0, y, 1.5, 2.2, ink)
+        } else {
+            side(mut p, x, m, -1.5, y + 1.0, 2.4, 1.0, ink)
+            side(mut p, x, m, 2.6, y + 1.0, 2.4, 1.0, ink)
+        }
+        if look.glasses {
+            side(mut p, x, m, -2.2, y - 1.0, 3.6, 0.9, ink)
+            side(mut p, x, m, 1.9, y - 1.0, 3.6, 0.9, ink)
+            side(mut p, x, m, -2.2, y + 2.4, 3.6, 0.9, ink)
+            side(mut p, x, m, 1.9, y + 2.4, 3.6, 0.9, ink)
+            side(mut p, x, m, -5.5, y - 0.3, 3.4, 0.9, ink)
+        }
+    }
+    if look.style == .Beanie || look.style == .Cap {
+        p.disc(x, y - 4.0, 6.4, 5.0, look.hat)
+        if look.style == .Beanie {
+            p.rect(x - 6.4, y - 4.2, 12.8, 2.8, shade(look.hat, 0.3))
+            p.disc(x, y - 9.5, 2.2, 2.2, hex(0xF4F1EAu32))
+        } else if back {
+            p.rect(x - 6.4, y - 4.0, 12.8, 2.2, look.hat)
+            p.rect(x - 2.0, y - 3.6, 4.0, 1.6, look.skin)
+        } else {
+            side(mut p, x, m, -0.8, y - 8.0, 5.0, 4.6, hex(0xF4F1EAu32))
+            side(mut p, x, m, -3.0, y - 3.6, 12.5, 2.4, shade(look.hat, 0.35))
+        }
+    }
+    if look.phones {
+        let cup = hex(0xF4F1EAu32)
+        limb(mut p, (x - m * 5.0, y - 4.5), (x - m * 1.5, y - 7.6), 1.8, cup)
+        limb(mut p, (x - m * 1.5, y - 7.6), (x + m * 4.0, y - 6.2), 1.8, cup)
+        p.disc(x - m * 4.6, y + 0.4, 2.4, 3.0, cup)
+        p.disc(x - m * 4.6, y + 0.4, 1.2, 1.7, hex(0xE4572Eu32))
+    }
+}
+
+/// Someone at a desk, seen from behind: typing, or slumped over the keyboard.
+fn paint_sitter(mut p: Pen, u: f32, v: f32, look: Look, busy: bool, tick: u64) {
+    let (x, y) = p.at(u, v, 0.0)
+    if !busy {
+        p.quad((x - 5.0, y - 22.0), (x + 4.0, y - 27.0), (x + 7.0, y - 11.0), (x - 6.0, y - 11.0), look.shirt)
+        p.quad((x + 4.0, y - 27.0), (x + 11.0, y - 25.0), (x + 7.0, y - 11.0), (x + 2.0, y - 9.0), shade(look.shirt, 0.2))
+        limb(mut p, (x + 5.0, y - 21.0), (x + 18.0, y - 22.5), 4.0, shade(look.shirt, 0.1))
+        p.rect(x + 17.0, y - 24.5, 3.5, 3.5, look.skin)
+        let breath = (tick % 4u64 / 2u64).to_f32()
+        paint_head(mut p, x + 9.0, y - 27.0 - breath, look, 1.0, true, false)
+        return
+    }
+    let tap = (tick % 2u64).to_f32() * 2.0
+    // Two hands on the keyboard, one up while the other is down.
+    limb(mut p, (x - 3.0, y - 25.0), (x + 7.0, y - 30.0 + tap), 3.0, look.skin)
+    limb(mut p, (x + 5.0, y - 23.0), (x + 16.0, y - 25.5 - tap), 3.2, look.skin)
+    p.quad((x - 6.0, y - 26.0), (x - 3.0, y - 29.0), (x + 5.0, y - 27.0), (x + 7.0, y - 11.0), look.shirt)
+    p.quad((x - 6.0, y - 26.0), (x + 7.0, y - 11.0), (x + 1.0, y - 8.0), (x - 6.0, y - 11.0), look.shirt)
+    p.quad((x + 2.0, y - 28.0), (x + 6.0, y - 26.0), (x + 7.0, y - 11.0), (x + 2.0, y - 9.0), shade(look.shirt, 0.2))
+    paint_head(mut p, x + 0.5, y - 33.5, look, 1.0, true, true)
+}
+
+/// Someone on their feet. `face` is the floor direction they look along, `swing` how far the legs are apart.
+fn paint_stander(mut p: Pen, u: f32, v: f32, look: Look, face: (f32, f32), swing: f32, act: Act, tick: u64) {
+    let (x, y) = p.at(u, v, 0.0)
+    let m: f32 = if face.0 - face.1 > 0.0 { 1.0 } else { -1.0 }
+    let back = face.0 + face.1 < 0.0
+    let pants = hex(0x34406Bu32)
+    let shoe = hex(0xF4F1EAu32)
+    let far = shade(look.shirt, 0.32)
+    let step = (swing * m, swing * (if back { -0.5 } else { 0.5 }))
+    p.disc(x, y, 8.0, 4.0, ui.Color.from_rgb(0x000000u32, 0.28))
+    // An impatient foot: the toe lifts on every other beat.
+    let tap = if act == .Wave && tick % 2u64 == 0u64 { 1.8 } else { 0.0 }
+    limb(mut p, (x + m * 2.5, y - 13.0), (x + m * 2.5 - step.0, y - 2.5 - step.1), 4.0, shade(pants, 0.3))
+    side(mut p, x - step.0, m, 0.6, y - 3.0 - step.1, 5.0, 2.5, shade(shoe, 0.15))
+    limb(mut p, (x - m * 2.5, y - 13.0), (x - m * 2.5 + step.0, y - 1.5 + step.1), 4.0, pants)
+    side(mut p, x + step.0, m, -4.4, y - 2.0 + step.1 - tap, 5.4, 2.5, shoe)
+    let hand_far = (x + m * 6.5 + step.0, y - 13.0 + step.1)
+    let hand_near = (x - m * 6.5 - step.0, y - 13.0 - step.1)
+    if act == .Stand || act == .Doze || act == .Clipboard && back {
+        limb(mut p, (x + m * 6.5, y - 25.5), hand_far, 3.0, far)
+        p.rect(hand_far.0 - 1.5, hand_far.1 - 1.0, 3.0, 3.0, look.skin)
+    }
+    p.rect(x - 5.0, y - 26.5, 10.0, 15.5, look.shirt)
+    side(mut p, x, m, 2.0, y - 26.5, 3.0, 15.5, shade(look.shirt, 0.18))
+    if look.style == .Cap {
+        p.rect(x - 5.0, y - 20.0, 10.0, 3.0, hex(0xF4F1EAu32))
+    }
+    limb(mut p, (x - m * 6.5, y - 25.5), hand_near, 3.0, shade(look.shirt, 0.08))
+    p.rect(hand_near.0 - 1.5, hand_near.1 - 1.0, 3.0, 3.0, look.skin)
+    let nod = if act == .Doze { 2.0 } else { 0.0 }
+    paint_head(mut p, x, y - 32.0 + nod, look, m, back, act != .Doze)
+    match act {
+        .Wave => {
+            let reach = if tick % 2u64 == 0u64 { 12.0 } else { 8.5 }
+            limb(mut p, (x + m * 6.0, y - 24.5), (x + m * reach, y - 34.0), 3.0, far)
+            p.rect(x + m * reach - 1.8, y - 37.0, 3.6, 3.6, look.skin)
+        }
+        .Laptop => {
+            limb(mut p, (x + m * 6.0, y - 24.0), (x + m * 8.0, y - 17.0), 3.0, far)
+            side(mut p, x, m, -1.0, y - 17.0, 12.0, 1.8, hex(0x8E99ABu32))
+            side(mut p, x, m, 9.0, y - 25.0, 2.0, 8.5, hex(0xC9D2DEu32))
+            side(mut p, x, m, 1.0 + (tick % 2u64).to_f32() * 2.5, y - 19.5, 3.0, 2.5, look.skin)
+        }
+        .Clipboard => {
+            if !back {
+                limb(mut p, (x + m * 6.0, y - 24.5), (x + m * 7.0, y - 17.0), 3.0, far)
+                side(mut p, x, m, 3.0, y - 24.0, 8.0, 10.0, hex(0x8A5A34u32))
+                side(mut p, x, m, 4.0, y - 22.5, 6.0, 7.5, hex(0xFFFFFFu32))
+                side(mut p, x, m, 5.0, y - 21.0, 4.0, 1.0, hex(0x8E99ABu32))
+                side(mut p, x, m, 5.0, y - 18.8, 4.0, 1.0, hex(0x8E99ABu32))
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Beside the head, so it does not hide the face of whoever waits one row behind.
+fn paint_alert(mut p: Pen, u: f32, v: f32, tick: u64) {
+    let (x0, y0) = p.at(u, v, 0.0)
+    let x = x0 + 9.0
+    let y = y0 - 47.0 - (tick % 2u64).to_f32() * 2.0
+    p.quad((x - 5.0, y + 3.0), (x, y + 6.0), (x - 6.0, y + 10.0), (x - 6.0, y + 10.0), hex(0xFFFFFFu32))
+    p.disc(x, y, 7.0, 7.0, hex(0xFFFFFFu32))
+    p.rect(x - 1.3, y - 4.6, 2.6, 5.4, hex(0xE4572Eu32))
+    p.rect(x - 1.3, y + 2.0, 2.6, 2.6, hex(0xE4572Eu32))
+}
+
+fn paint_zed(mut p: Pen, x: f32, y: f32, k: f32, ink: ui.Color) {
+    p.rect(x, y, 5.0 * k, 1.2 * k, ink)
+    p.quad((x + 3.4 * k, y + 1.0 * k), (x + 5.0 * k, y + 1.0 * k), (x + 1.6 * k, y + 5.0 * k), (x, y + 5.0 * k), ink)
+    p.rect(x, y + 4.8 * k, 5.0 * k, 1.2 * k, ink)
+}
+
+fn agent_color(agent: Agent, _dark: bool) -> ui.Color {
+    match agent {
+        .Opencode => hex(0x2BC4B0u32)
+        .Claude => hex(0xA78BFAu32)
+    }
+}
+
+/// Everything but the shirt comes from the session id, so a face survives a reordered list.
+fn agent_look(agent: Agent, id: str) -> Look {
+    let hairs: [u32; 6] = [0x3B2A20u32, 0xC8553Du32, 0x1F2230u32, 0xD9A441u32, 0x8A5A34u32, 0xB9BFCCu32]
+    let skins: [u32; 5] = [0xF6C9A8u32, 0xC98B62u32, 0xEBB48Cu32, 0x8D5A3Bu32, 0xFFDCC2u32]
+    let hats: [u32; 4] = [0x4C7BE0u32, 0xFF8FA3u32, 0xFFD166u32, 0x6FD3A8u32]
+    let styles: [Hair; 7] = [.Short, .Long, .Bun, .Short, .Beanie, .Bald, .Long]
+    let h = std.hash.fnv1a(id)
+    let style = styles[(h >> 8u64) % 7u64]
+    Look {
+        shirt: agent_color(agent, true)
+        hair: hex(hairs[(h >> 16u64) % 6u64])
+        skin: hex(skins[(h >> 24u64) % 5u64])
+        style
+        hat: hex(hats[(h >> 32u64) % 4u64])
+        glasses: (h >> 40u64) % 3u64 == 0u64
+        phones: style != .Beanie && style != .Bun && (h >> 48u64) % 3u64 == 0u64
+    }
+}
+
+fn you_look(accent: ui.Color) -> Look {
+    Look { shirt: accent, hair: hex(0x3B2A20u32), skin: hex(0xF6C9A8u32), style: .Cap, hat: hex(0xE4572Eu32), glasses: false, phones: false }
+}
+
+/// Whether a character is still away from its target, and how far its legs are apart.
+fn stride(at: (f32, f32), to: (f32, f32)) -> (bool, f32) {
+    let du = at.0 - to.0
+    let dv = at.1 - to.1
+    let moving = du * du + dv * dv > 4.0
+    (moving, if moving { std.f32.sin((at.0 + at.1) / 6.0) * 4.5 } else { 0.0 })
+}
+
+// Aisles. Each cell keeps three clear lines: a lane behind the first row of chairs, a corridor
+// behind the second row, and an aisle on its right.
+const LANE: f32 = 47.0
+const CORRIDOR: f32 = 109.0
+const AISLE: f32 = 110.0
+
+/// Column (3 is the lounge) and row of a floor position.
+fn cell_of(at: (f32, f32)) -> (f32, f32) {
+    let col = std.f32.floor(at.0 / CELL)
+    (if col > COLS.to_f32() { COLS.to_f32() } else { col }, std.f32.floor(at.1 / CELL))
+}
+
+/// The clear line next to a spot: the lane or the corridor.
+fn lane_of(v: f32) -> f32 {
+    let row = std.f32.floor(v / CELL) * CELL
+    row + if v - row < 53.0 { LANE } else { CORRIDOR }
+}
+
+/// Corners of the walk between two spots, along the aisles.
+fn route(a: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
+    let lounge = COLS.to_f32()
+    let (ca, ra) = cell_of(a)
+    let (cb, rb) = cell_of(b)
+    let la = if ca == lounge { a.1 } else { lane_of(a.1) }
+    let lb = if cb == lounge { b.1 } else { lane_of(b.1) }
+    if ca == cb && (ca == lounge || ra == rb && la == lb) {
+        return [a, (a.0, la), (b.0, la), b]
+    }
+    // Leave and enter each cell on the side that faces the other one.
+    let xa = ca * CELL + if cb < ca { AISLE - CELL } else { AISLE }
+    let xb = cb * CELL + if ca < cb { AISLE - CELL } else { AISLE }
+    let row = if rb < ra { rb } else { ra }
+    let hall = if xa == xb { la } else { row * CELL + CORRIDOR }
+    [a, (a.0, la), (xa, la), (xa, hall), (xb, hall), (xb, lb), (b.0, lb), b]
+}
+
+/// The point at fraction `f` of a route.
+fn along(path: Vec<(f32, f32)>, f: f32) -> (f32, f32) {
+    let total: f32 = 0.0
+    for i in 1..path.len() { total = total + span(path[i - 1u64], path[i]) }
+    let left = total * f
+    for i in 1..path.len() {
+        let a = path[i - 1u64]
+        let b = path[i]
+        let len = span(a, b)
+        if left < len {
+            let k = left / len
+            return (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
+        }
+        left = left - len
+    }
+    path[path.len() - 1u64]
+}
+
+fn span(a: (f32, f32), b: (f32, f32)) -> f32 {
+    let du = a.0 - b.0
+    let dv = a.1 - b.1
+    std.f32.sqrt(du * du + dv * dv)
+}
+
+/// Which way someone at `at` is walking on the route to `to`, as a floor direction.
+fn heading(at: (f32, f32), to: (f32, f32)) -> (f32, f32) {
+    let (col, row) = cell_of(at)
+    let (to_col, to_row) = cell_of(to)
+    let du = to.0 - at.0
+    let dv = to.1 - at.1
+    let along_u: (f32, f32) = (if du < 0.0 { -1.0 } else { 1.0 }, 0.0)
+    let along_v: (f32, f32) = (0.0, if dv < 0.0 { -1.0 } else { 1.0 })
+    if du.abs() < 3.0 { return along_v }
+    if dv.abs() < 3.0 || col == COLS.to_f32() { return along_u }
+    let lane = lane_of(at.1)
+    if (at.0 - col * CELL - AISLE).abs() < 3.0 && (lane - at.1).abs() >= 3.0 {
+        // This aisle touches the target's cell, or it only leads to the corridor.
+        if to_col == col || to_col == col + 1.0 { return along_v }
+        return (0.0, if to_row < row { -1.0 } else { 1.0 })
+    }
+    if (lane - at.1).abs() < 3.0 || col == to_col && row == to_row { return along_u }
+    (0.0, if lane < at.1 { -1.0 } else { 1.0 })
+}
+
+/// Walks a named character to `to` and returns where it is now.
+fn walk_to(mut v: ui.View<Msg>, name: str, to: (f32, f32)) -> (f32, f32) {
+    // Any slower and a long trip would not settle in four seconds, which pkg/ui replaces with a dash.
+    let pace = ui.motion.Spring { duration: 1.6, bounce: 0.0 }
+    let quick = ui.motion.Spring { duration: 0.05, bounce: 0.0 }
+    let walk = ui.motion.Token { enter: pace, exit: pace }
+    let snap = ui.motion.Token { enter: quick, exit: quick }
+    // How far the trip is, as the straight line would go.
+    let trip = (v.spring("${name}_trip_u", to.0, walk), v.spring("${name}_trip_v", to.1, walk))
+    let there = trip == to
+    // Where the trip started: a spring keeps its place while its target is not a number.
+    let (hold_u, hold_v) = if there { to } else { (std.f32.NAN, std.f32.NAN) }
+    let from = (v.spring("${name}_from_u", hold_u, snap), v.spring("${name}_from_v", hold_v, snap))
+    let goal = if there { to } else {
+        let done = span(from, trip)
+        along(route(from, to), done / (done + span(trip, to)))
+    }
+    // Softens corners, and the jump when the target changes on the way.
+    (v.spring("${name}_u", goal.0, snap), v.spring("${name}_v", goal.1, snap))
+}

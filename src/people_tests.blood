@@ -1,0 +1,119 @@
+namespace app
+
+test "a face follows the session id, not the list order" {
+    let ids = ["ses_1a", "ses_1b", "ses_9f", "abc123", "def456", "0c11", "77aa", "ses_zz"]
+    let kinds: Vec<Look> = []
+    for id in ids {
+        let look = agent_look(.Claude, id)
+        assert look == agent_look(.Claude, id)
+        assert look.shirt == agent_color(.Claude, true)
+        if !kinds.contains(look) { kinds.push(look) }
+    }
+    assert kinds.len() >= 7u64
+}
+
+test "routes join their ends and never cross a desk" {
+    let r = room(7u64)
+    let homes: Vec<(f32, f32)> = []
+    for i in 0..7u64 {
+        homes.push(you_target(i))
+        for slot in 0..SPOTS { homes.push(spot_uv(i, slot)) }
+    }
+    for i in 0..12u64 { homes.push(queue_uv(r, i)) }
+    for a in homes {
+        for b in homes {
+            let path = route(a, b)
+            assert along(path, 0.0) == a && along(path, 1.0) == b
+            for i in 1..path.len() {
+                let (au, av) = path[i - 1u64]
+                let (bu, bv) = path[i]
+                assert au == bu || av == bv
+                assert au > 0.0 && au < r.u && av > 0.0 && av < r.v
+                for desk in 0..7u64 * SEATS {
+                    let (du, dv) = desk_uv(desk / SEATS, desk % SEATS)
+                    let beside = std.f32.max(au, bu) < du - 2.0 || std.f32.min(au, bu) > du + 42.0
+                    assert beside || std.f32.max(av, bv) < dv - 2.0 || std.f32.min(av, bv) > dv + 20.0
+                }
+            }
+        }
+    }
+}
+
+test "a walker faces the way it moves" {
+    let from = spot_uv(0u64, 0u64)
+    let to = queue_uv(room(7u64), 0u64)
+    let path = route(from, to)
+    let right = 0u64
+    for i in 1..100u64 {
+        let a = along(path, i.to_f32() / 100.0)
+        let b = along(path, (i + 1u64).to_f32() / 100.0)
+        let (hu, hv) = heading(a, to)
+        if hu * (b.0 - a.0) + hv * (b.1 - a.1) > 0.0 { right = right + 1u64 }
+    }
+    assert right >= 94u64
+}
+
+test "nobody stands on a name plate or in a desk with eight agents" {
+    for slot in SEATS..SPOTS {
+        let (u, v) = spot_uv(0u64, slot)
+        assert (u + v) * 0.5 + 4.0 < 72.0
+        for seat in 0..SEATS {
+            let (du, dv) = desk_uv(0u64, seat)
+            assert u < du - 4.0 || u > du + 44.0 || v < dv - 4.0 || v > dv + 22.0
+        }
+    }
+}
+
+/// The floor position of "You" in the last laid out frame.
+fn you_at(w: ui.Scene<Msg>, r: Room) -> (f32, f32) {
+    let .Some(body) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("walker").child("body")) else { return (0.0, 0.0) }
+    let across = body.x - ROOT_PAD + WALKER_W * 0.5 - r.ox
+    let down = (body.y - ROOT_PAD + WALKER_H - r.oy) * 2.0
+    ((down + across) * 0.5, (down - across) * 0.5)
+}
+
+test "the animated walk goes round the desks at every frame" {
+    let s = projects_state(7u64)
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    w.prefer(.Full)
+    w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000u64 }, draw_ui, on_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    s.selected = 5u64
+    w.invalidate()
+    let r = room(7u64)
+    let farthest: f32 = 0.0
+    for t in 1..260u64 {
+        w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000u64 + t * 16_000_000u64 }, draw_ui, on_test)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        let at = you_at(w, r)
+        for desk in 0..7u64 * SEATS {
+            let (du, dv) = desk_uv(desk / SEATS, desk % SEATS)
+            assert at.0 < du - 1.0 || at.0 > du + 41.0 || at.1 < dv - 1.0 || at.1 > dv + 19.0
+        }
+        farthest = std.f32.max(farthest, span(at, you_target(0u64)))
+    }
+    assert farthest >= span(you_target(0u64), you_target(5u64)) - 1.0
+}
+
+test "changing your mind on the way still ends at the last pick" {
+    let s = projects_state(7u64)
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    w.prefer(.Full)
+    let r = room(7u64)
+    for t in 1..400u64 {
+        if t == 2u64 { s.selected = 5u64 }
+        if t == 30u64 {
+            assert span(you_at(w, r), you_target(0u64)) > 20.0
+            s.selected = 1u64
+        }
+        if t == 2u64 || t == 30u64 { w.invalidate() }
+        w.input_with(mut s, ui.Input.Tick { now_ns: t * 16_000_000u64 }, draw_ui, on_test)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        let at = you_at(w, r)
+        assert at.0 > 0.0 && at.0 < r.u && at.1 > 0.0 && at.1 < r.v
+    }
+    assert span(you_at(w, r), you_target(1u64)) < 0.1
+    assert !w.wants_frame_now()
+}

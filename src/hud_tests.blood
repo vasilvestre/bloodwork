@@ -1,0 +1,87 @@
+namespace app
+
+/// Draws `s` in its real window size and hands back the scene.
+fn hud_scene(s: State) -> ui.Scene<Msg> {
+    let (w, h) = window_size(s.projects.len())
+    let scene = ui.Scene.open<Msg>(256, w, h)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    scene
+}
+
+fn inside(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01
+}
+
+fn check_hud(count: u64) {
+    let s = projects_state(count)
+    let long = std.text.repeat("wide words ", 40u64)
+    s.sessions.push(Session { agent: .Opencode, project: 0u64, id: "a", title: long.clone(), says: long.clone(), thinks: long, attention: true, busy: false })
+    s.draft = std.text.repeat("draft ", 30u64)
+    let (w, h) = window_size(count)
+    let win = ui.Rect { x: 0.0, y: 0.0, w, h }
+    let scene = hud_scene(s)
+    let root = ui.key("root")
+    for key in ["working", "idle", "waiting"] {
+        let .Some(r) = ui.Scene.rect_of(scene, root.child("tiles").child("hud").child(key)) else { assert false; return }
+        assert inside(r, win)
+        // The wall top falls one point every two, away from the corner of the room.
+        let wall_x = ROOT_PAD + room(count).ox
+        assert r.x > wall_x
+        assert r.y + r.h < ROOT_PAD + room(count).oy - WALL_H - 5.0 + (r.x - wall_x) * 0.5
+    }
+    let footer = root.child("footer")
+    let .Some(panel) = ui.Scene.rect_of(scene, footer) else { assert false; return }
+    assert inside(panel, win)
+    let texts = footer.child("speech_box")
+    for id in [footer.child("portrait"), texts, texts.child("who"), texts.child("speech"), texts.child("status"), footer.child("reply"), footer.child("reply").child("draft")] {
+        let .Some(r) = ui.Scene.rect_of(scene, id) else { assert false; return }
+        assert inside(r, panel)
+    }
+    let .Some(speech) = ui.Scene.rect_of(scene, texts.child("speech")) else { assert false; return }
+    let .Some(status) = ui.Scene.rect_of(scene, texts.child("status")) else { assert false; return }
+    assert speech.y + speech.h <= status.y + 0.01
+    for i in 0..count {
+        let .Some(r) = ui.Scene.rect_of(scene, root.child("tiles").child("plate_$i").child("plate")) else { assert false; return }
+        assert inside(r, win)
+    }
+}
+
+test "counters, plates and dialogue panel fit with 1, 3 and 12 projects" {
+    check_hud(1u64)
+    check_hud(3u64)
+    check_hud(12u64)
+}
+
+test "without a session the panel shows help and no reply box" {
+    let scene = hud_scene(projects_state(3u64))
+    let footer = ui.key("root").child("footer")
+    assert ui.Scene.rect_of(scene, footer.child("speech_box").child("hint")) is .Some(_)
+    assert ui.Scene.rect_of(scene, footer.child("reply")) is .None
+}
+
+test "head counts split working, idle and waiting" {
+    let s = staffed(3u64, false)
+    s.sessions[0].attention = true
+    s.sessions[1].busy = false
+    assert head_counts(s.sessions) == (1u64, 1u64, 1u64)
+    assert waiting_on(s.sessions, 0u64) == 1u64 && waiting_on(s.sessions, 1u64) == 0u64
+}
+
+test "a waiting agent puts a badge on its project plate only" {
+    let scene = hud_scene(staffed(2u64, true))
+    let tiles = ui.key("root").child("tiles")
+    assert ui.Scene.rect_of(scene, tiles.child("badge_0")) is .Some(_)
+    assert ui.Scene.rect_of(scene, tiles.child("badge_1")) is .None
+}
+
+test "long plate names keep every letter on two lines" {
+    assert plate_split("ha-home-energy-report") == ("ha-home-", "energy-report")
+    assert plate_split("éééé") == ("éé", "éé")
+}
+
+test "the draft tail keeps the end and never splits a character" {
+    assert draft_tail("short") == "short"
+    let tail = draft_tail(std.text.concat(std.text.repeat("é", 60u64), "x"))
+    assert std.text.ends_with(tail, "éx") && std.text.starts_with(tail, "…é")
+}

@@ -1,0 +1,33 @@
+namespace app
+
+test "furniture leaves the first three queue rows clear in every room size" {
+    for count in [1u64, 4u64, 7u64, 12u64] {
+        let r = room(count)
+        let props: Vec<Placed> = []
+        furnish(mut props, r, count, 12u64)
+        let (_, last) = queue_uv(r, QUEUE_COLS * 3u64 - 1u64)
+        for q in props {
+            assert q.u > 0.0 && q.u < r.u && q.v > 0.0 && q.v < r.v
+            assert q.u < COLS.to_f32() * CELL || q.v > last + QUEUE_STEP
+        }
+    }
+}
+
+test "the furnished mesh stays inside every room size and under budget" {
+    for count in [1u64, 3u64, 4u64, 5u64, 7u64, 8u64, 9u64, 12u64] {
+        for dark in [true, false] {
+            let s = projects_state(count)
+            s.dark = dark
+            let mesh = office_mesh(s, 0u64, you_target(0u64), [])
+            let (w, h) = scene_size(count)
+            assert mesh.len() < 6000u64
+            for tri in mesh {
+                for pt in [tri.a, tri.b, tri.c] {
+                    let q = std.simd.f32x2.to_array(pt)
+                    assert q[0] >= 0.0 - ROOT_PAD && q[0] <= w + ROOT_PAD
+                    assert q[1] >= 0.0 - ROOT_PAD && q[1] <= h + ROOT_PAD
+                }
+            }
+        }
+    }
+}

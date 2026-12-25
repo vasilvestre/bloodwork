@@ -1,0 +1,633 @@
+namespace app
+
+fn node_str(node: std.json.DocNode, key: str) -> str {
+    let .Some(v) = node.get(key) else { return "" }
+    let .Some(s) = v.as_str() else { return "" }
+    s.clone()
+}
+
+struct Pending {
+    session: str
+    text: str
+    id: str
+    key: str
+    full: bool = false
+}
+
+struct PendingInfo {
+    attention: bool
+    text: str
+    form_id: str
+    form_key: str
+    perm_id: str
+    perm_text: str
+    perm_full: bool
+}
+
+struct FormTarget {
+    session: str
+    form: str
+    key: str
+}
+
+struct ClaudeRow {
+    id: str
+    uuid: str
+    cwd: str
+    kind: str
+    state: str
+    status: str
+    name: str
+    waiting: str
+}
+
+fn parse_opencode_active(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return out }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return out }
+    if !data.is_object() { return out }
+    let fields = data.fields()
+    while fields.next(data) is .Some(field) {
+        if node_str(field.value, "type") == "running" {
+            out.push(field.key_str().clone())
+        }
+    }
+    out
+}
+
+/// A usable reply, as opposed to an error or a cut-off one: `{"data": ..}` or a list.
+fn reply_ok(text: str) -> bool {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return false }
+    let root = doc.root()
+    root.is_array() || root.get("data") is .Some(_)
+}
+
+/// The request in one line, verbatim, and whether that line is all of it.
+fn permission_text(item: std.json.DocNode) -> (str, bool) {
+    let action = node_str(item, "action")
+    // Other actions can mislead: opencode drops shell operators and some `cd`s, and removing a
+    // worktree asks for a bare "edit".
+    let full = action == "read" || action == "external_directory"
+    let parts: Vec<str> = []
+    match item.get("resources") {
+        .Some(list) => {
+            if list.is_array() {
+                for i in 0..list.len() {
+                    let .Some(node) = list.at(i) else { continue }
+                    let part = node.as_str() ?? ""
+                    // MCP tools ask for "*" and keep the real call in the metadata.
+                    if part.is_empty() || part == "*" { full = false }
+                    parts.push(part)
+                }
+            }
+        }
+        .None => {}
+    }
+    if parts.is_empty() { full = false }
+    match item.get("metadata") {
+        .Some(meta) => {
+            let fields = meta.fields()
+            while fields.next(meta) is .Some(field) {
+                if !field.key_eq("required") { full = false }
+            }
+        }
+        .None => {}
+    }
+    let text = std.text.concat(action, std.text.concat(": ", std.text.join(parts, " + ")))
+    let msg = node_str(item, "message")
+    let text = if msg.is_empty() { text } else { std.text.concat(text, std.text.concat(" -- ", msg)) }
+    (text, full && showable(text))
+}
+
+/// Fits the footer, with no byte that could draw as nothing or as something else.
+fn showable(text: str) -> bool {
+    let n = std.text.len(text)
+    if n > PERM_MAX { return false }
+    for i in 0..n {
+        let ch = std.text.byte(text, i)
+        if ch < 32u8 || ch > 126u8 { return false }
+    }
+    true
+}
+
+fn parse_permissions(text: str) -> Vec<Pending> {
+    let out: Vec<Pending> = []
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return out }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return out }
+    if !data.is_array() { return out }
+    for i in 0..data.len() {
+        let .Some(item) = data.at(i) else { continue }
+        let session = node_str(item, "sessionID")
+        if session.is_empty() { continue }
+        let (ask, full) = permission_text(item)
+        out.push(Pending { session, text: ask, id: node_str(item, "id"), key: "", full })
+    }
+    out
+}
+
+fn parse_forms(text: str) -> Vec<Pending> {
+    let out: Vec<Pending> = []
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return out }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return out }
+    if !data.is_array() { return out }
+    for i in 0..data.len() {
+        let .Some(item) = data.at(i) else { continue }
+        let session = node_str(item, "sessionID")
+        if session.is_empty() { continue }
+        let title = node_str(item, "title")
+        let field_title = ""
+        let field_key = ""
+        match item.get("fields") {
+            .Some(fields) => {
+                if fields.is_array() && fields.len() > 0u64 {
+                    match fields.at(0u64) {
+                        .Some(f) => {
+                            field_title = node_str(f, "title")
+                            field_key = node_str(f, "key")
+                        }
+                        .None => {}
+                    }
+                }
+            }
+            .None => {}
+        }
+        let question = if title.is_empty() {
+            field_title
+        } else if field_title.is_empty() || field_title == title {
+            title
+        } else {
+            std.text.concat(title, std.text.concat(": ", field_title))
+        }
+        out.push(Pending { session, text: question, id: node_str(item, "id"), key: field_key })
+    }
+    out
+}
+
+fn parse_session_info(text: str) -> (str, str) {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return ("", "") }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return ("", "") }
+    let title = node_str(data, "title")
+    let dir = ""
+    match data.get("location") {
+        .Some(loc) => { dir = node_str(loc, "directory") }
+        .None => {}
+    }
+    (title, dir)
+}
+
+fn parse_opencode_messages(text: str) -> (str, str) {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return ("", "") }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return ("", "") }
+    if !data.is_array() { return ("", "") }
+    let says = ""
+    let thinks = ""
+    for i in 0..data.len() {
+        let .Some(msg) = data.at(i) else { continue }
+        if node_str(msg, "type") != "assistant" { continue }
+        match msg.get("content") {
+            .Some(content) => {
+                if !content.is_array() { continue }
+                for j in 0..content.len() {
+                    let .Some(part) = content.at(j) else { continue }
+                    let kind = node_str(part, "type")
+                    if kind == "text" {
+                        let t = node_str(part, "text")
+                        if !t.is_empty() { says = t }
+                    } else if kind == "reasoning" {
+                        let t = node_str(part, "text")
+                        if !t.is_empty() { thinks = t }
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+    (says, thinks)
+}
+
+fn parse_claude_agents(text: str) -> Vec<ClaudeRow> {
+    let out: Vec<ClaudeRow> = []
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return out }
+    let root = doc.root()
+    if !root.is_array() { return out }
+    for i in 0..root.len() {
+        let .Some(item) = root.at(i) else { continue }
+        if !item.is_object() { continue }
+        let id = node_str(item, "id")
+        let id = if id.is_empty() { node_str(item, "sessionId") } else { id }
+        let cwd = node_str(item, "cwd")
+        if id.is_empty() || cwd.is_empty() { continue }
+        out.push(ClaudeRow {
+            id,
+            uuid: node_str(item, "sessionId"),
+            cwd,
+            kind: node_str(item, "kind"),
+            state: node_str(item, "state"),
+            status: node_str(item, "status"),
+            name: node_str(item, "name"),
+            waiting: node_str(item, "waitingFor")
+        })
+    }
+    out
+}
+
+fn parse_claude_state(text: str) -> str {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return "" }
+    node_str(doc.root(), "detail")
+}
+
+fn parse_claude_session_id(text: str) -> str {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return "" }
+    let root = doc.root()
+    let id = node_str(root, "sessionId")
+    if !id.is_empty() { return id }
+    node_str(root, "session_id")
+}
+
+fn claude_resume_id(uuid: str, state_text: str) -> str {
+    if !uuid.is_empty() { return uuid.clone() }
+    parse_claude_session_id(state_text)
+}
+
+fn claude_attention(row: ClaudeRow) -> bool {
+    row.state == "blocked" || !row.waiting.is_empty() || row.status == "waiting"
+}
+
+fn claude_busy(row: ClaudeRow) -> bool {
+    row.state == "working" || row.status == "busy"
+}
+
+fn pending_info(perms: Vec<Pending>, forms: Vec<Pending>, id: str) -> PendingInfo {
+    let info = PendingInfo { attention: false, text: "", form_id: "", form_key: "", perm_id: "", perm_text: "", perm_full: false }
+    let have_form = false
+    for f in forms {
+        if f.session == id && !have_form {
+            have_form = true
+            info.attention = true
+            info.form_id = f.id.clone()
+            info.form_key = f.key.clone()
+            info.text = f.text.clone()
+        }
+    }
+    let have_perm = false
+    for p in perms {
+        if p.session == id && !have_perm {
+            have_perm = true
+            info.attention = true
+            info.perm_id = p.id.clone()
+            info.perm_text = p.text.clone()
+            info.perm_full = p.full
+            if info.text.is_empty() { info.text = p.text.clone() }
+        }
+    }
+    info
+}
+
+fn clean_markdown(text: str) -> str {
+    let n = std.text.len(text)
+    let b = std.text.Builder.new()
+    let i = 0u64
+    while i < n {
+        let ch = std.text.byte(text, i)
+        if ch < 128u8 {
+            if ch == 96u8 || ch == 91u8 {
+                i = i + 1u64
+            } else if ch == 93u8 {
+                if i + 1u64 < n && std.text.byte(text, i + 1u64) == 40u8 {
+                    match std.text.find_sub_in(text, i + 2u64, n, ")") {
+                        .Some(close) => { i = close + 1u64 }
+                        .None => { i = i + 1u64 }
+                    }
+                } else {
+                    i = i + 1u64
+                }
+            } else if ch == 10u8 || ch == 13u8 || ch == 9u8 {
+                std.text.Builder.push_byte(mut b, 32u8)
+                i = i + 1u64
+            } else {
+                std.text.Builder.push_byte(mut b, ch)
+                i = i + 1u64
+            }
+        } else {
+            let next = std.text.next_grapheme(text, i)
+            std.text.Builder.push_str_range(mut b, text, i, next - i)
+            i = next
+        }
+    }
+    std.text.Builder.finish(move b)
+}
+
+fn safe_prefix(text: str, max_bytes: u64) -> str {
+    let n = std.text.len(text)
+    if n <= max_bytes {
+        return text.clone()
+    }
+    let cut = std.text.floor_char_boundary(text, max_bytes)
+    text[0..cut].clone()
+}
+
+fn one_line_truncate(text: str, max: u64) -> str {
+    let capped = safe_prefix(text, max * TEXT_CAP_FACTOR)
+    let cleaned = clean_markdown(capped)
+    let parts = std.text.split_whitespace(cleaned)
+    let flat = std.text.join(parts, " ")
+    if std.text.len(flat) <= max {
+        return flat
+    }
+    let cut = max
+    while cut > 0u64 && !std.text.is_char_boundary(flat, cut) {
+        cut = cut - 1u64
+    }
+    let head = flat[0..cut].clone()
+    std.text.concat(head, "...")
+}
+
+fn trim_slash(path: str) -> str {
+    let out = path.clone()
+    while std.text.len(out) > 1u64 && std.text.ends_with(out, "/") {
+        let m = std.text.len(out) - 1u64
+        out = out[0..m].clone()
+    }
+    out
+}
+
+fn map_project(projects: Vec<Project>, cwd: str) -> Option<u64> {
+    let c = trim_slash(cwd)
+    if c.is_empty() { return Option.None }
+    let best: Option<u64> = Option.None
+    let best_len = 0u64
+    for i in 0..projects.len() {
+        let p = trim_slash(projects[i].path)
+        if p.is_empty() { continue }
+        let hit = c == p || (std.text.starts_with(c, p) && std.text.matches_at(c, std.text.len(p), "/"))
+        if hit && std.text.len(p) > best_len {
+            best = Option.Some(i)
+            best_len = std.text.len(p)
+        }
+    }
+    best
+}
+
+fn run_capture(program: str, args: Vec<str>, timeout_ns: u64) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, timeout_ns)
+    let ran = try { Option.Some(std.sys.Process.run(cmd)?) } catch { std.sys.IoError { .. } => .None, std.sys.Nonzero { .. } => .None }
+    let .Some(out) = ran else { return Option.None }
+    Option.Some(out.stdout.clone())
+}
+
+fn needs_messages(attention: bool, focus_project: Option<u64>, proj: u64) -> bool {
+    if attention || focus_project is .None { return true }
+    match focus_project {
+        .Some(fp) => fp == proj
+        .None => false
+    }
+}
+
+fn cancelled_now() -> bool needs { std.tasks.Tasks } {
+    let out = false
+    scope {
+        out = std.tasks.scope_token().is_cancelled()
+    }
+    out
+}
+
+/// `None` when opencode could not be asked, which is not the same as no session.
+fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: Vec<Session>) -> Option<Vec<Session>> needs { std.sys.Process, std.tasks.Tasks } {
+    let out: Vec<Session> = []
+    if cancelled_now() { return Option.None }
+    let active_text = run_capture("opencode", ["api", "GET", "/api/session/active"], CMD_TIMEOUT_NS)
+    let .Some(active_raw) = active_text else { return Option.None }
+    if !reply_ok(active_raw) { return Option.None }
+    let active = parse_opencode_active(active_raw)
+    let perms: Vec<Pending> = []
+    let forms: Vec<Pending> = []
+    if cancelled_now() { return Option.None }
+    match run_capture("opencode", ["api", "GET", "/api/permission/request"], CMD_TIMEOUT_NS) {
+        .Some(text) => {
+            if !reply_ok(text) { return Option.None }
+            perms = parse_permissions(text)
+        }
+        .None => return Option.None
+    }
+    if cancelled_now() { return Option.None }
+    match run_capture("opencode", ["api", "GET", "/api/form"], CMD_TIMEOUT_NS) {
+        .Some(text) => {
+            if !reply_ok(text) { return Option.None }
+            forms = parse_forms(text)
+        }
+        .None => return Option.None
+    }
+    let ids: Vec<str> = []
+    for id in active {
+        if !ids.contains(id.clone()) { ids.push(id.clone()) }
+    }
+    for p in perms {
+        if !ids.contains(p.session.clone()) { ids.push(p.session.clone()) }
+    }
+    for f in forms {
+        if !ids.contains(f.session.clone()) { ids.push(f.session.clone()) }
+    }
+    for id in ids {
+        if cancelled_now() { return Option.None }
+        let pinfo = pending_info(perms, forms, id)
+        let attention = pinfo.attention
+        let question = pinfo.text.clone()
+        let info_path = std.text.concat("/api/session/", id)
+        let info_text = run_capture("opencode", ["api", "GET", info_path.clone()], CMD_TIMEOUT_NS)
+        let .Some(info_raw) = info_text else {
+            for sess in prev {
+                if sess.agent is .Opencode && sess.id == id { out.push(sess.clone()) }
+            }
+            continue
+        }
+        let (title, dir) = parse_session_info(info_raw)
+        let .Some(proj) = map_project(projects, dir) else { continue }
+        let busy = active.contains(id.clone())
+        let says_raw = ""
+        let thinks_raw = ""
+        if needs_messages(attention, focus_project, proj) {
+            if cancelled_now() { return Option.None }
+            let msg_path = std.text.concat(info_path, "/message")
+            match run_capture("opencode", ["api", "GET", msg_path], CMD_TIMEOUT_NS) {
+                .Some(msg_raw) => {
+                    let (s_raw, t_raw) = parse_opencode_messages(msg_raw)
+                    says_raw = s_raw
+                    thinks_raw = t_raw
+                }
+                .None => {}
+            }
+        }
+        let says_src = if attention && !question.is_empty() { question } else { says_raw }
+        let title_out = if title.is_empty() { id.clone() } else { title }
+        out.push(Session {
+            agent: .Opencode,
+            project: proj,
+            id: id.clone(),
+            title: one_line_truncate(title_out, SAYS_MAX),
+            says: one_line_truncate(says_src, SAYS_MAX),
+            thinks: one_line_truncate(thinks_raw, THINKS_MAX),
+            attention,
+            busy,
+            form_id: pinfo.form_id.clone(),
+            form_key: pinfo.form_key.clone(),
+            perm_id: pinfo.perm_id.clone(),
+            perm_text: pinfo.perm_text.clone(),
+            perm_full: pinfo.perm_full,
+            resume_id: "",
+            background: false,
+            cwd: dir.clone()
+        })
+    }
+    Option.Some(out)
+}
+
+fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let out: Vec<Session> = []
+    if cancelled_now() { return Option.None }
+    let text = run_capture("claude", ["agents", "--json"], CMD_TIMEOUT_NS)
+    let .Some(raw) = text else { return Option.None }
+    if !reply_ok(raw) { return Option.None }
+    let rows = parse_claude_agents(raw)
+    for row in rows {
+        if cancelled_now() { return Option.None }
+        let .Some(proj) = map_project(projects, row.cwd) else { continue }
+        let attention = claude_attention(row)
+        let busy = claude_busy(row)
+        let says_raw = ""
+        let resume = row.uuid.clone()
+        let state_text = ""
+        let is_bg_job = row.kind == "background" && !home.is_empty() && !row.id.is_empty()
+        if is_bg_job && (attention || resume.is_empty()) {
+            let dir = std.path.join(std.path.join(home, ".claude/jobs"), row.id)
+            let path = std.path.join(dir, "state.json")
+            let read = try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+            match read {
+                .Some(st) => { state_text = st }
+                .None => {}
+            }
+        }
+        if attention {
+            if row.kind == "background" && !state_text.is_empty() {
+                says_raw = parse_claude_state(state_text)
+            }
+            if says_raw.is_empty() { says_raw = row.waiting.clone() }
+        }
+        let resume_id = claude_resume_id(resume, state_text)
+        let title = if row.name.is_empty() { row.id.clone() } else { row.name.clone() }
+        out.push(Session {
+            agent: .Claude,
+            project: proj,
+            id: row.id.clone(),
+            title: one_line_truncate(title, SAYS_MAX),
+            says: one_line_truncate(says_raw, SAYS_MAX),
+            thinks: "",
+            attention,
+            busy,
+            resume_id,
+            background: row.kind == "background",
+            cwd: row.cwd.clone()
+        })
+    }
+    Option.Some(out)
+}
+
+fn discover_sessions(projects: Vec<Project>, focus_project: Option<u64>, home: str, prev: Vec<Session>) -> Vec<Session> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let out = or_previous(discover_opencode(projects, focus_project, prev), prev, .Opencode)
+    for sess in or_previous(discover_claude(projects, home), prev, .Claude) {
+        out.push(sess.clone())
+    }
+    out
+}
+
+fn or_previous(got: Option<Vec<Session>>, prev: Vec<Session>, agent: Agent) -> Vec<Session> {
+    if got is .Some(list) { return list.clone() }
+    let out: Vec<Session> = []
+    for sess in prev {
+        if sess.agent == agent { out.push(sess.clone()) }
+    }
+    out
+}
+
+fn discover_worker(move board: Shared<Mutex<Board>>, home: str, projects: Vec<Project>) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    scope {
+        let done = false
+        let last: Vec<Session> = []
+        while !done && !std.tasks.scope_token().is_cancelled() {
+            let sessions = discover_sessions(projects, Option.None, home, last)
+            // A round costs about 0.5 s of CPU in CLI startups, so slow down while nothing changes.
+            let pause = if sessions == last { POLL_QUIET_NS } else { POLL_NS }
+            board_publish(board, sessions)
+            last = sessions
+            let woken = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), pause)
+            if woken { done = true }
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}
+
+fn board_publish(board: Shared<Mutex<Board>>, sessions: Vec<Session>) {
+    std.sync.Shared.with_mutex(board, |mut b| { b.sessions = sessions.clone() })
+}
+
+fn board_snapshot(mut b: Board) -> Vec<Session> {
+    b.sessions.clone()
+}
+
+fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
+    let got = std.sync.Shared.try_with_mutex(board, board_snapshot)
+    match got {
+        .Some(list) => {
+            let ghost = draft_ghost(s, list)
+            let form = draft_form(s)
+            s.sessions = list
+            if ghost is .Some(sess) { s.sessions.push(sess.clone()) }
+            if draft_form(s) != form { s.form_moved = true }
+        }
+        .None => {}
+    }
+    sync_draft(mut s)
+}
+
+fn slot_index(sessions: Vec<Session>, index: u64) -> u64 {
+    let project = sessions[index].project
+    let slot = 0u64
+    for j in 0..index {
+        if sessions[j].project == project { slot = slot + 1u64 }
+    }
+    slot
+}
+
+fn count_on_project(sessions: Vec<Session>, project: u64) -> u64 {
+    let n = 0u64
+    for i in 0..sessions.len() {
+        if sessions[i].project == project { n = n + 1u64 }
+    }
+    n
+}
+
+/// How many waiting sessions come before `index`.
+fn attention_slot(sessions: Vec<Session>, index: u64) -> u64 {
+    let pos = 0u64
+    for i in 0..index {
+        if sessions[i].attention { pos = pos + 1u64 }
+    }
+    pos
+}

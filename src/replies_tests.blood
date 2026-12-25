@@ -1,0 +1,238 @@
+namespace app
+
+/// opencode with one running session asking to run a command; claude with no agent.
+layer FakeAgents: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let line = std.text.join(cmd.args, " ")
+        let out = if line == "api GET /api/session/active" {
+            "{\"data\":{\"ses_a\":{\"type\":\"running\"}}}"
+        } else if line == "api GET /api/permission/request" {
+            "{\"data\":[{\"id\":\"per_1\",\"sessionID\":\"ses_a\",\"action\":\"shell\",\"resources\":[\"echo `id` [x](y)\"]}]}"
+        } else if line == "api GET /api/session/ses_a" {
+            "{\"data\":{\"title\":\"A\",\"location\":{\"directory\":\"/p/alpha\"}}}"
+        } else if line == "agents --json" {
+            "[]"
+        } else {
+            "{\"data\":[]}"
+        }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: out, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+fn agent_session(id: str, attention: bool) -> Session {
+    Session { agent: .Opencode, project: 0u64, id: id.clone(), title: id.clone(), says: "", thinks: "", attention, busy: false }
+}
+
+fn asking(id: str, perm: str, text: str) -> Session {
+    Session { perm_id: perm.clone(), perm_text: text.clone(), perm_full: showable(text), ..agent_session(id, true) }
+}
+
+fn state_with(list: Vec<Session>) -> State {
+    let s = sample_state()
+    s.sessions = list.clone()
+    sync_draft(mut s)
+    s
+}
+
+fn send_msg(mut s: State, move msg: Msg) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let cmds = ui.Cmds.new<Msg>()
+    on_run(mut s, move msg, mut cmds)
+}
+
+fn act(mut s: State, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    apply(mut s, move msg, mut cmds)
+}
+
+fn refresh(mut s: State, list: Vec<Session>) {
+    let board = std.sync.Shared.new_mutex(Board { sessions: list.clone() })
+    board_read(mut s, board)
+    std.sync.Shared.release_mutex(move board)
+}
+
+/// Leaves the pending request on screen long enough to be answered.
+fn read_request(mut s: State) {
+    sync_draft(mut s)
+    for _ in 0..PERM_TICKS {
+        act(mut s, .Tick)
+    }
+}
+
+fn one_permission(fields: str) -> Pending {
+    let list = parse_permissions(std.text.concat("{\"data\":[{\"id\":\"per_1\",\"sessionID\":\"ses_a\",", std.text.concat(fields, "}]}")))
+    list[0].clone()
+}
+
+test "a permission shows its action and resources verbatim" {
+    let p = one_permission("\"action\":\"shell\",\"resources\":[\"echo `id`  [x](y)\",\"rm -rf z\"],\"metadata\":{\"required\":true}")
+    assert p.text == "shell: echo `id`  [x](y) + rm -rf z"
+    let sess = asking("ses_a", "per_1", p.text)
+    assert footer_speech(sess) == p.text
+}
+
+test "a permission that cannot be shown whole is not full" {
+    assert one_permission("\"action\":\"read\",\"resources\":[\"/tmp/a.txt\"]").full
+    // `cd x && rm -rf *` reaches us as `rm -rf *`.
+    assert !one_permission("\"action\":\"shell\",\"resources\":[\"ls\"]").full
+    assert !one_permission("\"action\":\"bash\",\"resources\":[\"ls\"]").full
+    assert !one_permission("\"action\":\"read\"").full
+    assert !one_permission("\"action\":\"read\",\"resources\":[]").full
+    assert !one_permission("\"action\":\"srv_tool\",\"resources\":[\"*\"]").full
+    assert !one_permission("\"action\":\"edit\",\"resources\":[\"a\"],\"metadata\":{\"files\":[]}").full
+    assert !one_permission("\"action\":\"read\",\"resources\":[\"ls\\nrm x\"]").full
+    assert !one_permission("\"action\":\"read\",\"resources\":[\"ls \u{202e}\"]").full
+    assert !one_permission("\"action\":\"read\",\"resources\":[7]").full
+    assert showable(std.text.repeat("a", PERM_MAX))
+    assert !showable(std.text.repeat("a", PERM_MAX + 1u64))
+}
+
+test "y refuses a request that is not fully shown and n still rejects it" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = state_with([asking("ses_a", "per_1", std.text.repeat("a", 101u64))])
+        read_request(mut s)
+        assert std.text.contains(footer_status(s, 0u64), "too much to show")
+        send_msg(mut s, .AllowOnce)
+        assert s.status == "not allowed: open its terminal to see it all"
+        assert s.perm_done.is_empty()
+        send_msg(mut s, .Reject)
+        assert s.status == "permission rejected"
+    }
+}
+
+test "y and n ignore a request that just replaced the one on screen" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = state_with([asking("ses_a", "per_1", "shell: ls")])
+        send_msg(mut s, .AllowOnce)
+        assert s.status == "new request: read it, then press again"
+        read_request(mut s)
+        refresh(mut s, [asking("ses_a", "per_2", "shell: rm -rf x")])
+        send_msg(mut s, .AllowOnce)
+        assert s.status == "new request: read it, then press again"
+        send_msg(mut s, .Reject)
+        assert s.status == "new request: read it, then press again"
+        act(mut s, .Tick)
+        send_msg(mut s, .AllowOnce)
+        assert s.perm_done.is_empty()
+        act(mut s, .Tick)
+        send_msg(mut s, .AllowOnce)
+        assert s.status == "permission allowed once"
+        // The old snapshot can still list it for one poll.
+        send_msg(mut s, .AllowOnce)
+        assert s.status == "already answered"
+        refresh(mut s, [asking("ses_a", "per_3", "shell: ls")])
+        assert s.status == ""
+    }
+}
+
+test "a request hidden behind a form cannot be answered" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = state_with([Session { form_id: "frm_1", form_key: "k", says: "Which?", ..asking("ses_a", "per_1", "shell: ls") }])
+        read_request(mut s)
+        assert std.text.contains(footer_speech(s.sessions[0]), "Which?")
+        send_msg(mut s, .AllowOnce)
+        assert s.status == "answer the form first" && s.perm_done.is_empty()
+        refresh(mut s, [asking("ses_a", "per_1", "shell: ls")])
+        send_msg(mut s, .AllowOnce)
+        assert s.status == "new request: read it, then press again"
+    }
+}
+
+test "a draft keeps the focus when another session starts waiting" {
+    let s = state_with([agent_session("ses_a", false), agent_session("ses_b", false)])
+    act(mut s, .Char { ch: 'h' })
+    refresh(mut s, [agent_session("ses_b", true), agent_session("ses_a", false)])
+    act(mut s, .Char { ch: 'i' })
+    assert s.draft == "hi" && s.draft_for == "oc_ses_a" && focus_key(s) == "oc_ses_a"
+    act(mut s, .CancelDraft)
+    assert focus_key(s) == "oc_ses_b"
+}
+
+test "a draft whose session is gone is kept and never sent" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = state_with([asking("ses_a", "per_1", "shell: ls")])
+        act(mut s, .Char { ch: 'h' })
+        for _ in 0..2u64 {
+            refresh(mut s, [agent_session("ses_b", true)])
+            assert s.sessions.len() == 2u64 && focus_key(s) == "oc_ses_a"
+            assert s.draft == "h" && s.status == DRAFT_ORPHAN
+        }
+        send_msg(mut s, .AllowOnce)
+        assert s.perm_done.is_empty()
+        send_msg(mut s, .Send)
+        assert s.draft == "h" && s.status == DRAFT_ORPHAN
+        // Typing on must not adopt the draft for the other session.
+        s.sessions = [agent_session("ses_b", true)]
+        act(mut s, .Char { ch: 'i' })
+        send_msg(mut s, .Send)
+        assert s.draft == "hi" && s.draft_for == "oc_ses_a" && s.status == "draft is for another session"
+        act(mut s, .CancelDraft)
+        refresh(mut s, [agent_session("ses_b", true)])
+        assert s.sessions.len() == 1u64 && s.status == "" && focus_key(s) == "oc_ses_b"
+    }
+}
+
+test "Tab cycles the sessions of the selected project" {
+    let other = Session { project: 1u64, ..agent_session("ses_x", true) }
+    let list: Vec<Session> = [agent_session("ses_a", false), other, agent_session("ses_b", true)]
+    let s = state_with(list)
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert focus_key(s) == "oc_ses_b"
+    w.input_with(mut s, ui.Input.Key { key: .Tab, mods: ui.Mods {} }, draw_ui, on_test)
+    assert focus_key(s) == "oc_ses_a" && s.status == "session ses_a"
+    refresh(mut s, list)
+    assert focus_key(s) == "oc_ses_a"
+    // Also from inside the reply box.
+    w.input_with(mut s, ui.Input.Focus { id: reply_id() }, draw_ui, on_test)
+    w.input_with(mut s, ui.Input.Key { key: .Tab, mods: ui.Mods {} }, draw_ui, on_test)
+    assert focus_key(s) == "oc_ses_b"
+    act(mut s, .Char { ch: 'h' })
+    act(mut s, .NextSession)
+    assert focus_key(s) == "oc_ses_b" && s.draft == "h"
+    act(mut s, .Select { index: 1u64 })
+    assert s.chosen.is_empty() && focus_key(s) == "oc_ses_x"
+}
+
+test "typed text in the reply box never triggers the shortcuts" {
+    let s = state_with([asking("ses_a", "per_1", "shell: ls")])
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Focus { id: reply_id() }, draw_ui, on_test)
+    for ch in ["y", "t", "é"] {
+        w.input_with(mut s, ui.Input.Commit { text: ch.clone(), composed: false }, draw_ui, on_test)
+    }
+    assert s.draft == "yté" && s.dark
+}
+
+test "a failed discovery keeps the previous sessions and an empty list clears them" {
+    let claude = Session { agent: .Claude, ..agent_session("cl_1", false) }
+    let prev: Vec<Session> = [agent_session("ses_old", false), claude]
+    let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
+    // Process.Test answers with empty output, which is not a list.
+    provide { std.sys.Process.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        let got = discover_sessions(projects, Option.None, "", prev)
+        assert got.len() == 2u64 && got[0].id == "ses_old" && got[1].id == "cl_1"
+    }
+    provide { FakeAgents, std.sys.MemFs, std.tasks.PoolTasks } {
+        let got = discover_sessions(projects, Option.None, "", prev)
+        assert got.len() == 1u64 && got[0].id == "ses_a"
+        assert got[0].perm_id == "per_1" && !got[0].perm_full
+        assert got[0].perm_text == "shell: echo `id` [x](y)"
+    }
+    assert reply_ok("[]") && reply_ok("{\"data\":{}}")
+    assert !reply_ok("") && !reply_ok("{\"error\":\"x\"}") && !reply_ok("{\"data\":[")
+}

@@ -1,0 +1,1109 @@
+namespace app
+
+fn on_test(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    apply(mut s, move msg, mut cmds)
+    move cmds
+}
+
+struct Probe {
+    app: State
+    last: Option<Msg> = Option.None
+}
+
+fn probe_draw(p: Probe, mut v: ui.View<Msg>) {
+    draw_ui(p.app, mut v)
+}
+
+fn probe_on(mut p: Probe, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    p.last = Option.Some(msg)
+    apply(mut p.app, move msg, mut cmds)
+    move cmds
+}
+
+fn sample_state() -> State {
+    let projects: Vec<Project> = []
+    projects.push(Project { name: "alpha", path: "/p/alpha" })
+    projects.push(Project { name: "bravo", path: "/p/bravo" })
+    projects.push(Project { name: "charlie", path: "/p/charlie" })
+    State { projects, selected: 0 }
+}
+
+fn projects_state(count: u64) -> State {
+    let projects: Vec<Project> = []
+    for i in 0..count {
+        projects.push(Project { name: "p$i", path: "/p/$i" })
+    }
+    State { projects, selected: 0 }
+}
+
+fn seed_config(home: str, text: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(home, ".config/work-os")
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text(std.path.join(dir, "projects"), text)?
+}
+
+fn check_grid(count: u64) {
+    let s = projects_state(count)
+    let (w, h) = window_size(count)
+    let scene = ui.Scene.open<Msg>(128, w, h)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let base = ui.key("root").child("tiles")
+    for i in 0..count {
+        let tile = base.index(i).child("tile")
+        let .Some(r) = ui.Scene.rect_of(scene, tile) else { assert false; return }
+        assert r.w == TILE_W && r.h == TILE_H
+        assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+    }
+    let last = base.index(count - 1u64).child("tile")
+    let .Some(rl) = ui.Scene.rect_of(scene, last) else { assert false; return }
+    let x = rl.x + rl.w * 0.5
+    let y = rl.y + rl.h * 0.5
+    scene.input_with(mut s, .Move { x, y }, draw_ui, on_test)
+    scene.input_with(mut s, .Down { x, y }, draw_ui, on_test)
+    scene.input_with(mut s, .Up { x, y }, draw_ui, on_test)
+    assert s.selected == count - 1u64
+}
+
+test "clicking the second tile selects it" {
+    let s = sample_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let tile = ui.key("root").child("tiles").index(1).child("tile")
+    let .Some(r) = ui.Scene.rect_of(w, tile) else { assert false; return }
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    w.input_with(mut s, .Move { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Down { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Up { x, y }, draw_ui, on_test)
+    assert s.selected == 1
+}
+
+test "keys 1, 2 and 3 select their tiles" {
+    let s = sample_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: '2' }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.selected == 1u64
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: '3' }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.selected == 2u64
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: '1' }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.selected == 0u64
+}
+
+test "pressing q dispatches Quit and leaves selection unchanged" {
+    let p = Probe { app: sample_state() }
+    p.app.selected = 2
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+    w.input_with(mut p, ui.Input.Key { key: ui.KeyIn.Char { ch: 'q' }, mods: ui.Mods {} }, probe_draw, probe_on)
+    assert p.app.selected == 2u64
+    match p.last {
+        .Some(msg) => assert msg is .Quit
+        .None => assert false
+    }
+    let cmds = ui.Cmds.new<Msg>()
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        on_run(mut p.app, .Quit, mut cmds)
+    }
+    let .Some(effect) = cmds.pop() else { assert false; return }
+    assert effect is .Quit
+}
+
+test "pressing Enter records the selected project as opened" {
+    let s = sample_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_ui, on_test)
+    if s.opened is .Some(name) { assert name == "alpha" } else { assert false }
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: '2' }, mods: ui.Mods {} }, draw_ui, on_test)
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.selected == 1u64
+    if s.opened is .Some(name) { assert name == "bravo" } else { assert false }
+}
+
+test "on_run Open keeps opened unchanged when spawn is denied" {
+    let s = sample_state()
+    s.opened = Option.Some("prior")
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let cmds = ui.Cmds.new<Msg>()
+        on_run(mut s, .Open, mut cmds)
+        if s.opened is .Some(old) { assert old == "prior" } else { assert false }
+        let empty = State { projects: [], selected: 0 }
+        let c1 = ui.Cmds.new<Msg>()
+        on_run(mut empty, .Open, mut c1)
+        assert empty.opened is .None
+        let bad = sample_state()
+        bad.selected = 9
+        let c2 = ui.Cmds.new<Msg>()
+        on_run(mut bad, .Open, mut c2)
+        assert bad.opened is .None
+    }
+}
+
+test "Enter with empty projects or an invalid index changes nothing" {
+    let empty = State { projects: [], selected: 0 }
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(empty, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut empty, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_ui, on_test)
+    assert empty.opened is .None
+    let bad = sample_state()
+    bad.selected = 9
+    let w2 = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh2 = ui.FakeShell {}
+    let _ = w2.step_with(bad, mut sh2, ui.OutlineText {}, draw_ui)
+    w2.input_with(mut bad, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_ui, on_test)
+    assert bad.opened is .None
+}
+
+test "empty state draws No projects and ignores tile keys" {
+    let s = State { projects: [], selected: 0 }
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert ui.Scene.rect_of(w, ui.key("root").child("empty")) is .Some(_)
+    assert ui.Scene.rect_of(w, ui.key("root").child("tiles")) is .None
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: '1' }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.selected == 0
+}
+
+test "config file lists projects, skipping comments, blanks, and bad lines" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        let text = "  # comment\n\nno equals here\n= /no/name\nempty =\napi = /work/api\nweb = /work/web=extra\n"
+        seed_config("/home/tester", text)?
+        let (got, _) = load_projects()
+        assert got.len() == 2u64
+        assert got[0].name == "api" && got[0].path == "/work/api"
+        assert got[1].name == "web" && got[1].path == "/work/web=extra"
+    }
+}
+
+test "config expands a leading tilde path against HOME" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        seed_config("/home/tester", "foo=~/projects/foo\nrel=projects/bar\nabs=/work/abs\n")?
+        let (got, _) = load_projects()
+        assert got.len() == 3u64
+        assert got[0].name == "foo" && got[0].path == "/home/tester/projects/foo"
+        assert got[1].name == "rel" && got[1].path == "projects/bar"
+        assert got[2].name == "abs" && got[2].path == "/work/abs"
+    }
+}
+
+test "missing config falls back to sorted ~/projects directories" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Fs.make_dir_all("/home/tester/projects/zeta")?
+        std.sys.Fs.make_dir_all("/home/tester/projects/alpha")?
+        std.sys.Fs.make_dir_all("/home/tester/projects/.hidden")?
+        std.sys.write_text("/home/tester/projects/note.txt", "not a dir")?
+        let (got, _) = load_projects()
+        assert got.len() == 2u64
+        assert got[0].name == "alpha" && got[0].path == "/home/tester/projects/alpha"
+        assert got[1].name == "zeta" && got[1].path == "/home/tester/projects/zeta"
+    }
+}
+
+test "config with no valid entries shows an empty list without falling back" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Fs.make_dir_all("/home/tester/projects/fallback")?
+        seed_config("/home/tester", "# only comments\n\nbroken\n")?
+        assert load_projects().0.is_empty()
+    }
+}
+
+test "missing ~/projects shows an empty list" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        assert load_projects().0.is_empty()
+    }
+}
+
+test "missing HOME shows an empty list" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        assert load_projects().0.is_empty()
+    }
+}
+
+test "selecting a tile springs the walker toward it" {
+    let s = sample_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    w.prefer(.Full)
+    w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000u64 }, draw_ui, on_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let body = ui.key("root").child("tiles").child("walker").child("body")
+    let .Some(start) = ui.Scene.rect_of(w, body) else { assert false; return }
+    assert start.w == WALKER_W && start.h == WALKER_H
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: '3' }, mods: ui.Mods {} }, draw_ui, on_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let .Some(still) = ui.Scene.rect_of(w, body) else { assert false; return }
+    assert still.x == start.x && still.y == start.y
+    assert w.wants_frame_now()
+    let last = start
+    for t in 1..12u64 {
+        w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000u64 + t * 32_000_000u64 }, draw_ui, on_test)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        let .Some(r) = ui.Scene.rect_of(w, body) else { assert false; return }
+        last = r
+    }
+    assert last.x != start.x || last.y != start.y
+    // The trip lands first, then the steps that follow it.
+    for t in 5..8u64 {
+        w.input_with(mut s, ui.Input.Tick { now_ns: t * 1_000_000_000u64 }, draw_ui, on_test)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    }
+    let .Some(end) = ui.Scene.rect_of(w, body) else { assert false; return }
+    assert end.x == start.x + 2.0 * CELL && end.y == start.y + CELL
+    assert !w.wants_frame_now()
+}
+
+test "seven projects wrap into three columns and the last tile is clickable" {
+    let (w, h) = window_size(7u64)
+    assert w == WIN_W && h == WIN_H
+    check_grid(7u64)
+}
+
+test "nine projects fit the computed window and the last tile is clickable" {
+    check_grid(9u64)
+}
+
+test "ten projects fit the computed window and the last tile is clickable" {
+    check_grid(10u64)
+}
+
+test "t toggles the theme in state and back" {
+    let s = sample_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert s.dark
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: 't' }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert !s.dark && s.selected == 0u64 && s.opened is .None
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: 't' }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.dark
+}
+
+test "palette applies the amber accent and differs between dark and light" {
+    let amber = ui.Color.srgb(245u8, 158u8, 11u8, 1.0)
+    assert amber != ui.Theme.dark().accent
+    let dark = sample_state()
+    let wd = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let shd = ui.FakeShell {}
+    let _ = wd.step_with(dark, mut shd, ui.OutlineText {}, draw_ui)
+    let root_id = ui.key("root")
+    let tile_id = ui.key("root").child("tiles").index(0).child("tile")
+    let swatch_id = ui.key("root").child("tiles").child("plate_0").child("plate")
+    // No public node style accessor: Scene.lookup_style takes a StyleId, not a node Id.
+    let .Some(rixd) = wd.slab.shown.find(root_id) else { assert false; return }
+    let .Some(sixd) = wd.slab.shown.find(swatch_id) else { assert false; return }
+    let .Some(dark_bg) = wd.slab.shown.style[rixd].bg else { assert false; return }
+    let .Some(dark_text) = wd.slab.shown.style[rixd].color else { assert false; return }
+    let .Some(swatch_bg) = wd.slab.shown.style[sixd].bg else { assert false; return }
+    assert swatch_bg == amber
+    let nodes = wd.node_count()
+    let light = sample_state()
+    light.dark = false
+    let wl = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let shl = ui.FakeShell {}
+    let _ = wl.step_with(light, mut shl, ui.OutlineText {}, draw_ui)
+    assert wl.node_count() == nodes
+    let .Some(rixl) = wl.slab.shown.find(root_id) else { assert false; return }
+    let .Some(sixl) = wl.slab.shown.find(swatch_id) else { assert false; return }
+    let .Some(light_bg) = wl.slab.shown.style[rixl].bg else { assert false; return }
+    let .Some(light_text) = wl.slab.shown.style[rixl].color else { assert false; return }
+    let .Some(light_swatch) = wl.slab.shown.style[sixl].bg else { assert false; return }
+    assert light_bg.r != dark_bg.r && light_text.r != dark_text.r
+    assert light_swatch == amber
+    assert ui.Scene.rect_of(wl, tile_id) is .Some(_)
+    let empty = State { projects: [], selected: 0 }
+    empty.dark = false
+    let we = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let she = ui.FakeShell {}
+    let _ = we.step_with(empty, mut she, ui.OutlineText {}, draw_ui)
+    assert ui.Scene.rect_of(we, ui.key("root").child("empty")) is .Some(_)
+}
+
+test "editor_parts splits EDITOR into program and flags" {
+    let (program, args) = editor_parts("code --wait")
+    let full = args.clone()
+    full.push("/p/alpha")
+    assert program == "code" && full.len() == 2u64 && full[0] == "--wait" && full[1] == "/p/alpha"
+    let (fallback, none) = editor_parts("  ")
+    assert fallback == "code" && none.is_empty()
+    let (vim, vargs) = editor_parts("vim -f")
+    assert vim == "vim" && vargs.len() == 1u64 && vargs[0] == "-f"
+    let (spaced, sargs) = editor_parts("  code   --wait  ")
+    assert spaced == "code" && sargs.len() == 1u64 && sargs[0] == "--wait"
+    let (empty, eargs) = editor_parts("")
+    assert empty == "code" && eargs.is_empty()
+    let (tabs, targs) = editor_parts("vim\t-f")
+    assert tabs == "vim" && targs.len() == 1u64 && targs[0] == "-f"
+}
+
+
+fn npc_body(agent: Agent, id: str) -> ui.Id {
+    let key = std.text.concat("npc_", npc_key(agent, id))
+    ui.key("root").child("tiles").child(key).child("body")
+}
+
+fn session_two_state() -> State {
+    let s = sample_state()
+    let list: Vec<Session> = [
+        Session { agent: .Opencode, project: 0u64, id: "ses_a", title: "Alpha task", says: "hello there", thinks: "thinking", attention: false, busy: true },
+        Session { agent: .Claude, project: 0u64, id: "abc123", title: "Second", says: "need input", thinks: "", attention: true, busy: false }
+    ]
+    s.sessions = list
+    s
+}
+
+test "opencode active parser keeps only running session ids" {
+    let ids = parse_opencode_active("{\"data\":{\"ses_a\":{\"type\":\"running\"},\"ses_b\":{\"type\":\"idle\"}}}")
+    assert ids.len() == 1u64 && ids[0] == "ses_a"
+    assert parse_opencode_active("not json").is_empty()
+}
+
+test "opencode permission and form parsers yield pending questions" {
+    let perms = parse_permissions("{\"data\":[{\"id\":\"per_1\",\"sessionID\":\"ses_p\",\"action\":\"bash\",\"resources\":[],\"message\":\"Allow running tests?\"}]}")
+    let forms = parse_forms("{\"location\":{\"directory\":\"/x\"},\"data\":[{\"id\":\"frm_1\",\"sessionID\":\"ses_f\",\"title\":\"Pick branch\",\"fields\":[{\"key\":\"b\",\"type\":\"string\",\"title\":\"Which branch?\"}]}]}")
+    assert perms.len() == 1u64 && perms[0].session == "ses_p" && perms[0].text == "bash:  -- Allow running tests?" && !perms[0].full
+    assert forms.len() == 1u64 && forms[0].session == "ses_f" && forms[0].text == "Pick branch: Which branch?"
+    let i1 = pending_info(perms, forms, "ses_p")
+    assert i1.attention && i1.text == perms[0].text && i1.perm_id == "per_1"
+    let i2 = pending_info(perms, forms, "ses_f")
+    assert i2.attention && i2.text == "Pick branch: Which branch?" && i2.form_id == "frm_1" && i2.form_key == "b"
+    let i3 = pending_info(perms, forms, "ses_none")
+    assert !i3.attention && i3.text.is_empty()
+}
+
+test "opencode session info and messages parsers pick last assistant text and reasoning" {
+    let (title, dir) = parse_session_info("{\"data\":{\"id\":\"ses_a\",\"title\":\"Fix bug\",\"location\":{\"directory\":\"/home/u/projects/oss/awf\"}}}")
+    assert title == "Fix bug" && dir == "/home/u/projects/oss/awf"
+    let msg_json = "{\"data\":[{\"type\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"user hi\"}]},{\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"first think\"},{\"type\":\"text\",\"text\":\"first say\"},{\"type\":\"tool\",\"name\":\"bash\"}]},{\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"last think\"},{\"type\":\"text\",\"text\":\"last say\"},{\"type\":\"tool\",\"name\":\"x\"}]}]}"
+    let (says, thinks) = parse_opencode_messages(msg_json)
+    assert says == "last say" && thinks == "last think"
+    let (empty_says, empty_thinks) = parse_opencode_messages("{}")
+    assert empty_says.is_empty() && empty_thinks.is_empty()
+}
+
+test "claude agents parser and attention rules" {
+    let rows = parse_claude_agents("[{\"id\":\"a193458c\",\"cwd\":\"/home/u/projects/oss/awf\",\"kind\":\"background\",\"state\":\"blocked\",\"waitingFor\":\"permission prompt\"},{\"pid\":1,\"cwd\":\"/home/u/projects/oss\",\"kind\":\"interactive\",\"sessionId\":\"uuid-1\",\"name\":\"Idle chat\",\"status\":\"busy\"},{\"pid\":2,\"cwd\":\"/tmp/elsewhere\",\"kind\":\"interactive\",\"sessionId\":\"uuid-2\",\"name\":\"Away\",\"status\":\"idle\"}]")
+    assert rows.len() == 3u64
+    assert rows[0].id == "a193458c" && rows[0].kind == "background" && rows[0].waiting == "permission prompt"
+    assert rows[1].id == "uuid-1" && rows[1].name == "Idle chat" && rows[1].status == "busy"
+    assert claude_attention(rows[0]) && !claude_busy(rows[0])
+    assert !claude_attention(rows[1]) && claude_busy(rows[1])
+    assert !claude_attention(rows[2]) && !claude_busy(rows[2])
+    let waiting_row = ClaudeRow { id: "x", uuid: "ux", cwd: "/x", kind: "background", state: "working", status: "busy", name: "n", waiting: "input needed" }
+    assert claude_attention(waiting_row) && claude_busy(waiting_row)
+    let status_wait = ClaudeRow { id: "y", uuid: "uy", cwd: "/y", kind: "interactive", state: "", status: "waiting", name: "w", waiting: "" }
+    assert claude_attention(status_wait)
+}
+
+test "claude state parser reads detail" {
+    assert parse_claude_state("{\"state\":\"blocked\",\"detail\":\"What are you building?\",\"name\":\"x\"}") == "What are you building?"
+    assert parse_claude_state("not json").is_empty()
+}
+
+test "cwd maps to the deepest matching project path" {
+    let projects: Vec<Project> = [
+        Project { name: "oss", path: "/home/u/projects/oss" },
+        Project { name: "awf", path: "/home/u/projects/oss/awf" },
+        Project { name: "acme", path: "/home/u/projects/acme" }
+    ]
+    assert map_project(projects, "/home/u/projects/oss/awf/sub") == Option.Some(1u64)
+    assert map_project(projects, "/home/u/projects/oss/awf") == Option.Some(1u64)
+    assert map_project(projects, "/home/u/projects/oss/other/x") == Option.Some(0u64)
+    assert map_project(projects, "/home/u/projects/acme/") == Option.Some(2u64)
+    assert map_project(projects, "/home/u/projects/oss2/x") is .None
+    assert map_project(projects, "/home/u/work") is .None
+    assert map_project(projects, "") is .None
+}
+
+test "one_line_truncate flattens whitespace and clips with ellipsis" {
+    assert one_line_truncate("  hello\n\n world\tagain  ", 50u64) == "hello world again"
+    assert one_line_truncate("short", 50u64) == "short"
+    let cut = one_line_truncate("abcdefghijklmnopqrstuvwxyz", 10u64)
+    assert cut == "abcdefghij..."
+    assert std.text.len(cut) == 13u64
+    assert one_line_truncate("", 10u64).is_empty()
+}
+
+test "discovery returns no sessions without trapping when agents fail" {
+    provide { std.sys.Process.Test, std.sys.Env.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
+        let got = discover_sessions(projects, Option.Some(0u64), "/home/tester", [])
+        assert got.is_empty()
+    }
+}
+
+test "focus picks attention first on the selected project else first session" {
+    let s = sample_state()
+    let list: Vec<Session> = [
+        Session { agent: .Opencode, project: 0u64, id: "a", title: "A", says: "", thinks: "", attention: false, busy: false },
+        Session { agent: .Opencode, project: 0u64, id: "b", title: "B", says: "", thinks: "", attention: true, busy: false },
+        Session { agent: .Claude, project: 1u64, id: "c", title: "C", says: "", thinks: "", attention: true, busy: false }
+    ]
+    s.sessions = list
+    assert focus_index(s) == Option.Some(1u64)
+    s.selected = 1u64
+    assert focus_index(s) == Option.Some(2u64)
+    s.selected = 2u64
+    assert focus_index(s) is .None
+}
+
+test "sessions draw_ui as NPCs on their tile and a focused one shows speech" {
+    let s = session_two_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let busy_id = npc_body(.Opencode, "ses_a")
+    let att_id = npc_body(.Claude, "abc123")
+    let .Some(rb) = ui.Scene.rect_of(w, busy_id) else { assert false; return }
+    let .Some(ra) = ui.Scene.rect_of(w, att_id) else { assert false; return }
+    assert rb.w == NPC_W && rb.h == NPC_H && ra.w == NPC_W && ra.h == NPC_H
+    assert ui.Scene.rect_of(w, ui.key("root").child("footer").child("speech_box").child("speech")) is .Some(_)
+    assert focus_index(s) == Option.Some(1u64)
+}
+
+test "two calm sessions on one tile spread to distinct spots" {
+    let s = sample_state()
+    let list: Vec<Session> = [
+        Session { agent: .Opencode, project: 0u64, id: "ses_1", title: "One", says: "", thinks: "", attention: false, busy: false },
+        Session { agent: .Opencode, project: 0u64, id: "ses_2", title: "Two", says: "", thinks: "", attention: false, busy: true }
+    ]
+    s.sessions = list
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let .Some(r1) = ui.Scene.rect_of(w, npc_body(.Opencode, "ses_1")) else { assert false; return }
+    let .Some(r2) = ui.Scene.rect_of(w, npc_body(.Opencode, "ses_2")) else { assert false; return }
+    assert r1.x != r2.x || r1.y != r2.y
+}
+
+test "an attention session walks from its desk spot to the you spot" {
+    let s = sample_state()
+    let list: Vec<Session> = [
+        Session { agent: .Opencode, project: 0u64, id: "ses_w", title: "Walk", says: "question", thinks: "", attention: false, busy: true }
+    ]
+    s.sessions = list
+    let (ww, wh) = window_size(3u64)
+    let w = ui.Scene.open<Msg>(64, ww, wh)
+    let sh = ui.FakeShell {}
+    w.prefer(.Full)
+    w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000u64 }, draw_ui, on_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let body = npc_body(.Opencode, "ses_w")
+    let .Some(start) = ui.Scene.rect_of(w, body) else { assert false; return }
+    let needed: Vec<Session> = [
+        Session { agent: .Opencode, project: 0u64, id: "ses_w", title: "Walk", says: "question", thinks: "", attention: true, busy: true }
+    ]
+    s.sessions = needed
+    assert s.sessions[0].attention
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let last = start
+    for t in 1..10u64 {
+        w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000u64 + t * 32_000_000u64 }, draw_ui, on_test)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        let .Some(r) = ui.Scene.rect_of(w, body) else { assert false; return }
+        last = r
+    }
+    assert last.x != start.x || last.y != start.y
+    for t in 5..8u64 {
+        w.input_with(mut s, ui.Input.Tick { now_ns: t * 1_000_000_000u64 }, draw_ui, on_test)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    }
+    let .Some(done) = ui.Scene.rect_of(w, body) else { assert false; return }
+    let r = room(3u64)
+    let (qu, qv) = queue_uv(r, 0u64)
+    let (x, y) = project_uv(r, qu, qv, 0.0)
+    assert done.x == ROOT_PAD + x - NPC_W * 0.5
+    assert done.y == ROOT_PAD + y - NPC_H
+    assert !w.wants_frame_now()
+}
+
+fn reply_id() -> ui.Id {
+    ui.key("root").child("footer").child("reply")
+}
+
+fn focused_state(sess: Session) -> State {
+    let s = sample_state()
+    let list: Vec<Session> = [sess.clone()]
+    s.sessions = list
+    s
+}
+
+test "json escaping and send builders shape prompt, form, permission and claude commands" {
+    assert json_string("plain") == "\"plain\""
+    let escaped = json_string("a\"b\\c\nd")
+    assert std.text.contains(escaped, "\\\"")
+    assert std.text.contains(escaped, "\\\\")
+    assert std.text.contains(escaped, "\\n")
+    assert prompt_body("hi") == "{\"text\":\"hi\"}"
+    assert form_body("branch", "hi") == "{\"answer\":{\"branch\":\"hi\"}}"
+    let special = "say \"hi\"\nline\\end"
+    let fb = form_body("branch", special)
+    assert fb == std.text.concat("{\"answer\":{\"branch\":", std.text.concat(json_string(special), "}}"))
+    assert permission_body("once") == "{\"decision\":\"once\"}"
+    assert permission_body("reject") == "{\"decision\":\"reject\"}"
+    let pa = opencode_prompt_args("ses_1", "hi")
+    assert pa.len() == 5u64 && pa[0] == "api" && pa[1] == "POST" && pa[2] == "/api/session/ses_1/prompt" && pa[3] == "-d" && pa[4] == prompt_body("hi")
+    let fa = opencode_form_args(FormTarget { session: "ses_1", form: "frm_1", key: "branch" }, "hi")
+    assert fa.len() == 5u64 && fa[2] == "/api/session/ses_1/form/frm_1/reply" && fa[4] == form_body("branch", "hi")
+    let oa = opencode_permission_args("ses_1", "per_1", "once")
+    assert oa.len() == 5u64 && oa[2] == "/api/session/ses_1/permission/per_1/reply" && oa[4] == permission_body("once")
+    let ra = opencode_permission_args("ses_1", "per_1", "reject")
+    assert ra[4] == permission_body("reject")
+    match claude_bg_args(true, "uuid-1", "say \"hi\" \\ ok") {
+        .Some(args) => {
+            assert args.len() == 4u64
+            assert args[0] == "--bg" && args[1] == "--resume" && args[2] == "uuid-1"
+            assert args[3] == "say \"hi\" \\ ok"
+        }
+        .None => assert false
+    }
+    assert claude_bg_args(false, "uuid-2", "hi") is .None
+    assert claude_bg_args(true, "", "hi") is .None
+}
+
+test "claude trust parser checks project trust flag" {
+    let json = "{\"projects\":{\"/p/foo\":{\"hasTrustDialogAccepted\":true},\"/p/no\":{\"hasTrustDialogAccepted\":false}}}"
+    assert parse_claude_trusted(json, "/p/foo")
+    assert parse_claude_trusted(json, "/p/foo/")
+    assert !parse_claude_trusted(json, "/p/no")
+    assert !parse_claude_trusted(json, "/p/missing")
+    assert !parse_claude_trusted("not json", "/p/foo")
+}
+
+test "reply box captures characters, ignores shortcuts, backspace and escape" {
+    let s = session_two_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert ui.Scene.rect_of(w, reply_id()) is .Some(_)
+    w.input_with(mut s, ui.Input.Focus { id: reply_id() }, draw_ui, on_test)
+    for ch in ["t", "q", "1", " "] {
+        let code = if ch == " " { 32u32 } else { std.text.byte(ch, 0u64).to_u32() }
+        w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: code }, mods: ui.Mods {} }, draw_ui, on_test)
+    }
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: 33u32 }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.draft == "tq1 !"
+    assert s.dark && s.selected == 0u64
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Backspace, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.draft == "tq1 "
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.draft == "" && s.status == ""
+}
+
+test "draft rejects control chars and backspace removes last char" {
+    let state = sample_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let out = on_test(mut state, .Char { ch: 7u32 }, move cmds)
+    assert state.draft == "" && out.is_empty()
+    let cmds2 = ui.Cmds.new<Msg>()
+    let out2 = on_test(mut state, .Char { ch: 65u32 }, move cmds2)
+    assert state.draft == "A" && out2.is_empty()
+    let cmds3 = ui.Cmds.new<Msg>()
+    let _ = on_test(mut state, .Backspace, move cmds3)
+    assert state.draft == ""
+}
+
+test "no focused session shows no reply box" {
+    let s = sample_state()
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert ui.Scene.rect_of(w, reply_id()) is .None
+}
+
+test "Enter in the reply box sends via on_run and reports a status" {
+    let s = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_send", title: "Sender", says: "hello", thinks: "", attention: true, busy: false })
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        w.input_with(mut s, ui.Input.Focus { id: reply_id() }, draw_ui, on_test)
+        w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: 104u32 }, mods: ui.Mods {} }, draw_ui, on_test)
+        w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: 105u32 }, mods: ui.Mods {} }, draw_ui, on_test)
+        assert s.draft == "hi"
+        w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_ui, { mut st, move msg, move cmds => {
+            let c = cmds
+            on_run(mut st, move msg, mut c)
+            c
+        } })
+        assert !s.status.is_empty()
+    }
+}
+
+test "opencode prompt and form sends succeed under Process.Test" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_send", title: "Sender", says: "hello", thinks: "", attention: true, busy: false })
+        s.draft = "hello"
+        s.draft_for = focus_key(s)
+        let cmds = ui.Cmds.new<Msg>()
+        on_run(mut s, .Send, mut cmds)
+        assert s.status == "sent to Sender"
+        assert s.draft.is_empty()
+        let sf = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_form", title: "Former", says: "q", thinks: "", attention: true, busy: false, form_id: "frm_1", form_key: "answer" })
+        sf.draft = "yes"
+        sf.draft_for = focus_key(sf)
+        let cf = ui.Cmds.new<Msg>()
+        on_run(mut sf, .Send, mut cf)
+        assert sf.status == "answered Former"
+    }
+}
+
+test "a successful send keeps its status and binding through same-focus sync and board read" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_send", title: "Sender", says: "hello", thinks: "", attention: true, busy: false })
+        s.draft = "hello"
+        s.draft_for = focus_key(s)
+        let bound = focus_key(s)
+        let cmds = ui.Cmds.new<Msg>()
+        on_run(mut s, .Send, mut cmds)
+        assert s.status == "sent to Sender"
+        assert s.draft.is_empty()
+        sync_draft(mut s)
+        assert s.status == "sent to Sender"
+        assert s.draft_for == bound
+        assert s.draft.is_empty()
+        let same: Vec<Session> = s.sessions.clone()
+        let board = std.sync.Shared.new_mutex(Board { sessions: same })
+        board_read(mut s, board)
+        assert s.status == "sent to Sender"
+        assert s.draft_for == bound
+        assert s.draft.is_empty()
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "claude interactive refusal and trusted background spawn failure are reported" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let si = focused_state(Session { agent: .Claude, project: 0u64, id: "uuid-1", title: "Chat", says: "hi", thinks: "", attention: true, busy: false, resume_id: "uuid-1", background: false, cwd: "/p/alpha" })
+        si.draft = "hello"
+        si.draft_for = focus_key(si)
+        let ci = ui.Cmds.new<Msg>()
+        on_run(mut si, .Send, mut ci)
+        assert si.status == "reply in its terminal"
+        assert si.draft == "hello"
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Fs.make_dir_all("/home/tester")?
+        std.sys.write_text("/home/tester/.claude.json", "{\"projects\":{\"/p/alpha\":{\"hasTrustDialogAccepted\":true}}}")?
+        let sb = focused_state(Session { agent: .Claude, project: 0u64, id: "a193458c", title: "Bg", says: "hi", thinks: "", attention: true, busy: false, resume_id: "uuid-bg", background: true, cwd: "/p/alpha" })
+        sb.draft = "hello"
+        sb.draft_for = focus_key(sb)
+        let cb = ui.Cmds.new<Msg>()
+        on_run(mut sb, .Send, mut cb)
+        assert sb.status == "could not send: claude failed to start"
+    }
+}
+
+test "claude background send reports workspace untrusted" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Fs.make_dir_all("/home/tester")?
+        std.sys.write_text("/home/tester/.claude.json", "{\"projects\":{}}")?
+        let sb = focused_state(Session { agent: .Claude, project: 0u64, id: "a193458c", title: "Bg", says: "hi", thinks: "", attention: true, busy: false, resume_id: "uuid-bg", background: true, cwd: "/p/alpha" })
+        sb.draft = "hello"
+        sb.draft_for = focus_key(sb)
+        let cb = ui.Cmds.new<Msg>()
+        on_run(mut sb, .Send, mut cb)
+        assert sb.status == "workspace not trusted"
+    }
+}
+
+test "permission keys only act when a pending permission exists" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let none = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_n", title: "NoPerm", says: "", thinks: "", attention: true, busy: false })
+        none.status = "keep"
+        let c0 = ui.Cmds.new<Msg>()
+        on_run(mut none, .AllowOnce, mut c0)
+        assert none.status == "keep"
+        let perm = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_p", title: "Perm", says: "Allow?", thinks: "", attention: true, busy: false, perm_id: "per_1", perm_text: "shell: ls", perm_full: true })
+        read_request(mut perm)
+        let c1 = ui.Cmds.new<Msg>()
+        on_run(mut perm, .AllowOnce, mut c1)
+        assert perm.status == "permission allowed once"
+        let perm2 = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_p", title: "Perm", says: "Allow?", thinks: "", attention: true, busy: false, perm_id: "per_1", perm_text: "shell: ls", perm_full: true })
+        read_request(mut perm2)
+        let c2 = ui.Cmds.new<Msg>()
+        on_run(mut perm2, .Reject, mut c2)
+        assert perm2.status == "permission rejected"
+    }
+}
+
+
+test "project labels truncate with a single ellipsis and stay one line" {
+    assert display_name("ha-home-energy-report") == "ha-home-energy-report"
+    assert display_name("oss") == "oss"
+    assert display_name("  a   b  ") == "a b"
+}
+
+test "markdown cleanup strips backticks, links and newlines" {
+    assert clean_markdown("Wait `[site](https://example.com/a?x=1)`\nnext") == "Wait site next"
+    assert one_line_truncate("say `[site](https://example.com/a)`\nnext", 100u64) == "say site next"
+}
+
+test "Runner loop registers the poll timer and reads the shared board on Poll" {
+    provide { ui.WindowHost, std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        let sh = ui.app.Shell.new<ui.app.Main, Msg>()
+        app_shell(sample_state(), mut sh)
+        assert sh.items.len() == 1u64
+        assert sh.everies.len() == 1u64
+        assert sh.everies[0].interval_ns == POLL_MS.to_u64() * 1_000_000u64
+        let list: Vec<Session> = []
+        let board = std.sync.Shared.new_mutex(Board { sessions: list })
+        let s = sample_state()
+        let r = ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x)
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        let ok_first = r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert ok_first
+        let snap: Vec<Session> = [Session { agent: .Opencode, project: 0u64, id: "ses_runner", title: "Runner", says: "hello", thinks: "", attention: true, busy: false }]
+        board_publish(board, snap)
+        assert r.send(mut s, ui.app.MAIN, .Poll, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert s.sessions.len() == 1u64 && s.sessions[0].title == "Runner"
+        assert r.send(mut s, ui.app.MAIN, .Poll, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert r.send(mut s, ui.app.MAIN, .Poll, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert s.sessions.len() == 1u64
+        r.request_quit()
+        let ok_after = r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert !ok_after
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+fn tick_worker(move board: Shared<Mutex<Vec<u64>>>) needs { std.tasks.Tasks } {
+    scope {
+        let note = 0u64
+        while !cancelled_now() {
+            note = note + 1u64
+            std.sync.Shared.with_mutex(board, |mut v| { v.push(note) })
+            let woken = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), 1_000_000u64)
+            if woken { break }
+        }
+    }
+    let saw_cancel = cancelled_now()
+    std.sync.Shared.with_mutex(board, |mut v| {
+        v.push(9001u64)
+        if saw_cancel { v.push(9002u64) }
+    })
+    std.sync.Shared.release_mutex(move board)
+}
+
+test "scope fork publishes a shared snapshot and cancellation stops the loop" {
+    provide { std.tasks.PoolTasks } {
+        let list: Vec<u64> = []
+        let board = std.sync.Shared.new_mutex(list)
+        scope {
+            let worker = fork { tick_worker(board.share()) }
+            let seen = false
+            let tries = 0u64
+            while !seen && tries < 1_000_000u64 {
+                match std.sync.Shared.try_with_mutex(board, |mut v| v.len()) {
+                    .Some(n) => { if n > 0u64 { seen = true } }
+                    .None => {}
+                }
+                tries = tries + 1u64
+            }
+            assert seen
+            std.tasks.Task.cancel(move worker)
+        }
+        let after = std.sync.Shared.with_mutex(board, |mut v| v.clone())
+        let sentinel = false
+        let cancel_seen = false
+        for i in 0..after.len() {
+            if after[i] == 9001u64 { sentinel = true }
+            if after[i] == 9002u64 { cancel_seen = true }
+        }
+        assert sentinel && cancel_seen
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+
+
+fn at_poll_shell(_s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.MAIN, "Work OS", WIN_W, WIN_H)
+    sh.at("poll_once", 0u64, .Poll)
+}
+
+test "headless Runner delivers an at(..., 0) timer through the update callback" {
+    provide { ui.WindowHost, std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        let list: Vec<Session> = []
+        let board = std.sync.Shared.new_mutex(Board { sessions: list })
+        let snap: Vec<Session> = [Session { agent: .Claude, project: 0u64, id: "u1", title: "Timer", says: "hi", thinks: "", attention: false, busy: false }]
+        board_publish(board, snap)
+        let s = sample_state()
+        let r = ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x)
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        let turns = 0u64
+        let running = true
+        while running && turns < 6u64 {
+            running = r.next(mut s, at_poll_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+            if s.sessions.len() == 1u64 { r.request_quit() }
+            turns = turns + 1u64
+        }
+        assert s.sessions.len() == 1u64 && s.sessions[0].title == "Timer"
+        assert !r.next(mut s, at_poll_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+
+test "opencode JSON bodies start with a brace even for dash drafts" {
+    let pb = prompt_body("-rf")
+    assert std.text.starts_with(pb, "{")
+    assert std.text.contains(pb, "\"-rf\"")
+    let fb = form_body("branch", "-rf")
+    assert std.text.starts_with(fb, "{")
+    assert std.text.contains(fb, "\"-rf\"")
+    let mb = permission_body("-once")
+    assert std.text.starts_with(mb, "{")
+    assert std.text.contains(mb, "\"-once\"")
+    let args = opencode_prompt_args("ses_1", "-rf")
+    assert args.len() == 5u64 && args[3] == "-d" && std.text.starts_with(args[4], "{")
+    let fa = opencode_form_args(FormTarget { session: "ses_1", form: "frm_1", key: "k" }, "-x")
+    assert std.text.starts_with(fa[4], "{")
+    let pa = opencode_permission_args("ses_1", "per_1", "-x")
+    assert std.text.starts_with(pa[4], "{")
+}
+
+test "claude background refuses dash drafts and dash session ids" {
+    assert claude_bg_args(true, "uuid-1", "-rf") is .None
+    assert claude_bg_args(true, "-uuid", "hi") is .None
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Fs.make_dir_all("/home/tester")?
+        std.sys.write_text("/home/tester/.claude.json", "{\"projects\":{\"/p/alpha\":{\"hasTrustDialogAccepted\":true}}}")?
+        let s = focused_state(Session { agent: .Claude, project: 0u64, id: "bg1", title: "Bg", says: "hi", thinks: "", attention: true, busy: false, resume_id: "uuid-bg", background: true, cwd: "/p/alpha" })
+        s.draft = "-rf"
+        s.draft_for = focus_key(s)
+        let c = ui.Cmds.new<Msg>()
+        on_run(mut s, .Send, mut c)
+        assert s.status == "draft may not start with -"
+        assert s.draft == "-rf"
+        let bad = focused_state(Session { agent: .Claude, project: 0u64, id: "bg2", title: "Bad", says: "hi", thinks: "", attention: true, busy: false, resume_id: "-uuid", background: true, cwd: "/p/alpha" })
+        bad.draft = "hello"
+        bad.draft_for = focus_key(bad)
+        let c2 = ui.Cmds.new<Msg>()
+        on_run(mut bad, .Send, mut c2)
+        assert bad.status == "could not send: bad session id"
+    }
+}
+
+test "a draft belongs to its focused session and is never moved to another" {
+    let s = sample_state()
+    let first: Vec<Session> = [
+        Session { agent: .Opencode, project: 0u64, id: "ses_a", title: "A", says: "", thinks: "", attention: false, busy: false },
+        Session { agent: .Claude, project: 1u64, id: "cl_b", title: "B", says: "", thinks: "", attention: true, busy: false }
+    ]
+    s.sessions = first
+    let c1 = ui.Cmds.new<Msg>()
+    let _ = on_test(mut s, .Char { ch: 104u32 }, move c1)
+    let c2 = ui.Cmds.new<Msg>()
+    let _ = on_test(mut s, .Char { ch: 105u32 }, move c2)
+    assert s.draft == "hi"
+    assert s.draft_for == session_key(s.sessions[0])
+    let c3 = ui.Cmds.new<Msg>()
+    let _ = on_test(mut s, .Select { index: 0u64 }, move c3)
+    assert s.draft == "hi" && s.draft_for == session_key(s.sessions[0])
+    s.status = "sent to A"
+    let moved: Vec<Session> = [
+        Session { agent: .Claude, project: 0u64, id: "cl_b", title: "B", says: "", thinks: "", attention: true, busy: false },
+        Session { agent: .Opencode, project: 1u64, id: "ses_a", title: "A", says: "", thinks: "", attention: false, busy: false }
+    ]
+    s.sessions = moved
+    sync_draft(mut s)
+    assert s.draft == "hi" && s.status == DRAFT_ORPHAN
+    assert s.draft_for == "oc_ses_a"
+    s.draft = "hello"
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let c4 = ui.Cmds.new<Msg>()
+        on_run(mut s, .Send, mut c4)
+    }
+    assert s.status == "draft is for another session"
+    assert s.draft == "hello"
+}
+
+test "untrusted text is capped and multibyte boundaries never split" {
+    let huge = std.text.repeat("a", 100_000u64)
+    let out = one_line_truncate(huge, 40u64)
+    assert std.text.len(out) == 43u64
+    assert std.text.starts_with(out, "aaaaaaaaaa")
+    let many = std.text.repeat("é", 5000u64)
+    let mout = one_line_truncate(many, 40u64)
+    assert std.text.len(mout) == 43u64
+    assert std.text.ends_with(mout, "...")
+    let emoji = std.text.repeat("😀", 500u64)
+    let eout = one_line_truncate(emoji, 41u64)
+    assert std.text.len(eout) == 43u64
+    assert safe_prefix("ééé", 5u64) == "éé"
+    assert safe_prefix("😀x", 3u64) == ""
+    assert safe_prefix("😀x", 4u64) == "😀"
+    let md = std.text.repeat("[x](http://y) ", 2000u64)
+    assert std.text.len(clean_markdown(md)) == 4000u64
+    assert display_name(std.text.repeat("é", 100u64)) == std.text.concat(std.text.repeat("é", 11u64), "…")
+    assert std.text.len(display_name(std.text.repeat("😀", 50u64))) == 23u64
+}
+
+test "Escape releases reply focus so root shortcuts work again" {
+    let p = Probe { app: session_two_state() }
+    let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
+    w.input_with(mut p, ui.Input.Focus { id: reply_id() }, probe_draw, probe_on)
+    w.input_with(mut p, ui.Input.Key { key: ui.KeyIn.Char { ch: 120u32 }, mods: ui.Mods {} }, probe_draw, probe_on)
+    assert p.app.draft == "x"
+    w.input_with(mut p, ui.Input.Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, probe_draw, probe_on)
+    assert p.app.draft == "" && p.app.status == ""
+    p.last = Option.None
+    w.input_with(mut p, ui.Input.Key { key: ui.KeyIn.Char { ch: 113u32 }, mods: ui.Mods {} }, probe_draw, probe_on)
+    match p.last {
+        .Some(msg) => assert msg is .Quit
+        .None => assert false
+    }
+    w.input_with(mut p, ui.Input.Key { key: ui.KeyIn.Char { ch: 116u32 }, mods: ui.Mods {} }, probe_draw, probe_on)
+    assert !p.app.dark
+}
+
+test "pending form without a key stays a form and reports the missing field" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_form0", title: "Former", says: "q", thinks: "", attention: true, busy: false, form_id: "frm_1", form_key: "" })
+        s.draft = "yes"
+        s.draft_for = focus_key(s)
+        let c = ui.Cmds.new<Msg>()
+        on_run(mut s, .Send, mut c)
+        assert s.status == "form has no answer field"
+        assert s.draft == "yes"
+    }
+}
+
+test "pending_info takes form fields from one entry and status mentions both" {
+    let no_forms: Vec<Pending> = []
+    let no_perms: Vec<Pending> = []
+    let forms: Vec<Pending> = [
+        Pending { session: "ses_x", text: "first", id: "frm_1", key: "" },
+        Pending { session: "ses_x", text: "second", id: "frm_2", key: "k2" }
+    ]
+    let perms: Vec<Pending> = [
+        Pending { session: "ses_x", text: "perm one", id: "per_1", key: "" },
+        Pending { session: "ses_x", text: "perm two", id: "per_2", key: "" }
+    ]
+    let fonly = pending_info(no_perms, forms, "ses_x")
+    assert fonly.attention && fonly.form_id == "frm_1" && fonly.form_key == "" && fonly.text == "first"
+    let ponly = pending_info(perms, no_forms, "ses_x")
+    assert ponly.attention && ponly.perm_id == "per_1" && ponly.text == "perm one"
+    let both = pending_info(perms, forms, "ses_x")
+    assert both.form_id == "frm_1" && both.form_key == "" && both.perm_id == "per_1"
+    let s = focused_state(Session { agent: .Opencode, project: 0u64, id: "ses_x", title: "X", says: "q", thinks: "", attention: true, busy: false, form_id: "frm_1", form_key: "k", perm_id: "per_1" })
+    let status = footer_status(s, 0u64)
+    assert std.text.contains(status, "form")
+    assert std.text.contains(status, "allow")
+    assert std.text.contains(status, "reject")
+}
+
+test "claude resume id falls back to job state sessionId" {
+    let state_json = "{\"sessionId\":\"u-9\",\"detail\":\"hi\"}"
+    assert parse_claude_session_id(state_json) == "u-9"
+    assert parse_claude_session_id("{\"session_id\":\"u-8\"}") == "u-8"
+    assert parse_claude_session_id("not json").is_empty()
+    assert claude_resume_id("", state_json) == "u-9"
+    assert claude_resume_id("u-1", state_json) == "u-1"
+    assert claude_resume_id("", "not json").is_empty()
+    let rows = parse_claude_agents("[{\"id\":\"a1\",\"cwd\":\"/p\",\"kind\":\"background\",\"state\":\"blocked\"}]")
+    assert rows.len() == 1u64 && rows[0].uuid.is_empty()
+}
+
+test "append_char rejects invalid unicode scalars" {
+    assert append_char("a", 0xD800u32) == "a"
+    assert append_char("a", 0xDFFFu32) == "a"
+    assert append_char("a", 0x110000u32) == "a"
+    assert append_char("a", 0x1F600u32) != "a"
+    let st = sample_state()
+    let c1 = ui.Cmds.new<Msg>()
+    let _ = on_test(mut st, .Char { ch: 0xD800u32 }, move c1)
+    let c2 = ui.Cmds.new<Msg>()
+    let _ = on_test(mut st, .Char { ch: 0x110000u32 }, move c2)
+    assert st.draft.is_empty()
+}
+
+test "Runner keeps one poll timer across turns and Quit ends the loop" {
+    provide { ui.WindowHost, std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        let list: Vec<Session> = []
+        let board = std.sync.Shared.new_mutex(Board { sessions: list })
+        let s = sample_state()
+        let r = ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x)
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        assert r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert r.sh.everies.len() == 1u64
+        assert r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert r.sh.everies.len() == 1u64
+        assert r.send(mut s, ui.app.MAIN, .Poll, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert r.sh.everies.len() == 1u64
+        assert r.send(mut s, ui.app.MAIN, .Quit, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        assert !r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "app_shell declares the computed window size for 3, 7, 9 and 10 projects" {
+    for n in [3u64, 7u64, 9u64, 10u64] {
+        let (w, h) = window_size(n)
+        let sh = ui.app.Shell.new<ui.app.Main, Msg>()
+        app_shell(projects_state(n), mut sh)
+        assert sh.items.len() == 1u64
+        assert sh.items[0].spec == ui.app.WindowSpec.standard(w, h)
+    }
+}
+
+test "three projects fit the computed window and the last tile is clickable" {
+    check_grid(3u64)
+}
+
+test "typing caps the draft at DRAFT_MAX bytes" {
+    let s = sample_state()
+    for i in 0..250u64 {
+        let c = ui.Cmds.new<Msg>()
+        let _ = on_test(mut s, .Char { ch: 97u32 }, move c)
+    }
+    assert std.text.len(s.draft) == DRAFT_MAX
+    assert std.text.len(s.draft) <= 200u64
+}
+
+
+test "needs_messages fetches calm sessions for the worker and focused project for tests" {
+    assert needs_messages(false, Option.None, 0u64)
+    assert needs_messages(false, Option.None, 2u64)
+    assert needs_messages(true, Option.Some(1u64), 0u64)
+    assert needs_messages(false, Option.Some(2u64), 2u64)
+    assert !needs_messages(false, Option.Some(1u64), 0u64)
+    assert !needs_messages(false, Option.Some(1u64), 2u64)
+}
+
+test "focus change clears an Enter session status" {
+    let s = session_two_state()
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let cmds = ui.Cmds.new<Msg>()
+        on_run(mut s, .Open, mut cmds)
+    }
+    assert s.status == "could not open editor in /p/alpha"
+    let moved: Vec<Session> = [
+        Session { agent: .Opencode, project: 0u64, id: "ses_other", title: "Other", says: "", thinks: "", attention: false, busy: false }
+    ]
+    s.sessions = moved
+    sync_draft(mut s)
+    assert s.status == "" && s.draft == ""
+    assert s.draft_for == session_key(s.sessions[0])
+}
+

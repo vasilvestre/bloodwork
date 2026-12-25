@@ -1,0 +1,88 @@
+namespace app
+
+fn apart(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+}
+
+fn plate_rect(scene: ui.Scene<Msg>, i: u64) -> ui.Rect {
+    let .Some(r) = ui.Scene.rect_of(scene, ui.key("root").child("tiles").child("plate_$i").child("plate")) else { assert false; return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    r
+}
+
+/// `per` working agents on each of `count` projects with awkward names.
+fn busy_office(count: u64, per: u64) -> State {
+    let s = projects_state(count)
+    let names: [str; 4] = ["WWWWWWWWWWWWWWWWWWWWWWWWWWWW", "générateur-énergétique-été", "ha-home-energy-report", "x"]
+    for i in 0..count {
+        s.projects[i].name = names[i % 4u64].clone()
+        for k in 0..per {
+            s.sessions.push(Session { agent: .Claude, project: i, id: "s${i}_$k", title: "", says: "", thinks: "", attention: false, busy: true })
+        }
+    }
+    s
+}
+
+test "plates stay in the window, apart from each other and off seated agents" {
+    for count in [1u64, 3u64, 4u64, 6u64, 7u64, 12u64, 20u64] {
+        for per in [0u64, 1u64, 4u64, 8u64] {
+            let s = busy_office(count, per)
+            let scene = hud_scene(s)
+            let (w, h) = window_size(count)
+            for i in 0..count {
+                let plate = plate_rect(scene, i)
+                assert inside(plate, ui.Rect { x: 0.0, y: 0.0, w, h: h - ROOT_PAD - FOOTER_H })
+                for j in 0..i { assert apart(plate, plate_rect(scene, j)) }
+                for k in 0..(if per > SEATS { SEATS } else { per }) {
+                    let .Some(body) = ui.Scene.rect_of(scene, npc_body(.Claude, "s${i}_$k")) else { assert false; return }
+                    assert apart(plate, body)
+                }
+            }
+        }
+    }
+}
+
+test "the window fits a small laptop and the scene fits the window" {
+    for count in 1..31u64 {
+        let (w, h) = window_size(count)
+        assert w <= WIN_MAX_W && h <= WIN_MAX_H
+        let fit = fit_scene(count, w, h)
+        let (sw, sh) = scene_size(count)
+        assert fit.dx + sw * fit.k <= w - 2.0 * ROOT_PAD + 0.01
+        assert sh * fit.k + GAP + FOOTER_H <= h - 2.0 * ROOT_PAD + 0.01
+        if count <= 9u64 { assert fit.k == 1.0 && fit.dx == 0.0 }
+    }
+    // A larger window brings a crowded office back to full size.
+    assert fit_scene(20u64, 1920.0, 1000.0).k == 1.0
+}
+
+test "lounge furniture makes room for the queue" {
+    for count in [1u64, 7u64, 12u64] {
+        let r = room(count)
+        for waiting in 0..41u64 {
+            let props: Vec<Placed> = []
+            furnish(mut props, r, count, waiting)
+            for q in props {
+                if q.u < COLS.to_f32() * CELL { continue }
+                for a in 0..waiting {
+                    let (u, v) = queue_uv(r, a)
+                    let du = u - q.u
+                    let dv = v - q.v
+                    assert du * du + dv * dv > 200.0
+                }
+            }
+        }
+    }
+}
+
+test "the last tile of a scaled office is clickable" {
+    let s = projects_state(20u64)
+    let scene = hud_scene(s)
+    let .Some(r) = ui.Scene.rect_of(scene, ui.key("root").child("tiles").index(19u64).child("tile")) else { assert false; return }
+    assert r.w < TILE_W
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    scene.input_with(mut s, .Move { x, y }, draw_ui, on_test)
+    scene.input_with(mut s, .Down { x, y }, draw_ui, on_test)
+    scene.input_with(mut s, .Up { x, y }, draw_ui, on_test)
+    assert s.selected == 19u64
+}

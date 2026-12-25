@@ -1,0 +1,286 @@
+namespace app
+
+// The office: an isometric cutaway room built as one triangle mesh.
+// World axes: `u` runs down-right along the right wall, `v` runs down-left along the left wall, `z` is up.
+
+const CELL: f32 = 116.0
+const LOUNGE_W: f32 = 110.0
+const WALL_H: f32 = 84.0
+const SLAB_H: f32 = 8.0
+const SIGN_W: f32 = 30.0
+const SEATS: u64 = 4
+const SPOTS: u64 = 8
+const QUEUE_COLS: u64 = 4
+const QUEUE_STEP: f32 = 22.0
+const DISC: [(f32, f32); 12] = [
+    (1.0, 0.0), (0.866, 0.5), (0.5, 0.866), (0.0, 1.0), (-0.5, 0.866), (-0.866, 0.5),
+    (-1.0, 0.0), (-0.866, -0.5), (-0.5, -0.866), (0.0, -1.0), (0.5, -0.866), (0.866, -0.5)
+]
+
+/// Floor extents, and where the back corner of the room lands on screen.
+@derive(Copy)
+struct Room {
+    u: f32
+    v: f32
+    ox: f32
+    oy: f32
+}
+
+fn room(count: u64) -> Room {
+    let rows = (count + COLS - 1u64) / COLS
+    // The waiting corner needs two rows of depth even when one row of desks is enough.
+    let rows = if rows < 2u64 { 2u64 } else { rows }
+    let v = rows.to_f32() * CELL
+    Room { u: COLS.to_f32() * CELL + LOUNGE_W, v, ox: v + SIGN_W, oy: WALL_H + 6.0 }
+}
+
+fn scene_size(count: u64) -> (f32, f32) {
+    let r = room(count)
+    (r.ox + r.u, r.oy + (r.u + r.v) * 0.5 + SLAB_H)
+}
+
+fn project_uv(r: Room, u: f32, v: f32, z: f32) -> (f32, f32) {
+    (r.ox + u - v, r.oy + (u + v) * 0.5 - z)
+}
+
+fn cell_uv(index: u64) -> (f32, f32) {
+    ((index % COLS).to_f32() * CELL, (index / COLS).to_f32() * CELL)
+}
+
+fn desk_uv(project: u64, seat: u64) -> (f32, f32) {
+    let (u, v) = cell_uv(project)
+    (u + 8.0 + (seat / 2u64).to_f32() * 46.0, v + 8.0 + (seat % 2u64).to_f32() * 46.0)
+}
+
+/// Where a session stands or sits: four seats, then four standing spots at the edges, clear of desks and name plate.
+fn spot_uv(project: u64, slot: u64) -> (f32, f32) {
+    // ponytail: spots repeat after 8 sessions on one project; grow the cell if that ever happens.
+    let spot = slot % SPOTS
+    if spot < SEATS {
+        let (u, v) = desk_uv(project, spot)
+        return (u + 20.0, v + 28.0)
+    }
+    let (u, v) = cell_uv(project)
+    let edges: [(f32, f32); 4] = [(32.0, 102.0), (104.0, 24.0), (16.0, 106.0), (111.0, 10.0)]
+    let (du, dv) = edges[spot - SEATS]
+    (u + du, v + dv)
+}
+
+/// How many rows of waiting agents fit on the lounge rug.
+fn queue_rows(r: Room) -> u64 {
+    ((r.v - 80.0) / QUEUE_STEP).to_u64()
+}
+
+/// Waiting agents fill the lounge rug in order, four per row.
+fn queue_uv(r: Room, pos: u64) -> (f32, f32) {
+    // ponytail: the queue wraps onto itself once the rug is full (24 people in the smallest room).
+    let row = (pos / QUEUE_COLS) % queue_rows(r)
+    let u = COLS.to_f32() * CELL + 24.0 + (pos % QUEUE_COLS).to_f32() * QUEUE_STEP
+    (u, 66.0 + row.to_f32() * QUEUE_STEP)
+}
+
+fn hex(rgb: u32) -> ui.Color {
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+fn shade(c: ui.Color, amount: f32) -> ui.Color {
+    ui.Color.mix_srgb(c, hex(0x0B0D16u32), amount)
+}
+
+fn tint(c: ui.Color, amount: f32) -> ui.Color {
+    ui.Color.mix_srgb(c, hex(0xFFFFFFu32), amount)
+}
+
+struct Pen {
+    r: Room
+    out: Vec<ui.engine.TriInst>
+}
+
+fn Pen.at(p: Pen, u: f32, v: f32, z: f32) -> (f32, f32) {
+    project_uv(p.r, u, v, z)
+}
+
+fn Pen.quad(mut p: Pen, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), ink: ui.Color) {
+    p.out.push(ui.engine.tri_solid(a.0, a.1, b.0, b.1, c.0, c.1, ink, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_CA))
+    p.out.push(ui.engine.tri_solid(a.0, a.1, c.0, c.1, d.0, d.1, ink, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB))
+}
+
+/// Screen-space rectangle.
+fn Pen.rect(mut p: Pen, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    p.quad((x, y), (x + w, y), (x + w, y + h), (x, y + h), ink)
+}
+
+/// Screen-space ellipse.
+fn Pen.disc(mut p: Pen, x: f32, y: f32, rx: f32, ry: f32, ink: ui.Color) {
+    for i in 1..11u64 {
+        let a = DISC[0]
+        let b = DISC[i]
+        let c = DISC[i + 1u64]
+        let flags = if i == 1u64 { ui.engine.TRI_SHARP_CA } else if i == 10u64 { ui.engine.TRI_SHARP_AB } else { ui.engine.TRI_SHARP_CA | ui.engine.TRI_SHARP_AB }
+        p.out.push(ui.engine.tri_solid(x + a.0 * rx, y + a.1 * ry, x + b.0 * rx, y + b.1 * ry, x + c.0 * rx, y + c.1 * ry, ink, 1.0, ui.engine.NO_CLIP, flags))
+    }
+}
+
+/// Horizontal patch at height `z`.
+fn Pen.flat(mut p: Pen, u: f32, v: f32, w: f32, d: f32, z: f32, ink: ui.Color) {
+    p.quad(p.at(u, v, z), p.at(u + w, v, z), p.at(u + w, v + d, z), p.at(u, v + d, z), ink)
+}
+
+/// Upright patch facing down-left, on the plane `v`.
+fn Pen.face_v(mut p: Pen, u: f32, v: f32, w: f32, z: f32, h: f32, ink: ui.Color) {
+    p.quad(p.at(u, v, z + h), p.at(u + w, v, z + h), p.at(u + w, v, z), p.at(u, v, z), ink)
+}
+
+/// Upright patch facing down-right, on the plane `u`.
+fn Pen.face_u(mut p: Pen, u: f32, v: f32, d: f32, z: f32, h: f32, ink: ui.Color) {
+    p.quad(p.at(u, v + d, z + h), p.at(u, v, z + h), p.at(u, v, z), p.at(u, v + d, z), ink)
+}
+
+/// Box with a lit top and two shaded visible sides.
+fn Pen.block(mut p: Pen, u: f32, v: f32, w: f32, d: f32, z: f32, h: f32, ink: ui.Color) {
+    p.face_v(u, v + d, w, z, h, shade(ink, 0.16))
+    p.face_u(u + w, v, d, z, h, shade(ink, 0.36))
+    p.flat(u, v, w, d, z + h, ink)
+}
+
+@derive(Copy, Eq)
+enum Prop {
+    Desk { project: u64, seat: u64 }
+    Agent { index: u64 }
+    /// The chair of someone still walking to it.
+    Seat
+    You
+    Plant
+    Kitchen
+    Item { item: Item }
+}
+
+@derive(Copy)
+struct Placed {
+    prop: Prop
+    u: f32
+    v: f32
+}
+
+/// The session sitting in `seat` of `project`, if it is at its desk.
+fn seated_in(s: State, project: u64, seat: u64) -> Option<u64> {
+    for i in 0..s.sessions.len() {
+        if s.sessions[i].project == project && !s.sessions[i].attention && slot_index(s.sessions, i) == seat {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+/// The spot a session is heading to right now.
+fn agent_target(s: State, index: u64) -> (f32, f32) {
+    if s.sessions[index].attention {
+        return queue_uv(room(s.projects.len()), attention_slot(s.sessions, index))
+    }
+    spot_uv(s.sessions[index].project, slot_index(s.sessions, index))
+}
+
+fn takes_seat(s: State, index: u64) -> bool {
+    !s.sessions[index].attention && slot_index(s.sessions, index) % SPOTS < SEATS
+}
+
+fn you_target(sel: u64) -> (f32, f32) {
+    let (u, v) = cell_uv(sel)
+    (u + 97.0, v + 37.0)
+}
+
+/// Builds the whole office. `you` and `agents` are the animated floor positions.
+fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> Vec<ui.engine.TriInst> {
+    let r = room(s.projects.len())
+    let p = Pen { r, out: [] }
+    paint_shell(mut p, s.dark)
+    paint_walls(mut p, s.dark)
+    paint_floor(mut p, s, sel)
+
+    let props: Vec<Placed> = []
+    for i in 0..s.projects.len() {
+        let staff = count_on_project(s.sessions, i)
+        let desks = if staff == 0u64 { 1u64 } else if staff > SEATS { SEATS } else { staff }
+        for seat in 0..desks {
+            let (u, v) = desk_uv(i, seat)
+            props.push(Placed { prop: .Desk { project: i, seat }, u: u + 20.0, v: v + 9.0 })
+        }
+    }
+    for i in 0..agents.len() {
+        let (u, v) = agents[i]
+        props.push(Placed { prop: .Agent { index: i }, u, v })
+        let to = agent_target(s, i)
+        let (moving, _) = stride((u, v), to)
+        if moving && takes_seat(s, i) { props.push(Placed { prop: .Seat, u: to.0, v: to.1 }) }
+    }
+    props.push(Placed { prop: .You, u: you.0, v: you.1 })
+    props.push(Placed { prop: .Kitchen, u: COLS.to_f32() * CELL + 50.0, v: 10.0 })
+    furnish(mut props, r, s.projects.len(), head_counts(s.sessions).2)
+    props.push(Placed { prop: .Plant, u: r.u - 100.0, v: r.v - 12.0 })
+    // Painter's order: farther from the camera first.
+    props.sort_by_key({ q => ((q.u + q.v) * 16.0).to_u64() })
+
+    for q in props {
+        match q.prop {
+            .Desk { project, seat } => {
+                let sitter = seated_in(s, project, seat)
+                let busy = false
+                let glow = hex(0x7CB7FFu32)
+                if sitter is .Some(i) {
+                    busy = s.sessions[i].busy
+                    glow = agent_color(s.sessions[i].agent, s.dark)
+                } else {
+                    let (cu, cv) = spot_uv(project, seat)
+                    paint_desk(mut p, q.u - 20.0, q.v - 9.0, seat, false, glow, s.tick)
+                    paint_chair_seat(mut p, cu, cv)
+                    paint_chair_back(mut p, cu, cv)
+                    continue
+                }
+                paint_desk(mut p, q.u - 20.0, q.v - 9.0, seat, busy, glow, s.tick)
+            }
+            .Agent { index } => {
+                let look = agent_look(s.sessions[index].agent, s.sessions[index].id)
+                let to = agent_target(s, index)
+                let (moving, swing) = stride((q.u, q.v), to)
+                let attention = s.sessions[index].attention
+                let busy = s.sessions[index].busy
+                let seated = !moving && takes_seat(s, index)
+                if seated {
+                    paint_chair_seat(mut p, q.u, q.v)
+                    paint_sitter(mut p, q.u, q.v, look, busy, s.tick)
+                    paint_chair_back(mut p, q.u, q.v)
+                } else {
+                    let act: Act = if moving { .Stand } else if attention { .Wave } else if busy { .Laptop } else { .Doze }
+                    let face: (f32, f32) = if moving { heading((q.u, q.v), to) } else if attention || index % 2u64 == 0u64 { (0.0, 1.0) } else { (1.0, 0.0) }
+                    paint_stander(mut p, q.u, q.v, look, face, swing, act, s.tick + index)
+                }
+                if attention {
+                    paint_alert(mut p, q.u, q.v, s.tick + index)
+                } else if !busy && !moving {
+                    let (x, y) = p.at(q.u, q.v, 0.0)
+                    let ink = if s.dark { hex(0xF4F1EAu32) } else { hex(0x34406Bu32) }
+                    let left = if seated { x - 6.0 } else { x - 13.0 }
+                    paint_zed(mut p, left, y - 47.0, 1.0, ink)
+                    if s.tick % 2u64 == 0u64 { paint_zed(mut p, left - 8.0, y - 57.0, 1.3, ink) }
+                }
+            }
+            .Seat => {
+                paint_chair_seat(mut p, q.u, q.v)
+                paint_chair_back(mut p, q.u, q.v)
+            }
+            .You => {
+                let to = you_target(sel)
+                let (moving, swing) = stride(you, to)
+                let accent = palette(s.dark).accent
+                let (x, y) = p.at(q.u, q.v, 0.0)
+                p.disc(x, y, 13.0, 6.5, accent)
+                paint_stander(mut p, q.u, q.v, you_look(accent), if moving { heading(you, to) } else { (0.0, 1.0) }, swing, .Clipboard, s.tick)
+            }
+            .Plant => paint_plant(mut p, q.u, q.v)
+            .Kitchen => paint_kitchen(mut p)
+            .Item { item } => paint_item(mut p, item, q.u, q.v)
+        }
+    }
+    paint_sign(mut p)
+    p.out
+}

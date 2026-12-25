@@ -1,0 +1,65 @@
+namespace app
+
+fn staffed(count: u64, attention: bool) -> State {
+    let s = projects_state(7u64)
+    for i in 0..count {
+        s.sessions.push(Session { agent: .Claude, project: 0u64, id: "s$i", title: "", says: "", thinks: "", attention, busy: true })
+    }
+    s
+}
+
+test "eight sessions on one project get distinct spots inside their cell" {
+    for a in 0..8u64 {
+        let (au, av) = spot_uv(4u64, a)
+        let (cu, cv) = cell_uv(4u64)
+        assert au > cu && au < cu + CELL && av > cv && av < cv + CELL
+        for b in 0..a {
+            let (bu, bv) = spot_uv(4u64, b)
+            assert au != bu || av != bv
+        }
+    }
+}
+
+test "twenty waiting agents stand apart inside the smallest lounge" {
+    let r = room(1u64)
+    for a in 0..20u64 {
+        let (au, av) = queue_uv(r, a)
+        assert au > COLS.to_f32() * CELL && au < r.u && av > 0.0 && av < r.v
+        for b in 0..a {
+            let (bu, bv) = queue_uv(r, b)
+            let du = au - bu
+            let dv = av - bv
+            assert du * du + dv * dv >= QUEUE_STEP * QUEUE_STEP
+        }
+    }
+}
+
+test "queue order counts only waiting sessions" {
+    let s = staffed(3u64, true)
+    s.sessions[1].attention = false
+    assert attention_slot(s.sessions, 0u64) == 0u64
+    assert attention_slot(s.sessions, 2u64) == 1u64
+}
+
+test "every mesh vertex stays inside the scene in both themes" {
+    for dark in [true, false] {
+        let s = staffed(6u64, false)
+        s.dark = dark
+        let agents: Vec<(f32, f32)> = []
+        for i in 0..s.sessions.len() { agents.push(agent_target(s, i)) }
+        let mesh = office_mesh(s, 0u64, you_target(0u64), agents)
+        let (w, h) = scene_size(7u64)
+        assert mesh.len() > 500u64
+        for tri in mesh {
+            for pt in [tri.a, tri.b, tri.c] {
+                let q = std.simd.f32x2.to_array(pt)
+                assert q[0] >= 0.0 - ROOT_PAD && q[0] <= w + ROOT_PAD
+                assert q[1] >= 0.0 - ROOT_PAD && q[1] <= h + ROOT_PAD
+            }
+        }
+    }
+}
+
+test "agent colours differ" {
+    assert agent_color(.Opencode, true) != agent_color(.Claude, true)
+}
