@@ -38,7 +38,13 @@ Work OS asks the `opencode` and `claude` commands which sessions exist. Neither 
 
 A session sits at the project whose folder it was started in, or the closest one above. Sessions outside your projects are not shown.
 
-Click the reply box, type, and press `Enter` to answer:
+### Discussions
+
+Click an agent in its office, or its panel at the bottom, on the map too, to read your discussion with it: its last messages, and, while it works, what it thinks and does. In an office, `Enter` opens it as well. Meanwhile the arrows leave the office alone. `Tab` and `Space` go on to another agent's discussion, and `Esc` closes it.
+
+### Replies
+
+Click the reply box, type, and press `Enter` to answer. Opening a discussion puts you in that box when the agent can be answered from here:
 
 - **opencode**: sends a prompt, or answers the question it is asking.
 - **Claude Code**: only background sessions can be answered from here, in a folder Claude Code already trusts. For the others, reply in their terminal.
@@ -57,14 +63,16 @@ On the map and in an office:
 | `,` or `o` | the map, or back into the office |
 | `Space` | next agent waiting for you, in any office |
 | `Tab` | next agent of the same project |
-| `Enter` | on the map, walk in; in an office, open the project in `$EDITOR` (or `code`); or send the reply you typed |
+| `Enter` | on the map, walk in; in an office, read the discussion with the agent, or open the project at an empty desk; or send the reply you typed |
+| click an agent, or the panel below | read the discussion with it |
+| `e` | in an office or a discussion, open the project in `$EDITOR` (or `code`) |
 | `y` / `n` | allow once / reject an opencode permission |
 | `f` / `h` | fire the selected project / former staff |
 | `w` / `m` | worlds / music |
 | `t` | dark or light |
 | `u` | what changed, and restart on the update |
 | `r` | show the latest news now rather than within 2 seconds |
-| `Esc` | drop the reply you were typing, or go back to the map, then to the settings |
+| `Esc` | drop the reply you were typing, close the discussion, go back to the map, then to the settings: one at a time |
 | `q` | quit |
 
 While a reply is unsent, arrows and page changes wait: send it, or press `Esc`. Clicking another project drops it. In the reply box, letters are text and not shortcuts.
@@ -215,7 +223,7 @@ No Vulkan driver works. `vulkaninfo --summary` should list a device. Install the
 
 ### `editor not found`
 
-`Enter` starts `$EDITOR`, or `code` when it is not set. Set it to a program that is in your `PATH`, with flags if you like:
+`e` starts `$EDITOR`, or `code` when it is not set. So does `Enter` at an empty desk. Set it to a program that is in your `PATH`, with flags if you like:
 
 ```sh
 export EDITOR="code --new-window"

@@ -249,6 +249,58 @@ fn parse_claude_state(text: str) -> str {
     node_str(doc.root(), "detail")
 }
 
+/// The last thing Claude wrote in these transcript lines, "" when they hold none.
+fn last_claude_text(tail: str) -> str {
+    let lines = std.text.lines(tail)
+    let i = lines.len()
+    while i > 0u64 {
+        i = i - 1u64
+        // Cheap test first: most lines are large tool results.
+        if !std.text.contains(lines[i], "\"type\":\"text\"") { continue }
+        // The first line is usually cut, and does not parse.
+        let parsed = try { Option.Some(std.json.Doc.parse(lines[i])?) } catch { std.json.Bad { .. } => .None }
+        let .Some(doc) = parsed else { continue }
+        let root = doc.root()
+        if node_str(root, "type") != "assistant" { continue }
+        let .Some(msg) = root.get("message") else { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if !content.is_array() { continue }
+        let says = ""
+        for j in 0..content.len() {
+            let .Some(part) = content.at(j) else { continue }
+            if node_str(part, "type") == "text" { says = std.text.trim(node_str(part, "text")) }
+        }
+        if !says.is_empty() { return says }
+    }
+    ""
+}
+
+/// The closing question when there is one, since that is what a reply answers, else the whole text.
+fn reply_part(text: str) -> str {
+    if !std.text.ends_with(text, "?") { return text.clone() }
+    let lines = std.text.lines(text)
+    lines[lines.len() - 1u64].clone()
+}
+
+/// The last `max` bytes of a file, "" when it is absent or unreadable.
+fn read_tail(path: str, max: u64) -> str needs { std.sys.Fs } {
+    let bytes = try {
+        let size = std.sys.Fs.stat(path)?.len
+        let n = if size < max { size } else { max }
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        Option.Some(std.sys.Fs.read_exact_at(fd, size - n, n)?)
+    } catch { std.sys.IoError { .. } => .None }
+    let .Some(got) = bytes else { return "" }
+    std.text.from_utf8_lossy(got)
+}
+
+/// Transcripts reach tens of megabytes, so only their end is read, further back when tools filled it.
+fn claude_says(path: str) -> str needs { std.sys.Fs } {
+    let near = last_claude_text(read_tail(path, 65_536u64))
+    reply_part(if near.is_empty() { last_claude_text(read_tail(path, 1_048_576u64)) } else { near })
+}
+
 fn parse_claude_session_id(text: str) -> str {
     let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
     let .Some(doc) = parsed else { return "" }
@@ -528,7 +580,13 @@ fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> ne
             if row.kind == "background" && !state_text.is_empty() {
                 says_raw = parse_claude_state(state_text)
             }
-            if says_raw.is_empty() { says_raw = row.waiting.clone() }
+        }
+        let log = "$home/.claude/projects/${claude_slug(row.cwd)}/${row.uuid}.jsonl"
+        if says_raw.is_empty() {
+            says_raw = if row.uuid.is_empty() { "" } else { claude_says(log) }
+            if attention && !row.waiting.is_empty() {
+                says_raw = if says_raw.is_empty() { row.waiting.clone() } else { "${row.waiting}: $says_raw" }
+            }
         }
         let resume_id = claude_resume_id(resume, state_text)
         let title = if row.name.is_empty() { row.id.clone() } else { row.name.clone() }
@@ -544,7 +602,7 @@ fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> ne
             resume_id,
             background: row.kind == "background",
             cwd: row.cwd.clone(),
-            seen: if attention || busy || row.uuid.is_empty() { 0 } else { changed_at("$home/.claude/projects/${claude_slug(row.cwd)}/${row.uuid}.jsonl") }
+            seen: if attention || busy || row.uuid.is_empty() { 0 } else { changed_at(log) }
         })
     }
     Option.Some(out)
@@ -686,6 +744,7 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
         .None => {}
     }
     sync_draft(mut s)
+    sync_talk(mut s)
     // Last, so that the refresh does not wipe its status.
     if result is .Some(why) { settle(mut s, why) }
 }

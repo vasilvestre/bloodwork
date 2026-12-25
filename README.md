@@ -32,7 +32,7 @@ blood run app.main
 
 ## First steps
 
-The first launch asks which folders hold your projects. After that, click a desk to go there and answer its agent, and click it again, or press `Enter`, to walk into its office. `Space` goes to the next agent waiting for you. `Esc` steps back out to the map, then opens the settings.
+The first launch asks which folders hold your projects. After that, click a desk to go there and answer its agent, and click it again, or press `Enter`, to walk into its office. There, `Enter` or a click on an agent opens your discussion with it. `Space` goes to the next agent waiting for you. `Esc` steps back out to the map, then opens the settings.
 
 `w` changes the costumes and the furniture, and a text file is enough to [make your own world](docs/guide.md#your-own-world).
 

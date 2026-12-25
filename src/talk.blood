@@ -1,0 +1,558 @@
+namespace app
+
+/// One message of a discussion, ready to show.
+@derive(Eq)
+pub struct Say {
+    pub mine: bool
+    pub text: str
+    /// Not said: what the agent thinks or does since its last message.
+    pub live: bool = false
+}
+
+/// Whose discussion the window wants to read.
+@derive(Eq)
+struct TalkAsk {
+    key: str
+    agent: Agent
+    /// opencode session id, or the claude one its transcript is named after.
+    id: str
+    cwd: str
+}
+
+const TALK_MAX: u64 = 40
+// Pasted pictures sit in the transcript, so a few messages can take megabytes.
+const TALK_TAIL: u64 = 8_388_608
+const SAY_MAX: u64 = 3000
+const THOUGHT_MAX: u64 = 400
+const TOOL_MAX: u64 = 120
+const TALK_CHECK_NS: u64 = 100_000_000
+/// Checks between two looks at the same discussion.
+const TALK_ROUNDS: u64 = 15
+const TALK_W: f32 = 860.0
+const TALK_PAD: f32 = 14.0
+const TALK_HEAD: f32 = 104.0
+const BUBBLE_PAD: f32 = 12.0
+/// How far a bubble reaches above its first line and below its last.
+const BUBBLE_EDGE: f32 = 6.0
+const LINE_H: f32 = 19.0
+
+/// The discussion covers the office. Over an office or the map. It closes when its session leaves the front.
+fn talking(s: State) -> bool {
+    footer_open(s) && !s.talk.is_empty() && s.talk == focus_key(s)
+}
+
+fn open_talk(mut s: State) {
+    let key = focus_key(s)
+    s.chosen = key.clone()
+    s.talk = key
+    s.talk_back = 0
+}
+
+fn sync_talk(mut s: State) {
+    if !talking(s) { s.talk = "" }
+}
+
+/// Only opencode and background claude sessions take a reply from outside their terminal.
+fn can_reply(sess: Session) -> bool {
+    sess.agent is .Opencode || sess.background
+}
+
+fn talk_ask(s: State) -> Option<TalkAsk> {
+    if !talking(s) { return Option.None }
+    let .Some(fi) = focus_index(s) else { return Option.None }
+    let sess = s.sessions[fi].clone()
+    let id = if sess.agent is .Claude { sess.resume_id.clone() } else { sess.id.clone() }
+    Option.Some(TalkAsk { key: s.talk.clone(), agent: sess.agent, id, cwd: sess.cwd.clone() })
+}
+
+/// What the tools add to the user's side is not something the user said.
+fn typed_by_user(text: str) -> bool {
+    !(text.is_empty() || text.starts_with("<") || text.starts_with("[Request interrupted") || text.starts_with("[Image: source"))
+}
+
+/// The user's text without the reminders the harness puts before it.
+fn after_reminders(text: str) -> str {
+    let out = text.trim()
+    let close = "</system-reminder>"
+    while out.starts_with("<system-reminder>") {
+        let n = std.text.len(out)
+        match std.text.find_sub_in(out, 0u64, n, close) {
+            .Some(at) => { out = out[at + std.text.len(close)..n].trim() }
+            .None => return ""
+        }
+    }
+    // A session started by another gets the context first and its actual task after.
+    if out.starts_with("Background (from the session that started this one)") {
+        let n = std.text.len(out)
+        if std.text.find_sub_in(out, 0u64, n, "\nTask:") is .Some(at) { out = out[at + 6u64..n].trim() }
+    }
+    out
+}
+
+/// Plain text that keeps its line breaks, without the markdown signs. Titles keep one "# ".
+fn chat_text(text: str) -> str {
+    let out: Vec<str> = []
+    let blank = true
+    for line in std.text.lines(safe_prefix(text, SAY_MAX)) {
+        if line.trim().starts_with("```") { continue }
+        let plain = clean_markdown(line).replace("**", "")
+        let whole = line.trim()
+        let title = plain.starts_with("#") || whole.starts_with("**") && whole.ends_with("**") && std.text.len(whole) < 80u64
+        while plain.starts_with("#") { plain = plain[1..std.text.len(plain)].clone() }
+        if title { plain = std.text.concat("# ", plain.trim()) }
+        let empty = plain.trim().is_empty()
+        if empty && blank { continue }
+        blank = empty
+        out.push(if empty { "" } else { plain })
+    }
+    if std.text.len(text) > SAY_MAX { out.push("…") }
+    std.text.join(out, "\n").trim()
+}
+
+/// The text parts of a message, whether it is a plain string or a list.
+fn content_text(content: std.json.DocNode, mine: bool) -> str {
+    if content.as_str() is .Some(text) { return if mine { after_reminders(text) } else { text.clone() } }
+    if !content.is_array() { return "" }
+    let parts: Vec<str> = []
+    for i in 0..content.len() {
+        let .Some(part) = content.at(i) else { continue }
+        if node_str(part, "type") != "text" { continue }
+        let text = node_str(part, "text")
+        if !mine {
+            parts.push(text)
+        } else if typed_by_user(after_reminders(text)) {
+            parts.push(after_reminders(text))
+        }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+fn push_say(mut out: Vec<Say>, mine: bool, text: str) {
+    if mine && !typed_by_user(text.trim()) { return }
+    let shown = chat_text(text)
+    if !shown.is_empty() { out.push(Say { mine, text: shown }) }
+}
+
+/// A transcript line that is not part of the discussion itself.
+fn is_aside(root: std.json.DocNode) -> bool {
+    for flag in ["isMeta", "isSidechain", "isCompactSummary"] {
+        if root.get(flag) is .Some(node) {
+            if node.as_bool() ?? false { return true }
+        }
+    }
+    false
+}
+
+/// The last messages of a claude transcript, oldest first.
+fn claude_talk(tail: str) -> Vec<Say> {
+    let lines = std.text.lines(tail)
+    let back: Vec<Say> = []
+    let i = lines.len()
+    while i > 0u64 && back.len() < TALK_MAX {
+        i = i - 1u64
+        let mine = std.text.contains(lines[i], "\"type\":\"user\"") && !std.text.contains(lines[i], "\"tool_result\"")
+        if !mine && !std.text.contains(lines[i], "\"type\":\"text\"") { continue }
+        let parsed = try { Option.Some(std.json.Doc.parse(lines[i])?) } catch { std.json.Bad { .. } => .None }
+        let .Some(doc) = parsed else { continue }
+        let root = doc.root()
+        let kind = node_str(root, "type")
+        if kind != "user" && kind != "assistant" { continue }
+        if is_aside(root) { continue }
+        let .Some(msg) = root.get("message") else { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        push_say(mut back, kind == "user", content_text(content, kind == "user"))
+    }
+    let out: Vec<Say> = []
+    let k = back.len()
+    while k > 0u64 {
+        k = k - 1u64
+        out.push(back[k].clone())
+    }
+    out
+}
+
+/// The last messages of an opencode session, oldest first.
+fn opencode_talk(text: str) -> Vec<Say> {
+    let out: Vec<Say> = []
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return out }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return out }
+    if !data.is_array() { return out }
+    let n = data.len()
+    for i in n.saturating_sub(TALK_MAX)..n {
+        let .Some(msg) = data.at(i) else { continue }
+        let kind = node_str(msg, "type")
+        if kind != "user" && kind != "assistant" { continue }
+        let said = node_str(msg, "text")
+        if msg.get("content") is .Some(content) {
+            if said.is_empty() { said = content_text(content, kind == "user") }
+        }
+        push_say(mut out, kind == "user", said)
+    }
+    out
+}
+
+/// A tool call in a few words: what the agent says it is for, else what it is on.
+fn tool_text(part: std.json.DocNode) -> str {
+    let name = node_str(part, "name")
+    // opencode keeps the input under the state of the call.
+    let holder = part.get("state") ?? part
+    let .Some(input) = holder.get("input") else { return name }
+    if !input.is_object() { return name }
+    for key in ["description", "file_path", "filePath", "path", "pattern", "command", "query"] {
+        let what = node_str(input, key)
+        if !what.is_empty() { return one_line_truncate("$name: $what", TOOL_MAX) }
+    }
+    name
+}
+
+/// Reads a message from its end for the last thought and the tool called after it. Returns whether the search is over.
+fn look_back(content: std.json.DocNode, mut thought: str, mut tool: str) -> bool {
+    if !content.is_array() { return false }
+    let i = content.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let .Some(part) = content.at(i) else { continue }
+        let kind = node_str(part, "type")
+        if kind == "text" && !node_str(part, "text").trim().is_empty() { return true }
+        if kind == "thinking" || kind == "reasoning" {
+            // Often empty: claude does not always write its thoughts down.
+            thought = one_line_truncate(node_str(part, if kind == "thinking" { "thinking" } else { "text" }), THOUGHT_MAX)
+            if !thought.is_empty() { return true }
+        } else if (kind == "tool_use" || kind == "tool") && tool.is_empty() {
+            tool = tool_text(part)
+        }
+    }
+    false
+}
+
+fn doing_text(thought: str, tool: str) -> str {
+    if thought.is_empty() || tool.is_empty() { "$thought$tool" } else { "$thought\n$tool" }
+}
+
+/// What claude thinks and does since the last message of its transcript, "" when it does not say.
+fn claude_doing(tail: str) -> str {
+    let lines = std.text.lines(tail)
+    let thought = ""
+    let tool = ""
+    let i = lines.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let user = std.text.contains(lines[i], "\"type\":\"user\"") && !std.text.contains(lines[i], "\"tool_result\"")
+        if !user && !std.text.contains(lines[i], "\"type\":\"assistant\"") { continue }
+        let parsed = try { Option.Some(std.json.Doc.parse(lines[i])?) } catch { std.json.Bad { .. } => .None }
+        let .Some(doc) = parsed else { continue }
+        let root = doc.root()
+        let kind = node_str(root, "type")
+        if is_aside(root) || kind != "user" && kind != "assistant" { continue }
+        if kind == "user" { break }
+        let .Some(msg) = root.get("message") else { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if look_back(content, mut thought, mut tool) { break }
+    }
+    doing_text(thought, tool)
+}
+
+/// The same for an opencode session.
+fn opencode_doing(text: str) -> str {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return "" }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return "" }
+    if !data.is_array() { return "" }
+    let thought = ""
+    let tool = ""
+    let i = data.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let .Some(msg) = data.at(i) else { continue }
+        let kind = node_str(msg, "type")
+        if kind == "user" { break }
+        if kind != "assistant" { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if look_back(content, mut thought, mut tool) { break }
+    }
+    doing_text(thought, tool)
+}
+
+fn and_doing(says: Vec<Say>, doing: str) -> Vec<Say> {
+    let out = says.clone()
+    if !doing.is_empty() { out.push(Say { mine: false, text: doing.clone(), live: true }) }
+    out
+}
+
+/// What to show: a working agent gets a last bubble that ends with moving dots, any other one none.
+fn talk_shown(log: Vec<Say>, busy: bool) -> Vec<Say> {
+    let out: Vec<Say> = []
+    let doing = ""
+    for say in log {
+        if say.live { doing = "${say.text}\n" } else { out.push(say.clone()) }
+    }
+    if busy { out.push(Say { mine: false, text: "$doing...", live: true }) }
+    out
+}
+
+/// `None` when it could not be read, so that what is on screen stays.
+fn read_talk(ask: TalkAsk, home: str) -> Option<Vec<Say>> needs { std.sys.Process, std.sys.Fs } {
+    if ask.agent is .Claude {
+        let tail = read_tail(talk_path(ask, home), TALK_TAIL)
+        return if tail.is_empty() { Option.None } else { Option.Some(and_doing(claude_talk(tail), claude_doing(tail))) }
+    }
+    let .Some(raw) = run_capture("opencode", ["api", "GET", "/api/session/${ask.id}/message"], CMD_TIMEOUT_NS) else { return Option.None }
+    if reply_ok(raw) { Option.Some(and_doing(opencode_talk(raw), opencode_doing(raw))) } else { Option.None }
+}
+
+/// Size of a claude transcript, 0 when there is none, as for opencode.
+fn talk_size(ask: TalkAsk, home: str) -> u64 needs { std.sys.Fs } {
+    if ask.agent is .Opencode { return 0u64 }
+    try { std.sys.Fs.stat(talk_path(ask, home))?.len } catch { std.sys.IoError { .. } => 0u64 }
+}
+
+fn talk_path(ask: TalkAsk, home: str) -> str {
+    "$home/.claude/projects/${claude_slug(ask.cwd)}/${ask.id}.jsonl"
+}
+
+/// Reads the open discussion, apart from the window, which must not wait for a large file.
+fn talk_worker(move board: Shared<Mutex<Board>>, home: str) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    scope {
+        let done = false
+        let last: Option<TalkAsk> = Option.None
+        let round = 0u64
+        let size = 0u64
+        while !done {
+            let ask = std.sync.Shared.with_mutex(board, |mut b| b.talk_ask.clone())
+            round = if ask == last { round + 1u64 } else { 0u64 }
+            if ask is .Some(a) {
+                let now = if round % TALK_ROUNDS == 0u64 { talk_size(a, home) } else { size }
+                if round == 0u64 || round % TALK_ROUNDS == 0u64 && (now == 0u64 || now != size) {
+                    size = now
+                    let got = read_talk(a, home)
+                    std.sync.Shared.with_mutex(board, |mut b| {
+                        // An unreadable discussion says so instead of loading for ever.
+                        if got is .Some(says) { b.talk = says.clone() } else if b.talk_for != a.key { b.talk = [] }
+                        b.talk_for = a.key.clone()
+                    })
+                }
+            }
+            last = ask
+            done = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), TALK_CHECK_NS)
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}
+
+/// Exchanges with `talk_worker`: what to read against what it read.
+fn talk_swap(mut s: State, board: Shared<Mutex<Board>>) {
+    let ask = talk_ask(s)
+    let got = std.sync.Shared.with_mutex(board, |mut b| {
+        b.talk_ask = ask.clone()
+        if ask is .Some(a) {
+            if a.key == b.talk_for { return Option.Some(b.talk.clone()) }
+        }
+        Option.None
+    })
+    if got is .Some(says) {
+        s.talk_log = says.clone()
+        s.talk_for = s.talk.clone()
+    }
+}
+
+/// One line on screen. The lines of a message make its bubble, `w` points wide.
+@derive(Eq)
+struct TalkLine {
+    text: str = ""
+    mine: bool = false
+    title: bool = false
+    live: bool = false
+    /// Between two bubbles.
+    gap: bool = false
+    first: bool = false
+    last: bool = false
+    w: f32 = 0.0
+}
+
+/// Breaks one paragraph into lines of at most `width` points.
+fn wrap_line(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    let line_w: f32 = 0.0
+    let space = v.measure_text("a a", font) - v.measure_text("aa", font)
+    for part in std.text.split(text, " ") {
+        let word = part.clone()
+        let w = v.measure_text(word, font)
+        // A path or an address wider than the panel is cut where it must be.
+        while w > width {
+            if !line.is_empty() {
+                out.push(line.clone())
+                line = ""
+                line_w = 0.0
+            }
+            let n = std.text.len(word)
+            let cut = std.text.floor_char_boundary(word, (n.to_f32() * width / w * 0.9).to_u64())
+            if cut == 0u64 { break }
+            out.push(word[0..cut].clone())
+            word = word[cut..n].clone()
+            w = v.measure_text(word, font)
+        }
+        if line.is_empty() {
+            line = word
+            line_w = w
+        } else if line_w + space + w <= width {
+            line = "$line $word"
+            line_w = line_w + space + w
+        } else {
+            out.push(line.clone())
+            line = word
+            line_w = w
+        }
+    }
+    out.push(line)
+    out
+}
+
+/// The last lines of the discussion, at least `want` of them when there are, newest first.
+fn talk_lines(says: Vec<Say>, mut v: ui.View<Msg>, width: f32, want: u64) -> Vec<TalkLine> {
+    let out: Vec<TalkLine> = []
+    let i = says.len()
+    while i > 0u64 && out.len() < want {
+        i = i - 1u64
+        let mine = says[i].mine
+        let block: Vec<TalkLine> = []
+        let w: f32 = 0.0
+        for para in std.text.lines(says[i].text) {
+            let title = para.starts_with("# ")
+            let font = ui.Font { face: if title { ui.FACE_BOLD } else { ui.Font.body().face }, ..ui.Font.body() }
+            let text = if title { para[2..std.text.len(para)].clone() } else { para.clone() }
+            for line in wrap_line(mut v, text, font, width) {
+                let line_w = v.measure_text(line, font)
+                if line_w > w { w = line_w }
+                block.push(TalkLine { text: line.clone(), mine, title, live: says[i].live })
+            }
+        }
+        // More room when the speaker changes than between two messages in a row.
+        if !out.is_empty() {
+            out.push(TalkLine { gap: true })
+            if says[i + 1u64].mine != mine { out.push(TalkLine { gap: true }) }
+        }
+        let n = block.len()
+        let k = n
+        while k > 0u64 {
+            k = k - 1u64
+            out.push(TalkLine { first: k == 0u64, last: k + 1u64 == n, w: w + 2.0 * BUBBLE_PAD, ..block[k].clone() })
+        }
+    }
+    out
+}
+
+/// What the user last asked, kept in sight because a long answer pushes it off the screen.
+fn last_asked(says: Vec<Say>) -> str {
+    let i = says.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if says[i].mine { return says[i].text.clone() }
+    }
+    ""
+}
+
+fn clamp_back(to: i64, most: i64) -> i64 {
+    if to < 0 { 0 } else if to > most { most } else { to }
+}
+
+/// The part of a bubble on screen, from its first visible line. What is cut runs past the clip.
+fn paint_bubble(mut v: ui.View<Msg>, line: TalkLine, x: f32, count: u64, ends: bool, fill: ui.Color, edge: ui.Color) {
+    let above = if line.first { BUBBLE_EDGE } else { 2.0 * LINE_H }
+    let below = if ends { BUBBLE_EDGE } else { 2.0 * LINE_H }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: -above, w: line.w, h: count.to_f32() * LINE_H + above + below }, fill, radius: 8.0, border_w: 2.0, border_color: edge })
+}
+
+/// The discussion with agent `fi`: bubbles over the darkened office, the user's on the right.
+fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let sess = s.sessions[fi].clone()
+    let color = agent_color(sess.agent, s.dark)
+    let accent = palette(s.dark).accent
+    let pw = if w < TALK_W { w } else { TALK_W }
+    let inner = pw - 2.0 * TALK_PAD
+    let font = ui.Font.body()
+    let small = ui.Font { scale: 0.88, ..ui.Font.body() }
+    let bold = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let rows = ((h - TALK_HEAD - GAP - 2.0 * BUBBLE_EDGE) / LINE_H).to_u64()
+    let back = (s.talk_back / LINE_H.to_i64()).to_u64()
+    // One more screen than shown, so that the next step up knows whether it can go.
+    let working = sess.busy && !sess.attention && s.talk_for == s.talk
+    let lines = talk_lines(talk_shown(s.talk_log, working), mut v, pw * 0.74 - 2.0 * BUBBLE_PAD, back + 2u64 * rows)
+    let most = lines.len().saturating_sub(rows).to_i64() * LINE_H.to_i64()
+    let back = if back > lines.len().saturating_sub(rows) { lines.len().saturating_sub(rows) } else { back }
+    let at = back.to_i64() * LINE_H.to_i64()
+    // Kept in points, or a slow trackpad would never add up to a line.
+    let s_back = clamp_back(s.talk_back, most)
+    let page = rows.saturating_sub(2u64).to_i64() * LINE_H.to_i64()
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true, pad: ui.Insets { left: TALK_PAD, top: 8.0, right: TALK_PAD, bottom: 8.0 } })
+    let ink = v.style(ui.Style { color: .Some(look.text), font })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let faint = v.style(ui.Style { color: .Some(look.quiet), font })
+    let strong = v.style(ui.Style { color: .Some(look.text), font: bold })
+    let you_ink = hex(0x20222Du32)
+    let mine_ink = v.style(ui.Style { color: .Some(you_ink), font })
+    let mine_strong = v.style(ui.Style { color: .Some(you_ink), font: bold })
+    let pale = v.style(ui.Style { color: .Some(hex(0xF4F1EAu32)), font })
+    let bare = v.style(ui.Style {})
+    let clip = v.style(ui.Style { clip_children: true })
+    let name = if sess.agent is .Claude { "claude" } else { "opencode" }
+    v.col("talk_dim", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, style: bare }) { mut v =>
+        // Past its own box, to the edges of the window. The footer comes after and stays bright.
+        v.paint_rect(ui.PaintRect { at: ui.Rect { x: -ROOT_PAD, y: -ROOT_PAD, w: w + 2.0 * ROOT_PAD, h: h + FOOTER_H + GAP + 2.0 * ROOT_PAD }, fill: ui.Color.from_rgb(0x0B0D16u32, 0.72) })
+        v.on_click(.CloseTalk)
+        v.col("talk", ui.Box { w: .Fixed(pw), h: .Fixed(h), gap: GAP, style: bare }) { mut v =>
+            v.col("head", ui.Box { h: .Fixed(TALK_HEAD), gap: 2.0, style: panel }) { mut v =>
+                v.text("title", fit_text(mut v, sess.title, bold, inner), strong)
+                let doing = if sess.attention { "waiting for you" } else if sess.busy { "working" } else { "idle" }
+                let help = if at > 0 { "End: latest" } else { "wheel or arrows: older" }
+                v.text("about", fit_text(mut v, "$name in ${s.projects[sess.project].name}, $doing  |  $help  |  Esc closes", small, inner), quiet)
+                let asked = last_asked(s.talk_log)
+                if !asked.is_empty() {
+                    v.text("asked", fit_text(mut v, one_line_truncate("You asked: ${asked.replace("# ", "")}", SAY_MAX), font, inner * SPEECH_LINES), ink)
+                }
+            }
+            v.col("log", ui.Box { h: .Fixed(rows.to_f32() * LINE_H + 2.0 * BUBBLE_EDGE), justify: .End, pad: ui.Insets { left: 0.0, top: BUBBLE_EDGE, right: 0.0, bottom: BUBBLE_EDGE }, style: clip }) { mut v =>
+                if lines.is_empty() {
+                    v.text("none", if s.talk_for == s.talk { "Nothing said yet, or its history could not be read." } else { "Reading the discussion..." }, pale)
+                }
+                let first = if lines.len() < back + rows { lines.len() } else { back + rows }
+                for k in 0..first - back {
+                    let i = first - 1u64 - k
+                    let line = lines[i].clone()
+                    let x = if line.mine { pw - line.w } else { 0.0 }
+                    v.row_ix(k, ui.Box { h: .Fixed(LINE_H), align: .Center, pad: ui.Insets { left: x + BUBBLE_PAD, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        if !line.gap && (k == 0u64 || line.first) {
+                            let end = i
+                            while end > back && !lines[end].last { end = end - 1u64 }
+                            let fill = if line.mine { tint(accent, 0.45) } else { look.bg }
+                            paint_bubble(mut v, line, x, i - end + 1u64, lines[end].last, fill, if line.mine { accent } else { color })
+                        }
+                        let style = if line.mine { if line.title { mine_strong } else { mine_ink } } else if line.live { faint } else if line.title { strong } else { ink }
+                        // The last line of a live bubble is its three dots.
+                        let text = if line.live && line.last { line.text[0..1u64 + s.tick % 3u64].clone() } else { line.text.clone() }
+                        if !text.is_empty() { v.text("text", text, style) }
+                    }
+                }
+            }
+        }
+        v.on_input({ move e =>
+            match e.kind {
+                // A notch of a plain wheel is worth three lines.
+                .Wheel { dy, precise, .. } => .Send(.Scroll { to: clamp_back(s_back - (if precise { dy } else { dy * 3.0 }).to_i64(), most) })
+                // Or the click would reach the dimmed office behind and close the discussion.
+                .Down { .. } => .Take
+                _ => .Pass
+            }
+        })
+    }
+    let step = 3 * LINE_H.to_i64()
+    v.key(ui.KeyIn.Up, ui.Mods {}, .Scroll { to: clamp_back(at + step, most) })
+    v.key(ui.KeyIn.Down, ui.Mods {}, .Scroll { to: clamp_back(at - step, most) })
+    v.key(ui.KeyIn.PageUp, ui.Mods {}, .Scroll { to: clamp_back(at + page, most) })
+    v.key(ui.KeyIn.PageDown, ui.Mods {}, .Scroll { to: clamp_back(at - page, most) })
+    v.key(ui.KeyIn.End, ui.Mods {}, .Scroll { to: 0 })
+}

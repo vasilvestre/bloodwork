@@ -236,3 +236,20 @@ test "a failed discovery keeps the previous sessions and an empty list clears th
     assert reply_ok("[]") && reply_ok("{\"data\":{}}")
     assert !reply_ok("") && !reply_ok("{\"error\":\"x\"}") && !reply_ok("{\"data\":[")
 }
+
+test "the footer gets the last thing Claude wrote, however far back" {
+    provide { std.sys.MemFs } {
+        let said = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Two bugs found.\\n\\nFix both?\"}]}}\n"
+        let tool = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"${std.text.repeat("x", 100_000u64)}\"}]}}\n"
+        let old = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Old\"}]}}\n"
+        std.sys.write_text("/log", "$old$said$tool")?
+        assert claude_says("/log") == "Fix both?"
+        // Cut in the middle of a line, and nothing else to show.
+        assert last_claude_text(read_tail("/log", 50u64)) == ""
+        assert claude_says("/missing") == ""
+        // What the user typed is not what Claude said.
+        let mine = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Yes\"}]}}"
+        assert last_claude_text("$old$mine") == "Old"
+        assert reply_part("Done.\nAll pass.") == "Done.\nAll pass."
+    }
+}

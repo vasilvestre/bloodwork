@@ -10,6 +10,7 @@ Work OS is one Blood package, one namespace (`app`) and one window. [PLAN.md](..
 | `projects.blood` | reads the `projects` file, or searches the chosen folders |
 | `staff.blood` | finds repositories, groups them into offices, decides who has a desk, and moves you between offices |
 | `sessions.blood` | asks opencode and Claude Code for their sessions; the discovery and sending workers; reading and writing the board |
+| `talk.blood` | the discussion with an agent: reading it, its worker, and the chat bubbles |
 | `reply.blood` | the draft, replies and permission answers |
 | `settings.blood` | the settings and folders pages, and their files |
 | `view.blood` | `draw_ui`: the page to draw, the footer, the counters, and every key |
@@ -41,23 +42,25 @@ Two timers send messages: `poll` every 2 seconds, and `tick` every 450 ms, which
 
 ## Workers and the board
 
-Agent commands can take a second each, so the window never waits for them. `main` forks four workers, and they share one `Board` behind a mutex:
+Agent commands can take a second each, so the window never waits for them. `main` forks five workers, and they share one `Board` behind a mutex:
 
 | Worker | Reads from the board | Writes to the board |
 |---|---|---|
 | `discover_worker` | | sessions, projects with their last activity, the time |
 | `send_worker` | the reply or answer to send, whether the window is closing | why it failed, or nothing |
 | `music_worker` | the world whose music should play | |
+| `talk_worker` | the discussion that is open | its last messages, and what the agent is doing |
 | `update_worker` | | the version that is downloaded and ready |
 
 - `discover_worker` asks the agents, publishes, then waits 2 seconds, or 5 when nothing changed. Every 12 rounds, or as soon as the `root` file changes, it searches the disk again.
 - `send_worker` looks for something to send every 30 ms. Only one reply or answer is on its way at a time.
+- `talk_worker` looks for a newly opened discussion every 100 ms, and reads the open one again every 1.5 seconds. It skips a Claude Code transcript whose size did not change, and reads only its last 8 MB.
 - `update_worker` runs `update.sh fetch` every 6 hours, 10 minutes after a failure, or as soon as the channel changes. It does nothing in a copy built from source.
 - `board_read` uses `try_with_mutex`: if a worker holds the board, the window keeps what it has and tries again on the next message.
 - When an agent command fails, its previous sessions stay. A failure is not the same as nobody there.
 - The numbers in `Session.project` refer to a given roster, so a new roster is published together with its sessions.
 
-When the window closes, discovery, music and updates are cancelled. The sender is not: it first sends what is left.
+When the window closes, discovery, music, discussions and updates are cancelled. The sender is not: it first sends what is left.
 
 ## How a frame is drawn
 
