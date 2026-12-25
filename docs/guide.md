@@ -53,6 +53,8 @@ Click the reply box, type, and press `Enter` to answer. Opening a discussion put
 - **opencode**: sends a prompt, or answers the question it is asking.
 - **Claude Code**: writes into the session, wherever it is open: a terminal, the Claude app or the background. Both places show the same conversation. Claude is told that the message comes from another session, so it does not count as your answer to a permission request: give that one in the session itself. This needs `socat` or `nc`. A background session that has stopped is started again, in a folder Claude Code already trusts.
 
+A message holds up to 2,000 characters. `+ file`, or `Ctrl+O` in the reply box, chooses files to go with it: their paths join your message, and the agent opens them itself. It may ask for permission when a file is outside its project. This needs `zenity`.
+
 `y` allows an opencode permission once, and only for file reads and external folders shown in full. Shell commands and edits must be allowed in the agent's own terminal, because opencode may not report all of what they do. `n` rejects any of them.
 
 ## Keys

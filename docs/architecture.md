@@ -12,6 +12,7 @@ Work OS is one Blood package, one namespace (`app`) and one window. [PLAN.md](..
 | `sessions.blood` | asks opencode and Claude Code for their sessions; the discovery and sending workers; reading and writing the board |
 | `talk.blood` | the discussion with an agent: reading it, its worker, and the chat bubbles |
 | `notify.blood` | which sessions began to wait, and the desktop notification |
+| `files.blood` | the files added to a reply: the chooser, its worker, and their paths in the draft |
 | `reply.blood` | the draft, replies and permission answers |
 | `settings.blood` | the settings and folders pages, and their files |
 | `view.blood` | `draw_ui`: the page to draw, the footer, the counters, and every key |

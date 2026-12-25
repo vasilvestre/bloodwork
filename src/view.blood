@@ -96,6 +96,7 @@ fn speech_line(sess: Session) -> str {
 
 fn reply_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
+        .Key { key: .Char { ch: 'o' }, repeat } if e.mods.ctrl => if repeat { .Take } else { .Send(.Attach) }
         // Ctrl, Alt and Super chords carry a letter too, but type nothing.
         .Key { key: .Char { .. }, .. } if e.mods.ctrl || e.mods.opt || e.mods.cmd => .Pass
         .Key { key, repeat } => {
@@ -133,7 +134,7 @@ fn footer_speech(sess: Session) -> str {
 /// Under an open discussion, what is asked, else how to answer.
 fn talk_hint(sess: Session) -> str {
     if sess.attention { return footer_speech(sess) }
-    "Type your reply on the right, Enter sends it."
+    "Type your reply on the right: Enter sends it, Ctrl+O adds a file."
 }
 
 fn footer_status(s: State, fi: u64) -> str {
@@ -378,23 +379,33 @@ fn draw_plate(s: State, mut v: ui.View<Msg>, fit: Fit, i: u64, picked: bool) {
     }
 }
 
-/// The last bytes of a draft, so the end being typed stays visible.
-fn draft_tail(draft: str) -> str {
+/// The last `most` bytes of a draft, so the end being typed stays visible.
+fn draft_tail(draft: str, most: u64) -> str {
     let n = std.text.len(draft)
-    if n <= DRAFT_TAIL { return draft.clone() }
-    let cut = n - DRAFT_TAIL
+    if n <= most { return draft.clone() }
+    let cut = n - most
     while !std.text.is_char_boundary(draft, cut) { cut = cut + 1u64 }
     std.text.concat("…", draft[cut..n].clone())
 }
 
-/// Width of the text column beside the portrait and the reply box.
-fn speech_width(panel_w: f32, reply: bool) -> f32 {
-    panel_w - 20.0 - (FOOTER_H - 20.0) - 12.0 - if reply { REPLY_W + 12.0 } else { 0.0 }
+/// A long draft gets half the panel. A request keeps its room: it must be read before the answer.
+fn reply_width(s: State, fi: u64, panel_w: f32) -> f32 {
+    if !s.sessions[fi].perm_id.is_empty() || std.text.len(s.draft) <= DRAFT_TAIL || panel_w * 0.5 < REPLY_W { REPLY_W } else { panel_w * 0.5 }
+}
+
+/// What the reply box and its file button take from the text column.
+fn reply_space(s: State, fi: u64, panel_w: f32) -> f32 {
+    reply_width(s, fi, panel_w) + 12.0 + if s.sessions[fi].perm_id.is_empty() { ATTACH_W + 12.0 } else { 0.0 }
+}
+
+/// Width of the text column beside the portrait and the `taken` room.
+fn speech_width(panel_w: f32, taken: f32) -> f32 {
+    panel_w - 20.0 - (FOOTER_H - 20.0) - 12.0 - taken
 }
 
 /// The footer draws the whole pending request, so `y` may allow it.
 fn perm_shown(s: State, mut v: ui.View<Msg>, fi: u64, panel_w: f32) -> bool {
-    s.sessions[fi].perm_full && v.measure_text(s.sessions[fi].perm_text, ui.Font.body()) <= speech_width(panel_w, true) * SPEECH_LINES
+    s.sessions[fi].perm_full && v.measure_text(s.sessions[fi].perm_text, ui.Font.body()) <= speech_width(panel_w, reply_space(s, fi, panel_w)) * SPEECH_LINES
 }
 
 const PERM_CUT: str = "too much to show: n reject | allow in its terminal"
@@ -417,7 +428,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
     let text = v.style(ui.Style { color: .Some(look.text) })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
     let strong = v.style(ui.Style { color: .Some(look.text), font: title_font })
-    let speech_w = speech_width(panel_w, focused is .Some(_))
+    let speech_w = speech_width(panel_w, if focused is .Some(fi) { reply_space(s, fi, panel_w) } else { 0.0 })
     v.row("footer", ui.Box { w: .Fixed(panel_w), h: .Fixed(FOOTER_H), gap: 12.0, style: panel }) { mut v =>
         paint_bevel(mut v, panel_w, FOOTER_H, look.lit, t.bg)
         let (person, wall) = if focused is .Some(fi) {
@@ -451,11 +462,18 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                 v.text("status", fit_text(mut v, status, small, speech_w), quiet)
             }
             let field = v.style(ui.Style { bg: .Some(if s.dark { hex(0x14151Fu32) } else { hex(0xFFFFFFu32) }), border_w: 2.0, border: .Some(if s.draft.is_empty() { look.edge } else { t.accent }), pressed_border: .Some(t.accent), corners: .Sharp, clip_children: true, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 } })
-            v.col("reply", ui.Box { w: .Fixed(REPLY_W), h: .Fixed(inner), style: field }) { mut v =>
+            let reply_w = reply_width(s, fi, panel_w)
+            if s.sessions[fi].perm_id.is_empty() {
+                v.col("attach", ui.Box { w: .Fixed(ATTACH_W), h: .Fixed(inner), justify: .Center, align: .Center, style: field }) { mut v =>
+                    v.on_click(.Attach)
+                    v.text("file", if s.picking.is_empty() { "+ file" } else { "..." }, quiet)
+                }
+            }
+            v.col("reply", ui.Box { w: .Fixed(reply_w), h: .Fixed(inner), style: field }) { mut v =>
                 if s.draft.is_empty() {
                     v.text("draft", "Reply to $kind...", quiet)
                 } else {
-                    v.text("draft", std.text.concat(draft_tail(s.draft), "_"), text)
+                    v.text("draft", std.text.concat(draft_tail(s.draft, (DRAFT_TAIL.to_f32() * reply_w / REPLY_W).to_u64()), "_"), text)
                 }
             }
             v.on_input(reply_input)
@@ -474,7 +492,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                 if s.projects[sel].seen > 0 { line = "No agent here. Last active: ${ago(s.now, s.projects[sel].seen)}. $enter, f fires it." }
                 if s.opened is .Some(name) { line = "Opened $name." }
                 v.text("speech", fit_text(mut v, line, ui.Font.body(), speech_w), text)
-                v.text("hint", if s.status.is_empty() { fit_text(mut v, office_help(s), small, speech_w) } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
+                v.text("hint", if s.status.is_empty() { fit_text(mut v, office_help(s), small, speech_w) } else { fit_text(mut v, one_line_truncate(s.status, HELP_MAX), small, speech_w) }, quiet)
             }
         }
     }
@@ -487,7 +505,7 @@ fn draw_note(s: State, mut v: ui.View<Msg>, help: str) {
     let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, color: .Some(look.text) })
     v.col("footer", ui.Box { w: .Fixed(w), h: .Fixed(FOOTER_H), justify: .Center, align: .Center, style: panel }) { mut v =>
         paint_bevel(mut v, w, FOOTER_H, look.lit, palette(s.dark).bg)
-        v.text("help", if s.status.is_empty() { help } else { one_line_truncate(s.status, DRAFT_MAX) }, panel)
+        v.text("help", if s.status.is_empty() { help } else { one_line_truncate(s.status, HELP_MAX) }, panel)
     }
 }
 

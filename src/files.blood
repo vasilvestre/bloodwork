@@ -1,0 +1,70 @@
+namespace app
+
+const DRAFT_FULL: str = "this message is full"
+const PICK_CHECK_NS: u64 = 100_000_000
+const PICK_TIMEOUT_NS: u64 = 600_000_000_000
+const PICK: str = "command -v zenity >/dev/null || { echo missing; exit 0; }; exec zenity --file-selection --multiple --separator='\n' --title='Files for the agent' --filename=\"$$1\""
+
+/// Opens the file chooser for the reply on screen.
+fn ask_files(mut s: State) {
+    let key = focus_key(s)
+    if key.is_empty() || !s.picking.is_empty() { return }
+    // The files go to whoever was shown at the click.
+    s.chosen = key.clone()
+    s.picking = key
+}
+
+/// Where the chooser starts: the session's project.
+fn pick_dir(s: State) -> str {
+    let .Some(fi) = focus_index(s) else { return "/" }
+    "${s.projects[s.sessions[fi].project].path}/"
+}
+
+/// Puts the chosen files in the draft as paths, which agents open themselves.
+fn add_files(mut s: State, paths: str) {
+    let key = s.picking.clone()
+    s.picking = ""
+    let text = ""
+    for line in paths.split("\n") {
+        if !line.starts_with("/") { continue }
+        text = "$text${if line.contains(" ") { "\"$line\"" } else { line.clone() }} "
+    }
+    if text.is_empty() {
+        if paths.trim() == "missing" { s.status = "adding files needs zenity" }
+        return
+    }
+    if focus_key(s) != key || !s.draft.is_empty() && s.draft_for != key {
+        s.status = "files not added: another agent is shown"
+        return
+    }
+    let gap = if s.draft.is_empty() || s.draft.ends_with(" ") { "" } else { " " }
+    let next = "${s.draft}$gap$text"
+    if std.text.len(next) > DRAFT_MAX {
+        s.status = DRAFT_FULL
+        return
+    }
+    if s.draft.is_empty() { s.form_moved = false }
+    s.draft_for = key
+    s.draft = next
+    s.status = ""
+}
+
+/// Shows the chooser apart from the other workers, since it stays open as long as the user likes.
+fn pick_worker(move board: Shared<Mutex<Board>>) needs { std.tasks.Tasks, std.sys.Process } {
+    scope {
+        let done = false
+        while !done {
+            let ask = std.sync.Shared.with_mutex(board, |mut b| {
+                let dir = b.pick.clone()
+                b.pick = Option.None
+                dir
+            })
+            if ask is .Some(dir) {
+                let got = run_capture("sh", ["-c", PICK, "sh", dir], PICK_TIMEOUT_NS) ?? ""
+                std.sync.Shared.with_mutex(board, |mut b| { b.picked = Option.Some(got.clone()) })
+            }
+            done = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), PICK_CHECK_NS)
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}

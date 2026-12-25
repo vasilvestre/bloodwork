@@ -1,0 +1,42 @@
+namespace app
+
+test "files chosen for a reply join its draft, and never another agent's" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "read", board)
+        window(mut s, .Attach, board)
+        assert s.picking == "oc_ses_a"
+        assert std.sync.Shared.with_mutex(board, |mut b| b.pick.clone()) is .Some(_)
+        std.sync.Shared.with_mutex(board, |mut b| {
+            b.pick = Option.None
+            b.picked = Option.Some("/a/b.png\n/a/my notes.md\n")
+        })
+        window(mut s, .Poll, board)
+        assert s.draft == "read /a/b.png \"/a/my notes.md\" " && s.picking == "" && s.draft_for == "oc_ses_a"
+        // Closed without a choice, too long, or not installed: the draft stays.
+        let before = s.draft.clone()
+        add_files(mut s, "")
+        assert s.draft == before && s.status == ""
+        s.picking = "oc_ses_a"
+        add_files(mut s, "/${std.text.repeat("a", DRAFT_MAX)}")
+        assert s.draft == before && s.status == DRAFT_FULL
+        add_files(mut s, "missing\n")
+        assert s.draft == before && s.status.contains("zenity")
+        s.picking = "oc_ses_b"
+        add_files(mut s, "/a/c.png\n")
+        assert s.draft == before && s.status.contains("not added")
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "files are asked of the real shell, one path per line" {
+    provide { std.sys.Host } {
+        // Stands in for the chooser: answers with its own arguments.
+        let fake = PICK.replace("command -v zenity", "command -v printf").replace("exec zenity", "exec printf '/x/%s\\n'")
+        let got = run_capture("sh", ["-c", fake, "sh", "/a b/$$(id)/"], CMD_TIMEOUT_NS) ?? ""
+        assert got.contains("/x/--separator=\n") && got.contains("/x/--filename=/a b/$$(id)/\n")
+        let none = run_capture("sh", ["-c", PICK.replace("command -v zenity", "command -v no-such-chooser"), "sh", "/"], CMD_TIMEOUT_NS) ?? ""
+        assert none == "missing\n"
+    }
+}
