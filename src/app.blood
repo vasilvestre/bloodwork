@@ -129,6 +129,8 @@ pub struct State {
     here: Release = Release {}
     update: Release = Release {}
     pub music: bool = false
+    /// Desktop notifications when a session starts waiting.
+    pub notify: bool = true
     pub sessions: Vec<Session> = []
     pub draft: str = ""
     pub draft_for: str = ""
@@ -244,7 +246,7 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     mark_claude(mut roster, home)
     let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
     let (own, own_problems) = load_own(home)
-    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", unstable: channel_of(home) == "unstable", here: release_here(), now: std.time.wall_ns() / 1_000_000_000 }
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", notify: notify_on(home), unstable: channel_of(home) == "unstable", here: release_here(), now: std.time.wall_ns() / 1_000_000_000 }
     wear_named(mut s, read_file(std.path.join(home, WORLD_FILE)))
     arrange(mut s, [])
     for o in s.offices {

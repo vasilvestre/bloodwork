@@ -224,11 +224,13 @@ test "a failed discovery keeps the previous sessions and an empty list clears th
     let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
     // Process.Test answers with empty output, which is not a list.
     provide { std.sys.Process.Test, std.sys.MemFs, std.tasks.PoolTasks } {
-        let got = discover_sessions(projects, Option.None, "", prev)
+        let waits = Waits {}
+        let (got, _) = discover_sessions(projects, Option.None, "", prev, mut waits)
         assert got.len() == 2u64 && got[0].id == "ses_old" && got[1].id == "cl_1"
     }
     provide { FakeAgents, std.sys.MemFs, std.tasks.PoolTasks } {
-        let got = discover_sessions(projects, Option.None, "", prev)
+        let waits = Waits {}
+        let (got, _) = discover_sessions(projects, Option.None, "", prev, mut waits)
         assert got.len() == 1u64 && got[0].id == "ses_a"
         assert got[0].perm_id == "per_1" && !got[0].perm_full
         assert got[0].perm_text == "shell: echo `id` [x](y)"

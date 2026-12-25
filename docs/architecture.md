@@ -11,6 +11,7 @@ Work OS is one Blood package, one namespace (`app`) and one window. [PLAN.md](..
 | `staff.blood` | finds repositories, groups them into offices, decides who has a desk, and moves you between offices |
 | `sessions.blood` | asks opencode and Claude Code for their sessions; the discovery and sending workers; reading and writing the board |
 | `talk.blood` | the discussion with an agent: reading it, its worker, and the chat bubbles |
+| `notify.blood` | which sessions began to wait, and the desktop notification |
 | `reply.blood` | the draft, replies and permission answers |
 | `settings.blood` | the settings and folders pages, and their files |
 | `view.blood` | `draw_ui`: the page to draw, the footer, the counters, and every key |
@@ -52,7 +53,7 @@ Agent commands can take a second each, so the window never waits for them. `main
 | `talk_worker` | the discussion that is open | its last messages, and what the agent is doing |
 | `update_worker` | | the version that is downloaded and ready |
 
-- `discover_worker` asks the agents, publishes, then waits 2 seconds, or 5 when nothing changed. Every 12 rounds, or as soon as the `root` file changes, it searches the disk again.
+- `discover_worker` asks the agents, publishes, then waits 2 seconds, or 5 when nothing changed. When a session begins to wait, it sends the desktop notification. Every 12 rounds, or as soon as the `root` file changes, it searches the disk again.
 - `send_worker` looks for something to send every 30 ms. Only one reply or answer is on its way at a time.
 - `talk_worker` looks for a newly opened discussion every 100 ms, and reads the open one again every 1.5 seconds. It skips a Claude Code transcript whose size did not change, and reads only its last 8 MB.
 - `update_worker` runs `update.sh fetch` every 6 hours, 10 minutes after a failure, or as soon as the channel changes. It does nothing in a copy built from source.
