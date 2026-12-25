@@ -107,3 +107,46 @@ test "talk opens over the map from the footer, and closing it leaves you on the 
     act(mut s, .Turn { page: .Worlds })
     assert !talking(s)
 }
+
+test "talk tells what a working agent thinks and does since its last message" {
+    let said = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"On it\"}]}}"
+    let old = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/a\"}}]}}"
+    let thought = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\",\"thinking\":\"The door sticks\"}]}}"
+    let blank = thought.replace("The door sticks", "")
+    let tool = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"x\",\"description\":\"Run tests\"}}]}}"
+    let result = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"noise\"}]}}"
+    let asked = "{\"type\":\"user\",\"message\":{\"content\":\"Next\"}}"
+    assert claude_doing("$said\n$old\n$result\n$thought\n$blank\n$tool\n$result\n") == "The door sticks\nBash: Run tests"
+    assert claude_doing("$said\n$old\n$blank\n") == "Read: /a"
+    // Neither what came before its last message nor before yours.
+    assert claude_doing("$thought\n$tool\n$said\n").is_empty() && claude_doing("$tool\n$asked\n").is_empty()
+    assert opencode_doing("{\"data\":[{\"type\":\"user\",\"text\":\"Hi\"},{\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"hm\"},{\"type\":\"tool\",\"name\":\"bash\",\"state\":{\"input\":{\"command\":\"ls\"}}}]}]}") == "hm\nbash: ls"
+    let log = and_doing([Say { mine: true, text: "Hi" }], "hm")
+    assert talk_shown(log, true) == [Say { mine: true, text: "Hi" }, Say { mine: false, text: "hm\n...", live: true }]
+    assert talk_shown(log, false) == [Say { mine: true, text: "Hi" }]
+    assert talk_shown([], true) == [Say { mine: false, text: "...", live: true }]
+}
+
+/// Width of the last line of a one-message discussion, `None` when there is none.
+fn dots_width(s: State) -> Option<f32> {
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let log = ui.key("root").child("tiles").child("talk_dim").child("talk").child("log")
+    let .Some(r) = ui.Scene.rect_of(w, log.index(3u64).child("text")) else { return Option.None }
+    Option.Some(r.w)
+}
+
+test "talk moves the dots of a working agent, and shows none for an idle one" {
+    let s = long_talk()
+    s.talk_log = [Say { mine: true, text: "Hi" }]
+    s.sessions[0].busy = true
+    act(mut s, .Talk)
+    s.talk_for = s.talk.clone()
+    let .Some(one) = dots_width(s) else { assert false; return }
+    act(mut s, .Tick)
+    let .Some(two) = dots_width(s) else { assert false; return }
+    assert two > one
+    s.sessions[0].busy = false
+    assert dots_width(s) is .None
+}

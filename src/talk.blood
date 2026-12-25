@@ -5,6 +5,8 @@ namespace app
 pub struct Say {
     pub mine: bool
     pub text: str
+    /// Not said: what the agent thinks or does since its last message.
+    pub live: bool = false
 }
 
 /// Whose discussion the window wants to read.
@@ -21,6 +23,8 @@ const TALK_MAX: u64 = 40
 // Pasted pictures sit in the transcript, so a few messages can take megabytes.
 const TALK_TAIL: u64 = 8_388_608
 const SAY_MAX: u64 = 3000
+const THOUGHT_MAX: u64 = 400
+const TOOL_MAX: u64 = 120
 const TALK_CHECK_NS: u64 = 100_000_000
 /// Checks between two looks at the same discussion.
 const TALK_ROUNDS: u64 = 15
@@ -129,6 +133,16 @@ fn push_say(mut out: Vec<Say>, mine: bool, text: str) {
     if !shown.is_empty() { out.push(Say { mine, text: shown }) }
 }
 
+/// A transcript line that is not part of the discussion itself.
+fn is_aside(root: std.json.DocNode) -> bool {
+    for flag in ["isMeta", "isSidechain", "isCompactSummary"] {
+        if root.get(flag) is .Some(node) {
+            if node.as_bool() ?? false { return true }
+        }
+    }
+    false
+}
+
 /// The last messages of a claude transcript, oldest first.
 fn claude_talk(tail: str) -> Vec<Say> {
     let lines = std.text.lines(tail)
@@ -143,13 +157,7 @@ fn claude_talk(tail: str) -> Vec<Say> {
         let root = doc.root()
         let kind = node_str(root, "type")
         if kind != "user" && kind != "assistant" { continue }
-        let aside = false
-        for flag in ["isMeta", "isSidechain", "isCompactSummary"] {
-            if root.get(flag) is .Some(node) {
-                if node.as_bool() ?? false { aside = true }
-            }
-        }
-        if aside { continue }
+        if is_aside(root) { continue }
         let .Some(msg) = root.get("message") else { continue }
         let .Some(content) = msg.get("content") else { continue }
         push_say(mut back, kind == "user", content_text(content, kind == "user"))
@@ -185,14 +193,114 @@ fn opencode_talk(text: str) -> Vec<Say> {
     out
 }
 
+/// A tool call in a few words: what the agent says it is for, else what it is on.
+fn tool_text(part: std.json.DocNode) -> str {
+    let name = node_str(part, "name")
+    // opencode keeps the input under the state of the call.
+    let holder = part.get("state") ?? part
+    let .Some(input) = holder.get("input") else { return name }
+    if !input.is_object() { return name }
+    for key in ["description", "file_path", "filePath", "path", "pattern", "command", "query"] {
+        let what = node_str(input, key)
+        if !what.is_empty() { return one_line_truncate("$name: $what", TOOL_MAX) }
+    }
+    name
+}
+
+/// Reads a message from its end for the last thought and the tool called after it. Returns whether the search is over.
+fn look_back(content: std.json.DocNode, mut thought: str, mut tool: str) -> bool {
+    if !content.is_array() { return false }
+    let i = content.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let .Some(part) = content.at(i) else { continue }
+        let kind = node_str(part, "type")
+        if kind == "text" && !node_str(part, "text").trim().is_empty() { return true }
+        if kind == "thinking" || kind == "reasoning" {
+            // Often empty: claude does not always write its thoughts down.
+            thought = one_line_truncate(node_str(part, if kind == "thinking" { "thinking" } else { "text" }), THOUGHT_MAX)
+            if !thought.is_empty() { return true }
+        } else if (kind == "tool_use" || kind == "tool") && tool.is_empty() {
+            tool = tool_text(part)
+        }
+    }
+    false
+}
+
+fn doing_text(thought: str, tool: str) -> str {
+    if thought.is_empty() || tool.is_empty() { "$thought$tool" } else { "$thought\n$tool" }
+}
+
+/// What claude thinks and does since the last message of its transcript, "" when it does not say.
+fn claude_doing(tail: str) -> str {
+    let lines = std.text.lines(tail)
+    let thought = ""
+    let tool = ""
+    let i = lines.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let user = std.text.contains(lines[i], "\"type\":\"user\"") && !std.text.contains(lines[i], "\"tool_result\"")
+        if !user && !std.text.contains(lines[i], "\"type\":\"assistant\"") { continue }
+        let parsed = try { Option.Some(std.json.Doc.parse(lines[i])?) } catch { std.json.Bad { .. } => .None }
+        let .Some(doc) = parsed else { continue }
+        let root = doc.root()
+        let kind = node_str(root, "type")
+        if is_aside(root) || kind != "user" && kind != "assistant" { continue }
+        if kind == "user" { break }
+        let .Some(msg) = root.get("message") else { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if look_back(content, mut thought, mut tool) { break }
+    }
+    doing_text(thought, tool)
+}
+
+/// The same for an opencode session.
+fn opencode_doing(text: str) -> str {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return "" }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return "" }
+    if !data.is_array() { return "" }
+    let thought = ""
+    let tool = ""
+    let i = data.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let .Some(msg) = data.at(i) else { continue }
+        let kind = node_str(msg, "type")
+        if kind == "user" { break }
+        if kind != "assistant" { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if look_back(content, mut thought, mut tool) { break }
+    }
+    doing_text(thought, tool)
+}
+
+fn and_doing(says: Vec<Say>, doing: str) -> Vec<Say> {
+    let out = says.clone()
+    if !doing.is_empty() { out.push(Say { mine: false, text: doing.clone(), live: true }) }
+    out
+}
+
+/// What to show: a working agent gets a last bubble that ends with moving dots, any other one none.
+fn talk_shown(log: Vec<Say>, busy: bool) -> Vec<Say> {
+    let out: Vec<Say> = []
+    let doing = ""
+    for say in log {
+        if say.live { doing = "${say.text}\n" } else { out.push(say.clone()) }
+    }
+    if busy { out.push(Say { mine: false, text: "$doing...", live: true }) }
+    out
+}
+
 /// `None` when it could not be read, so that what is on screen stays.
 fn read_talk(ask: TalkAsk, home: str) -> Option<Vec<Say>> needs { std.sys.Process, std.sys.Fs } {
     if ask.agent is .Claude {
         let tail = read_tail(talk_path(ask, home), TALK_TAIL)
-        return if tail.is_empty() { Option.None } else { Option.Some(claude_talk(tail)) }
+        return if tail.is_empty() { Option.None } else { Option.Some(and_doing(claude_talk(tail), claude_doing(tail))) }
     }
     let .Some(raw) = run_capture("opencode", ["api", "GET", "/api/session/${ask.id}/message"], CMD_TIMEOUT_NS) else { return Option.None }
-    if reply_ok(raw) { Option.Some(opencode_talk(raw)) } else { Option.None }
+    if reply_ok(raw) { Option.Some(and_doing(opencode_talk(raw), opencode_doing(raw))) } else { Option.None }
 }
 
 /// Size of a claude transcript, 0 when there is none, as for opencode.
@@ -256,6 +364,7 @@ struct TalkLine {
     text: str = ""
     mine: bool = false
     title: bool = false
+    live: bool = false
     /// Between two bubbles.
     gap: bool = false
     first: bool = false
@@ -318,7 +427,7 @@ fn talk_lines(says: Vec<Say>, mut v: ui.View<Msg>, width: f32, want: u64) -> Vec
             for line in wrap_line(mut v, text, font, width) {
                 let line_w = v.measure_text(line, font)
                 if line_w > w { w = line_w }
-                block.push(TalkLine { text: line.clone(), mine, title })
+                block.push(TalkLine { text: line.clone(), mine, title, live: says[i].live })
             }
         }
         // More room when the speaker changes than between two messages in a row.
@@ -371,7 +480,8 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
     let rows = ((h - TALK_HEAD - GAP - 2.0 * BUBBLE_EDGE) / LINE_H).to_u64()
     let back = (s.talk_back / LINE_H.to_i64()).to_u64()
     // One more screen than shown, so that the next step up knows whether it can go.
-    let lines = talk_lines(s.talk_log, mut v, pw * 0.74 - 2.0 * BUBBLE_PAD, back + 2u64 * rows)
+    let working = sess.busy && !sess.attention && s.talk_for == s.talk
+    let lines = talk_lines(talk_shown(s.talk_log, working), mut v, pw * 0.74 - 2.0 * BUBBLE_PAD, back + 2u64 * rows)
     let most = lines.len().saturating_sub(rows).to_i64() * LINE_H.to_i64()
     let back = if back > lines.len().saturating_sub(rows) { lines.len().saturating_sub(rows) } else { back }
     let at = back.to_i64() * LINE_H.to_i64()
@@ -381,6 +491,7 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
     let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true, pad: ui.Insets { left: TALK_PAD, top: 8.0, right: TALK_PAD, bottom: 8.0 } })
     let ink = v.style(ui.Style { color: .Some(look.text), font })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let faint = v.style(ui.Style { color: .Some(look.quiet), font })
     let strong = v.style(ui.Style { color: .Some(look.text), font: bold })
     let you_ink = hex(0x20222Du32)
     let mine_ink = v.style(ui.Style { color: .Some(you_ink), font })
@@ -420,8 +531,10 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
                             let fill = if line.mine { tint(accent, 0.45) } else { look.bg }
                             paint_bubble(mut v, line, x, i - end + 1u64, lines[end].last, fill, if line.mine { accent } else { color })
                         }
-                        let style = if line.mine { if line.title { mine_strong } else { mine_ink } } else if line.title { strong } else { ink }
-                        if !line.text.is_empty() { v.text("text", line.text, style) }
+                        let style = if line.mine { if line.title { mine_strong } else { mine_ink } } else if line.live { faint } else if line.title { strong } else { ink }
+                        // The last line of a live bubble is its three dots.
+                        let text = if line.live && line.last { line.text[0..1u64 + s.tick % 3u64].clone() } else { line.text.clone() }
+                        if !text.is_empty() { v.text("text", text, style) }
                     }
                 }
             }
