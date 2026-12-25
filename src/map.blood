@@ -195,6 +195,7 @@ fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32, live: V
         if talking(s) {
             if focus_index(s) is .Some(fi) { draw_talk(s, mut v, fi, w, h) }
         }
+        if s.search_open { draw_search(s, mut v, w, h) }
     }
 }
 
