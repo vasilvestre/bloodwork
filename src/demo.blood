@@ -7,28 +7,59 @@ struct Demo {
     surface: ui.web.Surface<Msg>
 }
 
+/// The repositories shown on https://vasilvestre.dev/projects.
+const DEMO_REPOS: [str; 7] = [
+    "not-oh-my-opencode",
+    "opencode-agents",
+    "opencode-dots",
+    "opencode-lsp",
+    "rrffmpeg",
+    "ha-home-energy-report",
+    "haos-addons",
+]
+/// The submodules of not-oh-my-opencode.
+const DEMO_BRICKS: [str; 17] = [
+    "opencode-plain-style",
+    "opencode-dream-memory",
+    "opencode-comment-checker",
+    "opencode-hashline-edit",
+    "opencode-tool-guard",
+    "opencode-todo-enforcer",
+    "opencode-provider-tuning",
+    "opencode-lsp",
+    "opencode-lsp-suggest",
+    "opencode-background-resumer",
+    "opencode-agent-presets",
+    "opencode-shell-guard",
+    "opencode-mcp-lazy",
+    "opencode-settings-ui",
+    "opencode-awf",
+    "opencode-agents",
+    "opencode-skill-scope",
+]
+
 fn demo_state() -> State {
     let now: i64 = 1766000000
     let roster: Vec<Project> = []
-    roster.push(Project { name: "work-os", path: "/home/demo/code/work-os", office: "/home/demo/code", seen: now - 60 })
-    roster.push(Project { name: "dots-pack", path: "/home/demo/code/dots-pack", office: "/home/demo/code", seen: now - 3600 })
-    roster.push(Project { name: "notes", path: "/home/demo/code/notes", office: "/home/demo/code", seen: now - 172800 })
-    roster.push(Project { name: "api-server", path: "/home/demo/lab/api-server", office: "/home/demo/lab", seen: now - 600 })
-    roster.push(Project { name: "ml-kit", path: "/home/demo/lab/ml-kit", office: "/home/demo/lab", seen: now - 7200 })
-    roster.push(Project { name: "site", path: "/home/demo/lab/site", office: "/home/demo/lab", seen: now - 259200 })
+    for name in DEMO_REPOS {
+        roster.push(Project { name: name.clone(), path: "/home/demo/projects/$name", office: "/home/demo/projects", seen: now - 600 })
+    }
+    for name in DEMO_BRICKS {
+        roster.push(Project { name: name.clone(), path: "/home/demo/not-oh-my-opencode/$name", office: "/home/demo/not-oh-my-opencode", seen: now - 600 })
+    }
 
     let crew: Vec<Session> = []
     crew.push(Session {
         agent: .Opencode
-        project: 0u64
+        project: 4u64
         id: "ses_demo_1"
-        title: "Refactor the layout engine"
-        says: "Reworked the tile geometry, tests are green."
-        thinks: "Waiting on your review of the diff."
+        title: "Send a transcode over SSH"
+        says: "The GPU worker answers. Shall I run the full test file?"
+        thinks: ""
         attention: true
-        busy: true
+        busy: false
         seen: now
-        cwd: "/home/demo/code/work-os"
+        cwd: "/home/demo/projects/rrffmpeg"
     })
     crew.push(Session {
         agent: .Claude
@@ -40,65 +71,101 @@ fn demo_state() -> State {
         attention: false
         busy: true
         background: true
+        resume_id: "resume_claude_demo_1"
         seen: now
-        resume_id: "resume_demo_1"
-        cwd: "/home/demo/code/work-os"
+        cwd: "/home/demo/projects/not-oh-my-opencode"
     })
     crew.push(Session {
         agent: .Opencode
-        project: 1u64
+        project: 2u64
         id: "ses_demo_2"
-        title: "Tune the prompt templates"
+        title: "Review a pull request"
         says: ""
         thinks: ""
         attention: false
         busy: false
-        seen: now - 30
-        cwd: "/home/demo/code/dots-pack"
+        seen: now
+        cwd: "/home/demo/projects/opencode-dots"
+    })
+    crew.push(Session {
+        agent: .Claude
+        project: 5u64
+        id: "claude_demo_2"
+        title: "Tidy the PDF export"
+        says: ""
+        thinks: "Checking the page breaks..."
+        attention: false
+        busy: true
+        background: true
+        resume_id: "resume_claude_demo_2"
+        seen: now
+        cwd: "/home/demo/projects/ha-home-energy-report"
     })
     crew.push(Session {
         agent: .Opencode
-        project: 3u64
+        project: 18u64
         id: "ses_demo_3"
-        title: "Fix the auth middleware"
-        says: "Should I add a migration for the new column?"
+        title: "Add a rule for risky commands"
+        says: ""
         thinks: ""
         attention: true
         busy: false
         perm_id: "perm_demo_1"
-        perm_text: "Allow opencode to edit src/auth.ts and run the migration?"
+        perm_text: "Allow opencode to run the test suite?"
         perm_full: true
         seen: now
-        cwd: "/home/demo/lab/api-server"
+        cwd: "/home/demo/not-oh-my-opencode/opencode-shell-guard"
     })
     crew.push(Session {
         agent: .Claude
-        project: 4u64
-        id: "claude_demo_2"
-        title: "Tune the training loop"
+        project: 14u64
+        id: "claude_demo_3"
+        title: "Speed up PHP hover"
         says: ""
-        thinks: "Profiling the epoch loop..."
+        thinks: "Profiling the hover request..."
         attention: false
         busy: true
         background: true
+        resume_id: "resume_claude_demo_3"
         seen: now
-        resume_id: "resume_demo_2"
-        cwd: "/home/demo/lab/ml-kit"
+        cwd: "/home/demo/not-oh-my-opencode/opencode-lsp"
+    })
+    crew.push(Session {
+        agent: .Opencode
+        project: 8u64
+        id: "ses_demo_4"
+        title: "Merge duplicate notes"
+        says: ""
+        thinks: "Reading the memory files..."
+        attention: false
+        busy: true
+        seen: now
+        cwd: "/home/demo/not-oh-my-opencode/opencode-dream-memory"
+    })
+    crew.push(Session {
+        agent: .Opencode
+        project: 20u64
+        id: "ses_demo_5"
+        title: "Polish the settings page"
+        says: ""
+        thinks: ""
+        attention: false
+        busy: false
+        seen: now
+        cwd: "/home/demo/not-oh-my-opencode/opencode-settings-ui"
     })
 
     let roots: Vec<str> = []
     roots.push("projects")
     let found: Vec<(str, u64)> = []
-    found.push(("projects", 4u64))
-    found.push(("code", 3u64))
-    found.push(("lab", 2u64))
-    found.push(("scratch", 1u64))
+    found.push(("projects", DEMO_REPOS.len()))
+    found.push(("not-oh-my-opencode", DEMO_BRICKS.len()))
 
     let s = State {
         projects: []
         roster
         offices: []
-        office: "/home/demo/code"
+        office: "/home/demo/projects"
         page: .Office
         selected: 0u64
         dark: true

@@ -95,6 +95,9 @@ struct Board {
     /// Waiting for `send_worker`, then what `deliver` returned for it.
     outgoing: Option<Outgoing> = Option.None
     result: Option<str> = Option.None
+    /// The folder to choose files in, "" for the clipboard, for `pick_worker`, then what was chosen.
+    pick: Option<str> = Option.None
+    picked: Option<str> = Option.None
     /// The window is gone: `send_worker` sends what is left and stops.
     closing: bool = false
     /// Downloaded and ready, empty when there is none.
@@ -103,6 +106,10 @@ struct Board {
 
 pub struct State {
     pub tick: u64 = 0
+    /// Whose reply the open file chooser is for, "" when it is closed.
+    picking: str = ""
+    /// It is the clipboard being read, not the chooser.
+    pasting: bool = false
     /// The desks of the current office.
     pub projects: Vec<Project>
     /// Every known project, and every session with its place in that list.
@@ -194,6 +201,10 @@ pub struct State {
 @derive(Copy, Eq)
 pub enum Msg {
     Tick
+    /// Chooses files for the reply.
+    Attach
+    /// Puts what was copied in the reply.
+    Paste
     Select { index: u64 }
     Move { cols: i64, rows: i64 }
     Open
@@ -266,13 +277,16 @@ const POLL_QUIET_NS: u64 = 5_000_000_000
 const CMD_TIMEOUT_NS: u64 = 1_000_000_000
 const FOOTER_H: f32 = 92.0
 const REPLY_W: f32 = 230.0
+const ATTACH_W: f32 = 52.0
 const SPEECH_INPUT_MAX: u64 = 130
 const STATUS_MAX: u64 = 62
+/// A status that has the whole width.
+const HELP_MAX: u64 = 200
 // 100 of the widest letters still fit the footer once wrapped.
 const PERM_MAX: u64 = 100
 const PERM_TICKS: u64 = 2
 const LABEL_MAX: u64 = 22
-const DRAFT_MAX: u64 = 200
+const DRAFT_MAX: u64 = 2000
 const DRAFT_TAIL: u64 = 72
 const TEXT_CAP_FACTOR: u64 = 4
 const LABEL_H: f32 = 16.0
@@ -387,7 +401,12 @@ fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Share
         board_read(mut s, board)
     } else {
         let idle = s.sending is .None
+        let asked = !s.picking.is_empty()
         on_msg(mut s, move msg, mut cmds)
+        if !asked && !s.picking.is_empty() {
+            let dir = pick_dir(s)
+            std.sync.Shared.with_mutex(board, |mut b| { b.pick = Option.Some(dir.clone()) })
+        }
         if idle && s.sending is .Some(out) {
             std.sync.Shared.with_mutex(board, |mut b| { b.outgoing = Option.Some(out.clone()) })
         }
@@ -475,6 +494,8 @@ fn update(mut s: State, move msg: Msg) {
                     }
                     s.draft = next
                     s.status = ""
+                } else if s.sending is .None {
+                    s.status = DRAFT_FULL
                 }
             }
         }
@@ -520,6 +541,8 @@ fn update(mut s: State, move msg: Msg) {
         .SearchDown => search_move(mut s, 1)
         .SearchPick => { let _ = go_hit(mut s) }
         .PinFocus => { s.chosen = focus_key(s) }
+        .Attach => ask_files(mut s, false)
+        .Paste => ask_files(mut s, true)
         .Send => {}
         .AllowOnce => {}
         .Reject => {}
@@ -585,11 +608,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             update(mut s, move msg)
             cmds.focus(ui.Id.none())
         }
-        .Talk | .TalkTo { .. } => {
+        .Talk | .TalkTo { .. } | .Attach => {
             update(mut s, move msg)
             // Ready to type, unless y or n is what it waits for.
             if focus_index(s) is .Some(fi) {
-                if can_reply(s.sessions[fi]) && s.sessions[fi].perm_id.is_empty() { cmds.focus(ui.key("root").child("footer").child("reply")) }
+                if s.sessions[fi].perm_id.is_empty() { cmds.focus(ui.key("root").child("footer").child("reply")) }
             }
         }
         .CloseTalk => {
@@ -610,7 +633,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let reply = false
                 if talking(s) {
                     if focus_index(s) is .Some(fi) {
-                        if can_reply(s.sessions[fi]) && s.sessions[fi].perm_id.is_empty() { reply = true }
+                        if s.sessions[fi].perm_id.is_empty() { reply = true }
                     }
                 }
                 if reply { cmds.focus(ui.key("root").child("footer").child("reply")) } else { cmds.focus(ui.Id.none()) }
@@ -793,6 +816,7 @@ pub fn main() -> u8 {
                 let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
                 let band = fork { music_worker(board.share(), home.clone()) }
                 let reader = fork { talk_worker(board.share(), home.clone()) }
+                let picker = fork { pick_worker(board.share(), home.clone()) }
                 let updater = fork { update_worker(board.share(), home.clone()) }
                 let muser = fork { muse_worker(board.share(), home.clone()) }
                 board_read(mut s, board)
@@ -808,6 +832,7 @@ pub fn main() -> u8 {
                 close_board(board)
                 std.tasks.Task.cancel(move band)
                 std.tasks.Task.cancel(move reader)
+                std.tasks.Task.cancel(move picker)
                 std.tasks.Task.cancel(move updater)
                 std.tasks.Task.cancel(move muser)
                 std.tasks.Task.cancel(move worker)

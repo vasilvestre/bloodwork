@@ -1,0 +1,70 @@
+namespace app
+
+test "files chosen for a reply join its draft, and never another agent's" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let board = std.sync.Shared.new_mutex(Board { sessions: two_agents() })
+        let s = state_with(two_agents())
+        window_type(mut s, "read", board)
+        window(mut s, .Attach, board)
+        assert s.picking == "oc_ses_a"
+        assert std.sync.Shared.with_mutex(board, |mut b| b.pick.clone()) is .Some(_)
+        std.sync.Shared.with_mutex(board, |mut b| {
+            b.pick = Option.None
+            b.picked = Option.Some("/a/b.png\n/a/my notes.md\n")
+        })
+        window(mut s, .Poll, board)
+        assert s.draft == "read /a/b.png \"/a/my notes.md\" " && s.picking == "" && s.draft_for == "oc_ses_a"
+        // Closed without a choice, too long, or not installed: the draft stays.
+        let before = s.draft.clone()
+        add_files(mut s, "")
+        assert s.draft == before && s.status == ""
+        s.picking = "oc_ses_a"
+        add_files(mut s, "/${std.text.repeat("a", DRAFT_MAX)}")
+        assert s.draft == before && s.status.contains("too long")
+        add_files(mut s, "missing\n")
+        assert s.draft == before && s.status.contains("zenity")
+        s.picking = "oc_ses_b"
+        add_files(mut s, "/a/c.png\n")
+        assert s.draft == before && s.status.contains("not added")
+        std.sync.Shared.release_mutex(move board)
+    }
+}
+
+test "files are asked of the real shell, one path per line" {
+    provide { std.sys.Host } {
+        // Stands in for the chooser: answers with its own arguments.
+        let fake = PICK.replace("command -v zenity", "command -v printf").replace("exec zenity", "exec printf '/x/%s\\n'")
+        let got = run_capture("sh", ["-c", fake, "sh", "/a b/$$(id)/"], CMD_TIMEOUT_NS) ?? ""
+        assert got.contains("/x/--separator=\n") && got.contains("/x/--filename=/a b/$$(id)/\n")
+        let none = run_capture("sh", ["-c", PICK.replace("command -v zenity", "command -v no-such-chooser"), "sh", "/"], CMD_TIMEOUT_NS) ?? ""
+        assert none == "missing\n"
+    }
+}
+
+test "what was copied joins the draft: text, file addresses or a picture" {
+    let s = state_with(two_agents())
+    ask_files(mut s, true)
+    assert s.pasting && pick_dir(s) == ""
+    add_files(mut s, "text\n/not/a path\r\n\tdeux é\u{1b}[0m\n")
+    assert s.draft == "/not/a path\n    deux é[0m" && s.picking == ""
+    s.draft = ""
+    ask_files(mut s, true)
+    add_files(mut s, "file:///a/caf%C3%A9%20100%25.png\r\nfile:///b.txt\r\n")
+    assert s.draft == "\"/a/café 100%.png\" /b.txt "
+    ask_files(mut s, true)
+    add_files(mut s, "nothing\n")
+    assert s.draft.ends_with("/b.txt ") && s.status == "nothing to paste"
+}
+
+test "Ctrl+V and Ctrl+O reach the reply box as the window sends them" {
+    // The window sends small letters, Shift or not.
+    for (ch, shift, paste) in [(118u32, false, true), (118u32, true, true), (111u32, false, false)] {
+        let s = state_with(two_agents())
+        let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        w.input_with(mut s, ui.Input.Focus { id: reply_id() }, draw_ui, on_test)
+        press(mut w, mut s, ui.KeyIn.Char { ch }, ui.Mods { cmd: true, shift })
+        assert s.picking == "oc_ses_a" && s.pasting == paste && s.draft == ""
+    }
+}

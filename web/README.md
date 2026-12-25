@@ -45,7 +45,9 @@ only, never to `.blood/pkgs`; the build fails if it no longer applies. It needs 
 
 ## What is fake
 
-- Projects, offices, agents, sessions (busy/waiting/idle, says/thinks, a pending permission
+- Project names are real: the repositories of <https://vasilvestre.dev/projects> and the submodules of
+  `not-oh-my-opencode`, listed by hand in `src/demo.blood`. Everything they seem to do is invented.
+- Offices, agents, sessions (busy/waiting/idle, says/thinks, a pending permission
   request) and the discussion logs come from `demo_state()` / `demo_talk_for()` in
   `src/demo.blood`.
 - A reply typed in the discussion stays in the browser and adds one canned agent bubble.

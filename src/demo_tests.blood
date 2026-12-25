@@ -1,0 +1,10 @@
+namespace app
+
+test "the demo seats every showcased repository and every brick" {
+    let s = demo_state()
+    assert s.offices.len() == 2u64
+    assert s.offices[0].desks.len() + s.offices[1].desks.len() == DEMO_REPOS.len() + DEMO_BRICKS.len()
+    for sess in s.sessions {
+        assert s.roster[sess.project].path == sess.cwd
+    }
+}
