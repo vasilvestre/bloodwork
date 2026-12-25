@@ -75,9 +75,11 @@ A project keeps its desk while something happens there: a git commit or checkout
 | `Space` | next agent waiting for you, in any office |
 | `f` / `h` | fire the selected project / former staff |
 | `Tab` | next agent |
-| `Enter` | on the map, walk in; in an office, open the project in `$EDITOR` (or `code`); or send the reply you typed |
+| `Enter` | on the map, walk in; in an office, read the discussion with the agent, or open the project at an empty desk; or send the reply you typed |
+| click an agent, or the panel below | read the discussion with it, on the map too |
+| `e` | in an office or a discussion, open the project in `$EDITOR` (or `code`) |
 | `y` / `n` | allow once / reject an opencode permission |
-| `Esc` | back to the map, then the settings |
+| `Esc` | close the discussion, then back to the map, then the settings |
 | `w` / `m` | worlds / music |
 | `u` | what changed, and restart on the update |
 | `t` / `r` / `q` | theme / refresh / quit |
