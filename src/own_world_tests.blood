@@ -1,0 +1,213 @@
+namespace app
+
+/// `count` worlds of your own, called Own 0, Own 1 and so on.
+fn own_worlds(count: u64) -> Vec<OwnWorld> {
+    let out: Vec<OwnWorld> = []
+    for i in 0..count {
+        let (world, why) = parse_own("name=Own $i\nbase=Space Opera\nrug=#010203", [])
+        assert why.is_empty()
+        if world is .Some(w) { out.push(w.clone()) }
+    }
+    out
+}
+
+fn same(a: ui.Color, b: ui.Color) -> bool {
+    a == b
+}
+
+test "own world takes its colours and words from the file, the rest from its base" {
+    let (world, why) = parse_own("# mine\r\n\r\n rug = #0a0B0c \r\nwall=FF0000\nname=Neon = fun\nfired=is out\nbase=Dark Tower\n", ["Office"])
+    assert why.is_empty()
+    let .Some(w) = world else { assert false; return }
+    let base = words_of(.Rings)
+    assert w.base == .Rings && w.words.name == "Neon = fun" && w.words.fired == "is out"
+    assert w.words.boss == base.boss && w.words.hired == base.hired && w.words.former == base.former
+    for dark in [true, false] {
+        let skin = dyed(skin_of(.Rings, dark), w.tints)
+        assert same(skin.rug, hex(0x0A0B0Cu32)) && same(skin.wall, hex(0xFF0000u32))
+        assert same(skin.floor, skin_of(.Rings, dark).floor) && same(skin.letters, skin_of(.Rings, dark).letters)
+    }
+}
+
+test "own world of a name only is the plain office" {
+    let (world, why) = parse_own("name=Mine", [])
+    assert why.is_empty()
+    let .Some(w) = world else { assert false; return }
+    assert w.base == .Office && w.words.boss == words_of(.Office).boss && w.tints.wall is .None
+}
+
+test "own world sets each of the eleven colours" {
+    let keys: [str; 11] = ["floor", "cell", "wall", "nook", "rug", "rug_edge", "desk", "sofa", "sign", "board", "letters"]
+    let text = "name=All"
+    for i in 0..11u64 { text = "$text\n${keys[i]}=#0000${i + 10u64}" }
+    let (world, why) = parse_own(text, [])
+    assert why.is_empty()
+    let .Some(w) = world else { assert false; return }
+    let k = dyed(office_skin(true), w.tints)
+    let got: [ui.Color; 11] = [k.floor, k.cell, k.wall, k.nook, k.rug, k.rug_edge, k.desk, k.sofa, k.sign, k.board, k.letters]
+    for i in 0..11u64 {
+        let .Some(ink) = parse_color("#0000${i + 10u64}") else { assert false; return }
+        assert same(got[i], ink)
+    }
+}
+
+test "own world with a mistake is refused, naming the line" {
+    let long = std.text.repeat("x", WORD_MAX + 1u64)
+    let cases: [(str, str); 15] = [
+        ("name=A\nrug=red", "line 2: rug needs"),
+        ("name=A\nrug=#12345", "line 2: rug needs"),
+        ("name=A\nrug=#12345G", "line 2: rug needs"),
+        ("name=A\nrug=#1234567", "line 2: rug needs"),
+        ("name=A\nrug=#ééé", "line 2: rug needs"),
+        ("name=A\nrug=", "line 2: rug needs"),
+        ("# hi\n\nname=A\ncarpet=#123456", "line 4: unknown key"),
+        ("name=A\nhello", "line 2: expected key=value"),
+        ("name=A\nrug=#123456\nrug=#123456", "line 3: rug is set twice"),
+        ("base=Atlantis\nname=A", "line 1: no world"),
+        ("base=Multiverse\nname=A", "line 1: no world"),
+        ("name=Office", "line 1: another world"),
+        ("name=", "line 1: name has no value"),
+        ("name=$long", "line 1: name is longer"),
+        ("rug=#123456", "needs a name")
+    ]
+    for (text, part) in cases {
+        let (world, why) = parse_own(text, ["Office"])
+        assert world is .None
+        assert why.contains(part)
+    }
+    let (world, why) = parse_own("name=a\u{1b}[31m", [])
+    assert world is .None && why.contains("control character")
+    // Accents count as one letter each.
+    let (world, _) = parse_own("name=${std.text.repeat("é", WORD_MAX)}", [])
+    assert world is .Some(_)
+}
+
+test "own world files load in order and the bad ones are named" {
+    provide { std.sys.MemFs } {
+        let (none, quiet) = load_own("/h")
+        assert none.is_empty() && quiet.is_empty() && own_note(quiet).is_empty()
+        let dir = "/h/$OWN_DIR"
+        std.sys.Fs.make_dir_all("$dir/folder")?
+        std.sys.write_text("$dir/b.world", "name=Beta")?
+        std.sys.write_text("$dir/a_1.world", "name=Alpha\nbase=Paper Company")?
+        std.sys.write_text("$dir/c.world", "\nname=Alpha")?
+        std.sys.write_text("$dir/d.world", "name=Delta\nwall=blue")?
+        std.sys.write_text("$dir/e.world", "name=Big\n#${std.text.repeat("x", OWN_BYTES)}")?
+        std.sys.Fs.write_atomic("$dir/f.world", [110u8, 255u8, 254u8])?
+        std.sys.write_text("$dir/b.world~", "name=Old")?
+        std.sys.write_text("$dir/.b.world.swp", "junk")?
+        let (own, problems) = load_own("/h")
+        assert own.len() == 2u64 && own[0].words.name == "Alpha" && own[0].base == .Paper && own[1].words.name == "Beta"
+        assert problems.len() == 4u64
+        assert problems[0] == "c.world, line 2: another world is already called \"Alpha\""
+        assert problems[1].starts_with("d.world, line 2: wall needs")
+        assert problems[2].starts_with("e.world: ") && problems[2].contains("16 KB")
+        assert problems[3] == "f.world: not UTF-8 text"
+        assert own_note(problems) == "${problems[0]} (and 3 more)"
+    }
+}
+
+test "own world files past the limit are not read" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/$OWN_DIR")?
+        for i in 0..OWN_MAX + 3u64 { std.sys.write_text("/h/$OWN_DIR/w${100u64 + i}", "name=W$i")? }
+        let (own, problems) = load_own("/h")
+        assert own.len() == OWN_MAX && problems.len() == 1u64 && problems[0].contains("first $OWN_MAX files")
+    }
+}
+
+test "own world example in the docs is valid" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("docs/worlds/neon.world")?
+        assert std.text.len(text) <= OWN_BYTES
+        let (world, why) = parse_own(text, [])
+        assert why.is_empty()
+        let .Some(w) = world else { assert false; return }
+        assert w.base == .Space && w.tints.letters is .Some(_)
+    }
+}
+
+test "own world is saved by name and worn again" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/h")
+        let s = company([])
+        s.own = own_worlds(2u64)
+        // Two worlds on one base still count as a change.
+        s.world = .Space
+        for name in ["Own 1", "Own 0", "Space Opera"] {
+            step(mut s, .Turn { page: .Worlds }, [])
+            for i in 0..world_count(s) { if world_at(s, i).words.name == name { s.cursor = i } }
+            step(mut s, .Wear { index: s.cursor }, [])
+            assert s.world == .Space && world_name(s) == name && s.status == "World: $name"
+            assert read_file("/h/$WORLD_FILE") == name
+            let fresh = State { projects: [], own: s.own.clone() }
+            wear_named(mut fresh, read_file("/h/$WORLD_FILE"))
+            assert world_name(fresh) == name && worn_index(fresh) == worn_index(s)
+        }
+        let gone = State { projects: [] }
+        wear_named(mut gone, "Own 1")
+        assert gone.world == .Office && gone.worn is .None
+    }
+}
+
+test "own world picker pages with the arrows, digits and the page button" {
+    let s = company([])
+    s.own = own_worlds(10u64)
+    s.own_problems = ["bad.world, line 2: wall needs a colour like #3565C4"]
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    tap(mut w, mut s, .Char { ch: 'w' })
+    assert s.cursor == 0u64
+    for _ in 0..7u64 { tap(mut w, mut s, .Right) }
+    tap(mut w, mut s, .Down)
+    assert s.cursor == 11u64
+    tap(mut w, mut s, .Down)
+    tap(mut w, mut s, .Down)
+    // The last row has two cards.
+    assert s.cursor == 17u64
+    tap(mut w, mut s, .Right)
+    tap(mut w, mut s, .Down)
+    assert s.cursor == 17u64
+    tap(mut w, mut s, .Char { ch: '3' })
+    assert s.page == .Worlds
+    tap(mut w, mut s, .Up)
+    assert s.cursor == 13u64
+    tap(mut w, mut s, .Char { ch: '1' })
+    assert s.page == .Office && world_name(s) == "Own 0"
+    tap(mut w, mut s, .Char { ch: 'w' })
+    assert s.cursor == 8u64
+    for want in [16u64, 0u64, 8u64] {
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        let .Some(more) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("title").child("more")) else { assert false; return }
+        tap_card(mut w, mut s, more)
+        assert s.cursor == want
+    }
+    tap(mut w, mut s, .Right)
+    tap(mut w, mut s, .Enter)
+    assert s.page == .Office && world_name(s) == "Own 1"
+    // The settings go round all of them too.
+    for _ in 0..world_count(s) { adjust(mut s, 3u64, true) }
+    assert world_name(s) == "Own 1"
+    adjust(mut s, 3u64, false)
+    adjust(mut s, 3u64, false)
+    assert s.world == .Multiverse && s.worn is .None
+    adjust(mut s, 3u64, true)
+    assert world_name(s) == "Own 0"
+}
+
+test "own world colours every office, its words reach the messages" {
+    let s = company([])
+    s.own = own_worlds(1u64)
+    wear(mut s, WORLDS.len())
+    let there = office_state(s, 1u64)
+    assert world_name(there) == "Own 0" && tints_in(there).rug is .Some(_)
+    let p = Pen { r: room(3u64), out: [], world: world_of(there), tints: tints_in(there) }
+    assert same(p.skin().rug, hex(0x010203u32)) && same(p.skin().sofa, skin_of(.Space, true).sofa)
+    assert words_in(s).fired == words_of(.Space).fired
+    // On the plain office, a wall colour of your own replaces that of each office.
+    let plain = company([])
+    let before = wall_color(plain)
+    let (world, _) = parse_own("name=Red\nwall=#FF0000", [])
+    plain.worn = world.clone()
+    assert !same(wall_color(plain), before)
+}

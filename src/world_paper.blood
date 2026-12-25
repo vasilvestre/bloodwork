@@ -202,7 +202,7 @@ fn paper_diploma(mut p: Pen, w: paper_Spot) {
 
 fn paper_walls(mut p: Pen) {
     let r = p.r
-    let skin = paper_skin(p.dark)
+    let skin = p.skin()
     let office = COLS.to_f32() * CELL
     let wood = shade(hex(0x9A7B55u32), if p.dark { 0.12 } else { 0.0 })
     p.face_u(0.0, 0.0, r.v, 4.0, 25.0, wood)

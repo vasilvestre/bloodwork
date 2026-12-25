@@ -78,6 +78,6 @@ Toolchain setup (Phase 0) is done. Ask the user before running any installer or 
 
 ## Project rules
 
-- One phase at a time, in the order of PLAN.md.
+- One phase at a time, in the order of PLAN.md. Its independent parts may run in parallel, each on its own branch and worktree.
 - Run `BLOOD_CC=$PWD/scripts/blood-cc.sh blood test` after each change.
 - Add no dependency and no abstraction nobody asked for.

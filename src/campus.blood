@@ -16,9 +16,10 @@ fn wall_color(s: State) -> ui.Color {
         if o.path == s.office { own = hex(WALLS[o.tone]) }
     }
     let world = world_of(s)
-    if world == .Office { return own }
+    let tints = tints_in(s)
+    if world == .Office && tints.wall is .None { return own }
     // A hint of the office's colour keeps tw, map of one world apart.
-    ui.Color.mix_srgb(skin_of(world, s.dark).wall, own, if s.world == .Multiverse { 0.0 } else { 0.18 })
+    ui.Color.mix_srgb(dyed(skin_of(world, s.dark), tints).wall, own, if s.world == .Multiverse { 0.0 } else { 0.18 })
 }
 
 fn sign_text(s: State) -> str {
@@ -105,7 +106,7 @@ fn draw_archive(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let row_h = (h - 48.0) / ARCHIVE_ROWS.to_f32()
     v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h), style: panel }) { mut v =>
         v.row("title", ui.Box { w: .Fixed(w), h: .Fixed(36.0), gap: 10.0, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0 } }) { mut v =>
-            v.text("name", words_of(world_of(s)).former, strong)
+            v.text("name", fit_text(mut v, words_in(s).former, font, w * 0.35), strong)
             let more = if list.len() > per_page { ", page ${top / per_page + 1u64} of ${(list.len() + per_page - 1u64) / per_page}" } else { "" }
             v.text("count", "${list.len()} projects without a desk$more. Idle for ${s.idle_days} days, or fired. Files stay where they are.", quiet)
         }
@@ -182,7 +183,7 @@ fn glyph(ch: u8) -> [u8; 7] {
 
 /// Billboard in front of the room, with the office's name.
 fn paint_sign(mut p: Pen, name: str) {
-    let skin = skin_of(p.world, p.dark)
+    let skin = p.skin()
     let ink = skin.letters
     let text = safe_prefix(name, 20u64)
     let n = std.text.len(text)
@@ -273,8 +274,8 @@ fn paint_portal(mut p: Pen, to: World) {
     p.flat(1.0, 101.0, 9.0, 18.0, 0.0, ui.Color.with_alpha(glow, 0.3))
 }
 
-/// A small office with everyone at work, to show what `world` looks like.
-fn sample_mesh(world: World, dark: bool) -> Vec<ui.engine.TriInst> {
+/// A small office with everyone at work, to show what a world looks like.
+fn sample_mesh(look: OwnWorld, dark: bool) -> Vec<ui.engine.TriInst> {
     let projects: Vec<Project> = []
     for i in 0..3u64 { projects.push(Project { name: "p$i", path: "/$i" }) }
     let sessions: Vec<Session> = [
@@ -282,18 +283,18 @@ fn sample_mesh(world: World, dark: bool) -> Vec<ui.engine.TriInst> {
         Session { agent: .Claude, project: 1u64, id: "lin", title: "", says: "", thinks: "", attention: false, busy: true },
         Session { agent: .Claude, project: 2u64, id: "sam", title: "", says: "", thinks: "", attention: true, busy: false }
     ]
-    let s = State { projects, sessions, dark, world }
+    let s = State { projects, sessions, dark, world: look.base, worn: .Some(look.clone()) }
     let agents: Vec<(f32, f32)> = []
     for i in 0..s.sessions.len() { agents.push(agent_target(s, i)) }
     office_mesh(s, 1u64, you_target(1u64), agents)
 }
 
 /// The sample office scaled into `w` by `h`; four of them for the multiverse.
-fn preview_mesh(world: World, dark: bool, w: f32, h: f32) -> Vec<ui.engine.TriInst> {
+fn preview_mesh(look: OwnWorld, dark: bool, w: f32, h: f32) -> Vec<ui.engine.TriInst> {
     let (sw, sh) = scene_size(3u64)
-    if world != .Multiverse {
+    if look.base != .Multiverse {
         let k = if w / sw < h / sh { w / sw } else { h / sh }
-        return move_mesh(sample_mesh(world, dark), k, (w - sw * k) * 0.5, (h - sh * k) * 0.5)
+        return move_mesh(sample_mesh(look, dark), k, (w - sw * k) * 0.5, (h - sh * k) * 0.5)
     }
     let out: Vec<ui.engine.TriInst> = []
     let mix: [World; 4] = [.Rings, .Heroes, .Blood, .Space]
@@ -301,7 +302,7 @@ fn preview_mesh(world: World, dark: bool, w: f32, h: f32) -> Vec<ui.engine.TriIn
     let row = if h * 0.5 < w * 0.5 / sw * sh + 6.0 { h * 0.5 } else { w * 0.5 / sw * sh + 6.0 }
     for i in 0..4u64 {
         let (dx, dy) = ((i % 2u64).to_f32() * w * 0.5, h * 0.5 + ((i / 2u64).to_f32() - 1.0) * row)
-        for tri in move_mesh(preview_mesh(mix[i], dark, w * 0.5, row), 1.0, dx, dy) { out.push(tri) }
+        for tri in move_mesh(preview_mesh(plain_world(mix[i]), dark, w * 0.5, row), 1.0, dx, dy) { out.push(tri) }
     }
     out
 }
@@ -311,7 +312,9 @@ fn draw_worlds(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let look = frame(s.dark)
     let accent = palette(s.dark).accent
     let cw = w / WORLD_COLS.to_f32()
-    let ch = (h - HUD_H) / 2.0
+    let ch = (h - HUD_H) / (WORLD_PAGE / WORLD_COLS).to_f32()
+    let count = world_count(s)
+    let top = worlds_top(s.cursor)
     let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
     let small = ui.Font { scale: 0.85, ..ui.Font.body() }
     let strong = v.style(ui.Style { color: .Some(look.text), font })
@@ -323,11 +326,21 @@ fn draw_worlds(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         v.row("title", ui.Box { w: .Fixed(w), h: .Fixed(HUD_H), gap: 10.0, align: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.text("name", "Worlds", strong)
-            v.text("about", "Same agents, same work, other costumes.", quiet)
+            if count > WORLD_PAGE {
+                v.row("more", ui.Box { h: .Fixed(HUD_H), align: .Center }) { mut v =>
+                    v.on_click(.MoreWorlds)
+                    v.text("page", "Page ${top / WORLD_PAGE + 1u64} of ${(count + WORLD_PAGE - 1u64) / WORLD_PAGE}  >", strong)
+                }
+            }
+            let about = if s.own_problems.is_empty() { "Same agents, same work, other costumes." } else { own_note(s.own_problems) }
+            v.text("about", fit_text(mut v, about, small, w - 190.0), quiet)
         }
-        for i in 0..8u64 {
-            let words = words_of(WORLDS[i])
-            let pad = ui.Insets { left: (i % WORLD_COLS).to_f32() * cw + 4.0, top: HUD_H + (i / WORLD_COLS).to_f32() * ch + 4.0, right: 0.0, bottom: 0.0 }
+        for at in 0..WORLD_PAGE {
+            let i = top + at
+            if i >= count { break }
+            let world = world_at(s, i)
+            let words = world.words.clone()
+            let pad = ui.Insets { left: (at % WORLD_COLS).to_f32() * cw + 4.0, top: HUD_H + (at / WORLD_COLS).to_f32() * ch + 4.0, right: 0.0, bottom: 0.0 }
             let picked = i == s.cursor
             let card = v.style(ui.Style { bg: .Some(if picked { look.lit } else { look.bg }), border_w: 2.0, border: .Some(if picked { accent } else { look.edge }), hover_border: .Some(if picked { accent } else { look.quiet }), corners: .Sharp, clip_children: true })
             v.col("world_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad }) { mut v =>
@@ -336,11 +349,11 @@ fn draw_worlds(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
                     // The rooms are costly to build and stand still, so they are kept until the theme or the size changes.
                     let rev = (pw.max(0.0).to_u64() * 8192u64 + ph.max(0.0).to_u64()) * 2u64 + if s.dark { 1u64 } else { 0u64 }
                     v.col_rev("room", rev, ui.Box { w: .Fixed(cw - 8.0), h: .Fixed(ch - 8.0) }) { mut v =>
-                        if ph > 0.0 { v.tris(move_mesh(preview_mesh(WORLDS[i], s.dark, pw, ph), 1.0, 4.0, 6.0)) }
+                        if ph > 0.0 { v.tris(move_mesh(preview_mesh(world, s.dark, pw, ph), 1.0, 4.0, 6.0)) }
                     }
                     v.row("caption", ui.Box { w: .Fixed(cw - 8.0), h: .Fixed(ch - 8.0), gap: 8.0, pad: ui.Insets { left: 8.0, top: ch - 16.0 - face, right: 0.0, bottom: 0.0 } }) { mut v =>
                         v.stack("portrait", ui.Box { w: .Fixed(face), h: .Fixed(face), style: photo }) { mut v =>
-                            v.tris(portrait_mesh(you_look(accent), true, face, WORLDS[i], s.dark, 1u64))
+                            v.tris(portrait_mesh(you_look(accent), true, face, world.base, s.dark, 1u64))
                         }
                         v.col("words", ui.Box { w: .Fixed(cw - face - 32.0), h: .Fixed(face), justify: .Center }) { mut v =>
                             v.text("name", fit_text(mut v, words.name, font, cw - face - 32.0), strong)
@@ -348,8 +361,8 @@ fn draw_worlds(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
                         }
                     }
                     v.row("corner", ui.Box { w: .Fixed(cw - 8.0), h: .Fixed(24.0), justify: .SpaceBetween, pad: ui.Insets { left: 8.0, top: 6.0, right: 10.0, bottom: 0.0 } }) { mut v =>
-                        v.text("digit", "${i + 1u64}", quiet)
-                        if WORLDS[i] == s.world {
+                        v.text("digit", "${at + 1u64}", quiet)
+                        if i == worn_index(s) {
                             v.col("worn", ui.Box { w: .Fixed(44.0), h: .Fixed(15.0), justify: .Center, style: tag }) { mut v =>
                                 v.text_box("on", "in use", ui.Sizing.Fixed { pt: 44.0 }, ui.Sizing.Fixed { pt: 13.0 }, tag)
                             }

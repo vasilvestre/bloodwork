@@ -84,7 +84,7 @@ fn projects_of(home: str) -> (Vec<Project>, str) needs { std.sys.Fs } {
 
 fn empty_text(s: State) -> str {
     if !s.roster.is_empty() { return "${s.problem}\nPress h to hire a project back." }
-    "No projects. ${s.problem}\nAdd one name=path line per project to ~/$CONFIG, then restart."
+    "No projects. ${s.problem}\nAdd one name=path line per project to ~/$CONFIG. It is read again every minute or so."
 }
 
 fn expand_home(home: str, path: str) -> str {

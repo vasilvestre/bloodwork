@@ -23,3 +23,111 @@ test "map keeps offices apart and starts exactly on the room you are in" {
         assert (cam.dx + x * cam.k - near.dx).abs() < 0.01 && (cam.dy + y * cam.k - near.dy).abs() < 0.01
     }
 }
+
+/// The company as it opens: on the map.
+fn floor_company(crew: Vec<Session>) -> State {
+    let s = company(crew)
+    s.floor = true
+    s.page = ground(s)
+    s
+}
+
+test "map is home: Enter walks in, Escape steps back out, then opens the settings" {
+    let s = floor_company([])
+    assert s.page == .Campus
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    tap(mut w, mut s, .Right)
+    assert s.page == .Campus && s.selected == 1u64
+    tap(mut w, mut s, .Right)
+    assert s.page == .Campus && s.office == "/w/b" && s.selected == 0u64
+    tap(mut w, mut s, .Enter)
+    assert s.page == .Office && s.office == "/w/b"
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Campus && s.office == "/w/b"
+    let pages: Vec<u32> = ['w', 'h']
+    for key in pages {
+        tap(mut w, mut s, .Char { ch: key })
+        assert s.page != .Campus
+        tap(mut w, mut s, .Escape)
+        assert s.page == .Campus
+    }
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Settings
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Campus
+}
+
+test "map a click goes to a desk of any office, a second one walks in" {
+    let s = floor_company([])
+    assert s.office == "/w/a"
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    for round in 0..2u64 {
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+        let .Some(desk) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("desk_at_1_0").child("desk_1_0")) else { assert false; return }
+        tap_card(mut w, mut s, desk)
+        assert s.office == "/w/b" && s.selected == 0u64
+        let want: Page = if round == 0u64 { .Campus } else { .Office }
+        assert s.page == want
+    }
+}
+
+test "map answers the agent on screen, and Space stays on the map" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        let s = floor_company([])
+        let ask = Session { project: 3u64, ..asking("ses_a", "per_1", "read: /etc/passwd") }
+        publish(mut s, s.roster.clone(), [ask.clone()])
+        act(mut s, .NextWaiting)
+        assert s.page == .Campus && s.office == "/w/b"
+        // Read first: the request has only just appeared.
+        send_msg(mut s, .AllowOnce)
+        assert s.perm_done == ""
+        for _ in 0..PERM_TICKS { act(mut s, .Tick) }
+        send_msg(mut s, .AllowOnce)
+        assert s.perm_done != ""
+        // Never from a page that hides it.
+        let hidden = floor_company([])
+        publish(mut hidden, hidden.roster.clone(), [ask.clone()])
+        act(mut hidden, .NextWaiting)
+        act(mut hidden, .Turn { page: .Worlds })
+        for _ in 0..PERM_TICKS + 1u64 { act(mut hidden, .Tick) }
+        send_msg(mut hidden, .AllowOnce)
+        assert hidden.perm_done == ""
+    }
+}
+
+test "map saves the theme when t changes it" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/h")
+        let s = floor_company([])
+        send_msg(mut s, .ToggleTheme)
+        assert !s.dark && read_file("/h/.config/work-os/theme").trim() == "light"
+    }
+}
+
+test "map every office wears your own world, and picking it returns to the map" {
+    let s = floor_company([])
+    s.own = own_worlds(1u64)
+    act(mut s, .Turn { page: .Worlds })
+    act(mut s, .Wear { index: WORLDS.len() })
+    assert s.page == .Campus && world_name(s) == "Own 0"
+    for i in 0..s.offices.len() {
+        assert office_state(s, i).worn is .Some(_)
+    }
+}
+
+test "map tells when an update is ready, and u comes back to the map" {
+    let s = floor_company([])
+    s.update = Release { version: "v1.2.0", notes: "- One" }
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let .Some(at) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("update_at").child("update")) else { assert false; return }
+    tap_card(mut w, mut s, at)
+    assert s.page == .News
+    // Arrows must not walk around behind the page.
+    tap(mut w, mut s, .Right)
+    assert s.page == .News && s.selected == 0u64
+    tap(mut w, mut s, .Char { ch: 'u' })
+    assert s.page == .Campus
+}
