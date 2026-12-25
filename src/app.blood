@@ -57,6 +57,24 @@ pub struct Session {
     pub resume_id: str = ""
     pub background: bool = false
     pub cwd: str = ""
+    /// Repository root and checkout details read from the effective checkout, without running git.
+    pub repo_root: str = ""
+    /// Folder holding the `.git` of the checkout the session is really editing.
+    pub checkout: str = ""
+    pub worktree: str = ""
+    pub branch: str = ""
+    /// File paths written by recent tool calls, relative to the checkout root.
+    pub touched: Vec<str> = []
+    /// Transcript size when `touched` was last read.
+    pub touch_size: u64 = 0
+    /// When the last write in the transcript happened, 0 when unknown.
+    pub wrote_at: i64 = 0
+    /// Session id of the agent that started this one, empty when none is exposed.
+    pub parent: str = ""
+    /// Why another session may overwrite its files, empty when alone.
+    pub collision: str = ""
+    /// Session keys of the sessions it collides with.
+    pub conflicts: Vec<str> = []
 }
 
 struct Board {
