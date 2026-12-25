@@ -73,7 +73,7 @@ struct Board {
     /// Waiting for `send_worker`, then what `deliver` returned for it.
     outgoing: Option<Outgoing> = Option.None
     result: Option<str> = Option.None
-    /// The folder to choose files in, for `pick_worker`, then what was chosen.
+    /// The folder to choose files in, "" for the clipboard, for `pick_worker`, then what was chosen.
     pick: Option<str> = Option.None
     picked: Option<str> = Option.None
     /// The window is gone: `send_worker` sends what is left and stops.
@@ -86,6 +86,8 @@ pub struct State {
     pub tick: u64 = 0
     /// Whose reply the open file chooser is for, "" when it is closed.
     picking: str = ""
+    /// It is the clipboard being read, not the chooser.
+    pasting: bool = false
     /// The desks of the current office.
     pub projects: Vec<Project>
     /// Every known project, and every session with its place in that list.
@@ -171,6 +173,8 @@ pub enum Msg {
     Tick
     /// Chooses files for the reply.
     Attach
+    /// Puts what was copied in the reply.
+    Paste
     Select { index: u64 }
     Move { cols: i64, rows: i64 }
     Open
@@ -473,7 +477,8 @@ fn update(mut s: State, move msg: Msg) {
         .CloseTalk => { s.talk = "" }
         .Scroll { to } => { s.talk_back = to }
         .PinFocus => { s.chosen = focus_key(s) }
-        .Attach => ask_files(mut s)
+        .Attach => ask_files(mut s, false)
+        .Paste => ask_files(mut s, true)
         .Send => {}
         .AllowOnce => {}
         .Reject => {}
@@ -727,7 +732,7 @@ pub fn main() -> u8 {
                 let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
                 let band = fork { music_worker(board.share(), home.clone()) }
                 let reader = fork { talk_worker(board.share(), home.clone()) }
-                let picker = fork { pick_worker(board.share()) }
+                let picker = fork { pick_worker(board.share(), home.clone()) }
                 let updater = fork { update_worker(board.share(), home.clone()) }
                 board_read(mut s, board)
                 let running = true

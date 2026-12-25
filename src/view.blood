@@ -97,6 +97,7 @@ fn speech_line(sess: Session) -> str {
 fn reply_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Key { key: .Char { ch: 'o' }, repeat } if e.mods.ctrl => if repeat { .Take } else { .Send(.Attach) }
+        .Key { key: .Char { ch: 'v' }, repeat } if e.mods.ctrl => if repeat { .Take } else { .Send(.Paste) }
         // Ctrl, Alt and Super chords carry a letter too, but type nothing.
         .Key { key: .Char { .. }, .. } if e.mods.ctrl || e.mods.opt || e.mods.cmd => .Pass
         .Key { key, repeat } => {
@@ -134,7 +135,7 @@ fn footer_speech(sess: Session) -> str {
 /// Under an open discussion, what is asked, else how to answer.
 fn talk_hint(sess: Session) -> str {
     if sess.attention { return footer_speech(sess) }
-    "Type your reply on the right: Enter sends it, Ctrl+O adds a file."
+    "Type your reply on the right: Enter sends it, Ctrl+O adds a file, Ctrl+V pastes."
 }
 
 fn footer_status(s: State, fi: u64) -> str {
@@ -473,7 +474,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                 if s.draft.is_empty() {
                     v.text("draft", "Reply to $kind...", quiet)
                 } else {
-                    v.text("draft", std.text.concat(draft_tail(s.draft, (DRAFT_TAIL.to_f32() * reply_w / REPLY_W).to_u64()), "_"), text)
+                    v.text("draft", std.text.concat(draft_tail(s.draft.replace("\n", " "), (DRAFT_TAIL.to_f32() * reply_w / REPLY_W).to_u64()), "_"), text)
                 }
             }
             v.on_input(reply_input)

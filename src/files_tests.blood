@@ -20,7 +20,7 @@ test "files chosen for a reply join its draft, and never another agent's" {
         assert s.draft == before && s.status == ""
         s.picking = "oc_ses_a"
         add_files(mut s, "/${std.text.repeat("a", DRAFT_MAX)}")
-        assert s.draft == before && s.status == DRAFT_FULL
+        assert s.draft == before && s.status.contains("too long")
         add_files(mut s, "missing\n")
         assert s.draft == before && s.status.contains("zenity")
         s.picking = "oc_ses_b"
@@ -39,4 +39,19 @@ test "files are asked of the real shell, one path per line" {
         let none = run_capture("sh", ["-c", PICK.replace("command -v zenity", "command -v no-such-chooser"), "sh", "/"], CMD_TIMEOUT_NS) ?? ""
         assert none == "missing\n"
     }
+}
+
+test "what was copied joins the draft: text, file addresses or a picture" {
+    let s = state_with(two_agents())
+    ask_files(mut s, true)
+    assert s.pasting && pick_dir(s) == ""
+    add_files(mut s, "text\n/not/a path\r\n\tdeux é\u{1b}[0m\n")
+    assert s.draft == "/not/a path\n    deux é[0m" && s.picking == ""
+    s.draft = ""
+    ask_files(mut s, true)
+    add_files(mut s, "file:///a/caf%C3%A9%20100%25.png\r\nfile:///b.txt\r\n")
+    assert s.draft == "\"/a/café 100%.png\" /b.txt "
+    ask_files(mut s, true)
+    add_files(mut s, "nothing\n")
+    assert s.draft.ends_with("/b.txt ") && s.status == "nothing to paste"
 }
