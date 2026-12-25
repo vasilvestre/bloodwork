@@ -1,0 +1,210 @@
+namespace app
+
+fn long_talk() -> State {
+    let s = state_with([Session { agent: .Claude, title: "Fix the door", ..agent_session("a", false) }, agent_session("b", false)])
+    for i in 0..30u64 { s.talk_log.push(Say { mine: i % 2u64 == 0u64, text: "message $i\nand its second line" }) }
+    s
+}
+
+test "talk keeps what the user and claude said, in order, and nothing else" {
+    let user = "{\"type\":\"user\",\"message\":{\"content\":\"Fix the **door**\"}}"
+    let meta = "{\"type\":\"user\",\"isMeta\":true,\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hidden\"}]}}"
+    let tool = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"noise\"}]}}"
+    let notice = "{\"type\":\"user\",\"message\":{\"content\":\"<task-notification>x\"}}"
+    let said = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"# Done\\n\\n\\n- `door.rs` fixed\"}]}}"
+    let got = claude_talk("cut off\"}\n$user\n$meta\n$tool\n$notice\n$said\n")
+    assert got == [Say { mine: true, text: "Fix the door" }, Say { mine: false, text: "# Done\n\n- door.rs fixed" }]
+    assert claude_talk("{\"type\":\"user\",\"message\":{\"content\":\"<system-reminder>\\nx</system-reminder>\\nDo it\"}}") == [Say { mine: true, text: "Do it" }]
+    assert after_reminders("Background (from the session that started this one):\nlong\n\nTask:\nPaint it") == "Paint it"
+    // Claude may well start with a sign that marks a notice on the user's side.
+    assert claude_talk(said.replace("# Done", "<b> is a tag"))[0].text.starts_with("<b> is a tag")
+    let oc = opencode_talk("{\"data\":[{\"type\":\"user\",\"text\":\"Hi\"},{\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"hm\"},{\"type\":\"text\",\"text\":\"Hello\"}]}]}")
+    assert oc == [Say { mine: true, text: "Hi" }, Say { mine: false, text: "Hello" }]
+}
+
+test "talk opens on Enter, scrolls without walking away, and Escape closes it" {
+    let s = long_talk()
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    tap(mut w, mut s, .Enter)
+    assert talking(s) && s.talk == "cl_a" && s.opened is .None
+    s.talk_for = s.talk.clone()
+    tap(mut w, mut s, .Up)
+    assert s.talk_back == 57 && s.selected == 0u64
+    // It stops at the first message.
+    for _ in 0..80u64 { tap(mut w, mut s, .Up) }
+    let top = s.talk_back
+    tap(mut w, mut s, .Up)
+    assert s.talk_back == top && top < 120 * 19
+    tap(mut w, mut s, .Down)
+    assert s.talk_back == top - 57
+    tap(mut w, mut s, .Tab)
+    assert s.talk == "oc_b" && s.talk_back == 0
+    tap(mut w, mut s, .Escape)
+    assert !talking(s) && s.page == .Office
+}
+
+test "talk stays open on a click inside and closes on one outside or when its session ends" {
+    let s = long_talk()
+    act(mut s, .Talk)
+    let w = ui.Scene.open<Msg>(1024, 1100.0, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let dim = ui.key("root").child("tiles").child("talk_dim")
+    let .Some(inside) = ui.Scene.rect_of(w, dim.child("talk")) else { assert false; return }
+    w.input_with(mut s, .Wheel { x: inside.x + 50.0, y: inside.y + 200.0, dy: -60.0 }, draw_ui, on_test)
+    assert s.talk_back == 60 || s.talk_back == 180
+    assert last_asked(s.talk_log) == "message 28\nand its second line"
+    tap_card(mut w, mut s, inside)
+    assert talking(s)
+    act(mut s, .Char { ch: 'h' })
+    act(mut s, .CancelDraft)
+    assert talking(s) && s.draft.is_empty()
+    let .Some(all) = ui.Scene.rect_of(w, dim) else { assert false; return }
+    tap_card(mut w, mut s, ui.Rect { x: all.x, y: all.y, w: inside.x - all.x, h: all.h })
+    assert !talking(s)
+    act(mut s, .Talk)
+    refresh(mut s, [agent_session("b", false)])
+    assert s.talk.is_empty()
+}
+
+test "talk puts the user on the right, claude on the left, and wraps within the window" {
+    let s = long_talk()
+    s.talk_log = [Say { mine: true, text: "Hi" }, Say { mine: false, text: "${std.text.repeat("word ", 60u64)}\n${std.text.repeat("/path", 80u64)}" }]
+    act(mut s, .Talk)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let talk = ui.key("root").child("tiles").child("talk_dim").child("talk")
+    let .Some(r) = ui.Scene.rect_of(w, talk) else { assert false; return }
+    let .Some(hi) = ui.Scene.rect_of(w, talk.child("log").index(0u64).child("text")) else { assert false; return }
+    // Two gap lines come between them.
+    let .Some(long) = ui.Scene.rect_of(w, talk.child("log").index(3u64).child("text")) else { assert false; return }
+    assert hi.x > r.x + r.w * 0.8 && hi.x + hi.w <= r.x + r.w
+    assert long.x < r.x + 20.0 && long.x + long.w <= r.x + r.w * 0.75 && long.h < 2.0 * LINE_H
+}
+
+test "talk opens over the map from the footer, and closing it leaves you on the map" {
+    let s = floor_company([agent_session("a", false)])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let footer = ui.key("root").child("footer")
+    let .Some(speech) = ui.Scene.rect_of(w, footer.child("speech_box")) else { assert false; return }
+    tap_card(mut w, mut s, speech)
+    assert talking(s) && s.page == .Campus
+    let desk = s.selected
+    tap(mut w, mut s, .Right)
+    assert talking(s) && s.selected == desk
+    tap(mut w, mut s, .Escape)
+    assert !talking(s) && s.page == .Campus
+    // Enter still walks in first, and only then reads.
+    tap(mut w, mut s, .Enter)
+    assert !talking(s) && s.page == .Office
+    for _ in 0..PERM_TICKS { act(mut s, .Tick) }
+    tap(mut w, mut s, .Enter)
+    assert talking(s)
+    act(mut s, .Turn { page: .Worlds })
+    act(mut s, .Turn { page: .Worlds })
+    assert !talking(s)
+}
+
+test "talk tells what a working agent thinks and does since its last message" {
+    let said = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"On it\"}]}}"
+    let old = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/a\"}}]}}"
+    let thought = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\",\"thinking\":\"The door sticks\"}]}}"
+    let blank = thought.replace("The door sticks", "")
+    let tool = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"x\",\"description\":\"Run tests\"}}]}}"
+    let result = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"noise\"}]}}"
+    let asked = "{\"type\":\"user\",\"message\":{\"content\":\"Next\"}}"
+    assert claude_doing("$said\n$old\n$result\n$thought\n$blank\n$tool\n$result\n") == "The door sticks\nBash: Run tests"
+    assert claude_doing("$said\n$old\n$blank\n") == "Read: /a"
+    // Neither what came before its last message nor before yours.
+    assert claude_doing("$thought\n$tool\n$said\n").is_empty() && claude_doing("$tool\n$asked\n").is_empty()
+    assert opencode_doing("{\"data\":[{\"type\":\"user\",\"text\":\"Hi\"},{\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"hm\"},{\"type\":\"tool\",\"name\":\"bash\",\"state\":{\"input\":{\"command\":\"ls\"}}}]}]}") == "hm\nbash: ls"
+    let log = and_doing([Say { mine: true, text: "Hi" }], "hm")
+    assert talk_shown(log, true) == [Say { mine: true, text: "Hi" }, Say { mine: false, text: "hm\n...", live: true }]
+    assert talk_shown(log, false) == [Say { mine: true, text: "Hi" }]
+    assert talk_shown([], true) == [Say { mine: false, text: "...", live: true }]
+}
+
+/// Width of the last line of a one-message discussion, `None` when there is none.
+fn dots_width(s: State) -> Option<f32> {
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let log = ui.key("root").child("tiles").child("talk_dim").child("talk").child("log")
+    let .Some(r) = ui.Scene.rect_of(w, log.index(3u64).child("text")) else { return Option.None }
+    Option.Some(r.w)
+}
+
+test "talk moves the dots of a working agent, and shows none for an idle one" {
+    let s = long_talk()
+    s.talk_log = [Say { mine: true, text: "Hi" }]
+    s.sessions[0].busy = true
+    act(mut s, .Talk)
+    s.talk_for = s.talk.clone()
+    let .Some(one) = dots_width(s) else { assert false; return }
+    act(mut s, .Tick)
+    let .Some(two) = dots_width(s) else { assert false; return }
+    assert two > one
+    s.sessions[0].busy = false
+    assert dots_width(s) is .None
+}
+
+test "a discussion reads oldest to newest, with the latest visible" {
+    let s = long_talk()
+    s.talk_log = [
+        Say { mine: true, text: "a" },
+        Say { mine: false, text: "a longer latest message" },
+    ]
+    act(mut s, .Talk)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let log = ui.key("root").child("tiles").child("talk_dim").child("talk").child("log")
+    let .Some(lr) = ui.Scene.rect_of(w, log) else { assert false; return }
+    let .Some(first) = ui.Scene.rect_of(w, log.index(0u64).child("text")) else { assert false; return }
+    let .Some(latest) = ui.Scene.rect_of(w, log.index(3u64).child("text")) else { assert false; return }
+    assert first.y < latest.y
+    assert latest.w > first.w
+    assert latest.y >= lr.y && latest.y + latest.h <= lr.y + lr.h
+}
+
+test "the newest message is on screen when a long discussion opens" {
+    let s = long_talk()
+    act(mut s, .Talk)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let log = ui.key("root").child("tiles").child("talk_dim").child("talk").child("log")
+    let .Some(lr) = ui.Scene.rect_of(w, log) else { assert false; return }
+    let rows = ((lr.h - 2.0 * BUBBLE_EDGE) / LINE_H).to_u64()
+    let .Some(latest) = ui.Scene.rect_of(w, log.index(rows - 1u64).child("text")) else { assert false; return }
+    assert latest.y >= lr.y && latest.y + latest.h <= lr.y + lr.h
+}
+
+test "talk scrollbar thumb shows the visible part and moves with the scroll" {
+    let (y0, h) = scroll_thumb(40u64, 10u64, 0u64, 200.0)
+    assert h == 50.0 && y0 == 150.0
+    let (y1, h1) = scroll_thumb(40u64, 10u64, 15u64, 200.0)
+    assert h1 == 50.0 && y1 == 75.0
+    let (y2, h2) = scroll_thumb(40u64, 10u64, 30u64, 200.0)
+    assert h2 == 50.0 && y2 == 0.0
+    // The scroll never passes the track ends.
+    let (y3, _) = scroll_thumb(40u64, 10u64, 99u64, 200.0)
+    assert y3 == 0.0
+    // No overflow: the thumb fills the track.
+    let (y4, h4) = scroll_thumb(10u64, 10u64, 0u64, 200.0)
+    assert h4 == 200.0 && y4 == 0.0
+    // More content makes a smaller thumb.
+    let (_, small) = scroll_thumb(80u64, 10u64, 0u64, 200.0)
+    assert small == 25.0 && small < h
+}
+
+test "opencode messages come from its newest-first API and still read oldest first" {
+    let thread = "{\"data\":[{\"time\":{\"created\":20},\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Later\"}]},{\"time\":{\"created\":10},\"type\":\"user\",\"text\":\"Hi\"}]}"
+    assert opencode_talk(thread) == [Say { mine: true, text: "Hi" }, Say { mine: false, text: "Later" }]
+    assert last_asked(opencode_talk(thread)) == "Hi"
+    let busy = "{\"data\":[{\"time\":{\"created\":30},\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"hm\"},{\"type\":\"tool\",\"name\":\"bash\",\"state\":{\"input\":{\"command\":\"ls\"}}}]},{\"time\":{\"created\":20},\"type\":\"user\",\"text\":\"Hi\"}]}"
+    assert opencode_doing(busy) == "hm\nbash: ls"
+}

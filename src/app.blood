@@ -57,6 +57,24 @@ pub struct Session {
     pub resume_id: str = ""
     pub background: bool = false
     pub cwd: str = ""
+    /// Repository root and checkout details read from the effective checkout, without running git.
+    pub repo_root: str = ""
+    /// Folder holding the `.git` of the checkout the session is really editing.
+    pub checkout: str = ""
+    pub worktree: str = ""
+    pub branch: str = ""
+    /// File paths written by recent tool calls, relative to the checkout root.
+    pub touched: Vec<str> = []
+    /// Transcript size when `touched` was last read.
+    pub touch_size: u64 = 0
+    /// When the last write in the transcript happened, 0 when unknown.
+    pub wrote_at: i64 = 0
+    /// Session id of the agent that started this one, empty when none is exposed.
+    pub parent: str = ""
+    /// Why another session may overwrite its files, empty when alone.
+    pub collision: str = ""
+    /// Session keys of the sessions it collides with.
+    pub conflicts: Vec<str> = []
 }
 
 struct Board {
@@ -66,6 +84,10 @@ struct Board {
     now: i64 = 0
     /// The world whose music should be playing.
     song: Option<World> = Option.None
+    /// The discussion to read, then the last one read and whose it is.
+    talk_ask: Option<TalkAsk> = Option.None
+    talk: Vec<Say> = []
+    talk_for: str = ""
     /// Who should write the thoughts, what they wrote, and whether they last failed to.
     muse: Muse = .Jokes
     musings: Vec<Musing> = []
@@ -90,6 +112,10 @@ pub struct State {
     /// Folder of the current office.
     pub office: str = ""
     pub page: Page = .Office
+    /// Quick search palette open, its query and highlighted row.
+    pub search_open: bool = false
+    pub search_query: str = ""
+    pub search_pick: u64 = 0
     /// The map is where you live, and where other pages return to. Off once you walk into an office.
     pub floor: bool = false
     /// Line picked in the archive, or card picked among the worlds.
@@ -129,6 +155,8 @@ pub struct State {
     here: Release = Release {}
     update: Release = Release {}
     pub music: bool = false
+    /// Desktop notifications when a session starts waiting.
+    pub notify: bool = true
     pub muse: Muse = .Jokes
     /// Written by an AI, empty until it has.
     musings: Vec<Musing> = []
@@ -139,6 +167,12 @@ pub struct State {
     pub status: str = ""
     /// Session key picked with Tab.
     pub chosen: str = ""
+    /// Session key of the open discussion, "" when closed, and how many points it is scrolled up.
+    pub talk: str = ""
+    pub talk_back: i64 = 0
+    /// Messages read, and the session they belong to.
+    pub talk_log: Vec<Say> = []
+    pub talk_for: str = ""
     /// The permission request on screen, the tick it appeared at, and the last one answered.
     pub perm_seen: str = ""
     pub perm_tick: u64 = 0
@@ -183,10 +217,22 @@ pub enum Msg {
     Reject
     NextSession
     NextWaiting
+    /// Opens the discussion with the agent in front, or with a given one.
+    Talk
+    TalkTo { index: u64 }
+    CloseTalk
+    Scroll { to: i64 }
     StepOffice { right: bool }
     EnterOffice { index: u64 }
     /// Goes to a desk on the map, and into its office when you are already there.
     PickDesk { office: u64, desk: u64 }
+    SearchOpen
+    SearchClose
+    SearchChar { ch: u32 }
+    SearchBackspace
+    SearchUp
+    SearchDown
+    SearchPick
     Turn { page: Page }
     Fire
     Hire { index: u64 }
@@ -237,7 +283,7 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     mark_claude(mut roster, home)
     let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
     let (own, own_problems) = load_own(home)
-    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", muse: muse_of(home), unstable: channel_of(home) == "unstable", here: release_here(), now: std.time.wall_ns() / 1_000_000_000 }
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", notify: notify_on(home), muse: muse_of(home), unstable: channel_of(home) == "unstable", here: release_here(), now: std.time.wall_ns() / 1_000_000_000 }
     wear_named(mut s, read_file(std.path.join(home, WORLD_FILE)))
     arrange(mut s, [])
     for o in s.offices {
@@ -355,6 +401,7 @@ fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Share
         b.song = song
         if chosen { b.muse = muse }
     })
+    talk_swap(mut s, board)
 }
 
 fn update(mut s: State, move msg: Msg) {
@@ -436,14 +483,56 @@ fn update(mut s: State, move msg: Msg) {
             s.status = ""
         }
         .CancelDraft => {
+            // Escape gives up the reply first, and the discussion once there is none.
+            if s.draft.is_empty() { s.talk = "" }
             drop_focus(mut s)
+            s.chosen = s.talk.clone()
         }
+        .Talk => open_talk(mut s)
+        .TalkTo { index } => {
+            if index < s.sessions.len() && (session_key(s.sessions[index]) == focus_key(s) || may_leave(mut s)) {
+                s.selected = s.sessions[index].project
+                s.chosen = session_key(s.sessions[index])
+                open_talk(mut s)
+            }
+        }
+        .CloseTalk => { s.talk = "" }
+        .Scroll { to } => { s.talk_back = to }
+        .SearchOpen => {
+            if footer_open(s) && !s.projects.is_empty() && !s.search_open {
+                s.search_open = true
+                s.search_query = ""
+                s.search_pick = 0u64
+            }
+        }
+        .SearchClose => { search_off(mut s) }
+        .SearchChar { ch } => {
+            if printable(ch) {
+                s.search_query = append_char(s.search_query, ch)
+                s.search_pick = 0u64
+            }
+        }
+        .SearchBackspace => {
+            s.search_query = drop_last_char(s.search_query)
+            s.search_pick = 0u64
+        }
+        .SearchUp => search_move(mut s, -1)
+        .SearchDown => search_move(mut s, 1)
+        .SearchPick => { let _ = go_hit(mut s) }
         .PinFocus => { s.chosen = focus_key(s) }
         .Send => {}
         .AllowOnce => {}
         .Reject => {}
-        .NextSession => { next_session(mut s) }
-        .NextWaiting => { if may_leave(mut s) { next_waiting(mut s) } }
+        .NextSession => {
+            next_session(mut s)
+            if !s.talk.is_empty() { open_talk(mut s) }
+        }
+        .NextWaiting => {
+            if may_leave(mut s) {
+                next_waiting(mut s)
+                if !s.talk.is_empty() { open_talk(mut s) }
+            }
+        }
         .StepOffice { right } => { if !(s.page is .Archive) && may_leave(mut s) { step_office(mut s, right) } }
         .EnterOffice { index } => {
             if may_leave(mut s) {
@@ -463,6 +552,7 @@ fn update(mut s: State, move msg: Msg) {
         }
         .Turn { page } => {
             if may_leave(mut s) {
+                s.talk = ""
                 if page is .Campus { s.floor = !(s.page is .Campus) }
                 s.page = if page is .Campus || page is .Office || s.page == page { ground(s) } else { page }
                 s.cursor = if s.page is .Worlds { worn_index(s) } else { 0u64 }
@@ -495,9 +585,41 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             update(mut s, move msg)
             cmds.focus(ui.Id.none())
         }
+        .Talk | .TalkTo { .. } => {
+            update(mut s, move msg)
+            // Ready to type, unless y or n is what it waits for.
+            if focus_index(s) is .Some(fi) {
+                if can_reply(s.sessions[fi]) && s.sessions[fi].perm_id.is_empty() { cmds.focus(ui.key("root").child("footer").child("reply")) }
+            }
+        }
+        .CloseTalk => {
+            update(mut s, move msg)
+            cmds.focus(ui.Id.none())
+        }
+        .SearchOpen => {
+            update(mut s, move msg)
+            if s.search_open { cmds.focus(search_id()) }
+        }
+        .SearchClose => {
+            update(mut s, move msg)
+            cmds.focus(ui.Id.none())
+        }
+        .SearchPick => {
+            update(mut s, move msg)
+            if !s.search_open {
+                let reply = false
+                if talking(s) {
+                    if focus_index(s) is .Some(fi) {
+                        if can_reply(s.sessions[fi]) && s.sessions[fi].perm_id.is_empty() { reply = true }
+                    }
+                }
+                if reply { cmds.focus(ui.key("root").child("footer").child("reply")) } else { cmds.focus(ui.Id.none()) }
+            }
+        }
         _ => update(mut s, move msg)
     }
     sync_draft(mut s)
+    sync_talk(mut s)
     // A request that came up behind another page is only on screen from now on.
     if away && footer_open(s) { s.perm_tick = s.tick }
 }
@@ -579,7 +701,7 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
             return
         }
     }
-    // Enter in the reply box with nothing typed opens the project, like Enter elsewhere.
+    // Enter in the reply box with nothing typed opens the discussion, like Enter elsewhere.
     if msg is .Send && !s.draft.trim().is_empty() {
         send_reply(mut s)
         return
@@ -611,15 +733,19 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
         if staff_text(s.decisions) != before { save_staff(mut s) }
         return
     }
-    if msg is .Open || msg is .Send {
+    if msg is .Open || msg is .Send || msg is .Talk {
         // A held key repeats, and each repeat makes the wait longer.
         if s.tick < s.enter_tick {
             s.enter_tick = s.tick + PERM_TICKS
             return
         }
         // From the map, Enter first walks in.
-        if s.page is .Campus {
+        if s.page is .Campus && !(msg is .Talk) && !talking(s) {
             on_msg(mut s, .EnterOffice { index: office_index(s) }, mut cmds)
+            return
+        }
+        if !(msg is .Open) && focus_index(s) is .Some(_) {
+            if !talking(s) { apply(mut s, .Talk, mut cmds) }
             return
         }
         if s.selected < s.projects.len() {
@@ -666,6 +792,7 @@ pub fn main() -> u8 {
             scope {
                 let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
                 let band = fork { music_worker(board.share(), home.clone()) }
+                let reader = fork { talk_worker(board.share(), home.clone()) }
                 let updater = fork { update_worker(board.share(), home.clone()) }
                 let muser = fork { muse_worker(board.share(), home.clone()) }
                 board_read(mut s, board)
@@ -680,6 +807,7 @@ pub fn main() -> u8 {
                 }
                 close_board(board)
                 std.tasks.Task.cancel(move band)
+                std.tasks.Task.cancel(move reader)
                 std.tasks.Task.cancel(move updater)
                 std.tasks.Task.cancel(move muser)
                 std.tasks.Task.cancel(move worker)

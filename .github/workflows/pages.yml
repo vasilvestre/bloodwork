@@ -1,0 +1,66 @@
+# Publishes the web demo to https://vasilvestre.dev/bloodwork/. Its limits are in web/README.md.
+name: Web demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  # Keep both in step with the release workflow.
+  BLOOD_VERSION: 0.0.22
+  BLOOD_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          dir=~/.blood/toolchains/v$BLOOD_VERSION
+          mkdir -p "$dir" ~/.blood/bin
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$dir"
+          ln -s "toolchains/v$BLOOD_VERSION" ~/.blood/default
+          ln -s ../default/blood ~/.blood/bin/blood
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends clang-19 lld-19
+
+      - name: Build the demo
+        run: |
+          blood pkg fetch
+          web/build.sh
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job that may publish, and it runs nothing from the repository.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

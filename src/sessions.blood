@@ -39,6 +39,7 @@ struct ClaudeRow {
     status: str
     name: str
     waiting: str
+    parent: str = ""
 }
 
 fn parse_opencode_active(text: str) -> Vec<str> {
@@ -184,6 +185,17 @@ fn parse_session_info(text: str) -> (str, str) {
     (title, dir)
 }
 
+fn parse_session_parent(text: str) -> str {
+    let parsed: Option<std.json.Doc> = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => Option.None }
+    let .Some(doc) = parsed else { return "" }
+    let .Some(data) = doc.root().get("data") else { return "" }
+    for key in ["parentID", "parentId", "parentSessionId", "parent"] {
+        let p = node_str(data, key)
+        if !p.is_empty() { return p }
+    }
+    ""
+}
+
 fn parse_opencode_messages(text: str) -> (str, str) {
     let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
     let .Some(doc) = parsed else { return ("", "") }
@@ -229,6 +241,11 @@ fn parse_claude_agents(text: str) -> Vec<ClaudeRow> {
         let id = if id.is_empty() { node_str(item, "sessionId") } else { id }
         let cwd = node_str(item, "cwd")
         if id.is_empty() || cwd.is_empty() { continue }
+        let parent = ""
+        for key in ["parentSessionId", "parentId", "parentID", "parent"] {
+            let p = node_str(item, key)
+            if parent.is_empty() && !p.is_empty() { parent = p }
+        }
         out.push(ClaudeRow {
             id,
             uuid: node_str(item, "sessionId"),
@@ -237,7 +254,8 @@ fn parse_claude_agents(text: str) -> Vec<ClaudeRow> {
             state: node_str(item, "state"),
             status: node_str(item, "status"),
             name: node_str(item, "name"),
-            waiting: node_str(item, "waitingFor")
+            waiting: node_str(item, "waitingFor"),
+            parent
         })
     }
     out
@@ -247,6 +265,58 @@ fn parse_claude_state(text: str) -> str {
     let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
     let .Some(doc) = parsed else { return "" }
     node_str(doc.root(), "detail")
+}
+
+/// The last thing Claude wrote in these transcript lines, "" when they hold none.
+fn last_claude_text(tail: str) -> str {
+    let lines = std.text.lines(tail)
+    let i = lines.len()
+    while i > 0u64 {
+        i = i - 1u64
+        // Cheap test first: most lines are large tool results.
+        if !std.text.contains(lines[i], "\"type\":\"text\"") { continue }
+        // The first line is usually cut, and does not parse.
+        let parsed = try { Option.Some(std.json.Doc.parse(lines[i])?) } catch { std.json.Bad { .. } => .None }
+        let .Some(doc) = parsed else { continue }
+        let root = doc.root()
+        if node_str(root, "type") != "assistant" { continue }
+        let .Some(msg) = root.get("message") else { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if !content.is_array() { continue }
+        let says = ""
+        for j in 0..content.len() {
+            let .Some(part) = content.at(j) else { continue }
+            if node_str(part, "type") == "text" { says = std.text.trim(node_str(part, "text")) }
+        }
+        if !says.is_empty() { return says }
+    }
+    ""
+}
+
+/// The closing question when there is one, since that is what a reply answers, else the whole text.
+fn reply_part(text: str) -> str {
+    if !std.text.ends_with(text, "?") { return text.clone() }
+    let lines = std.text.lines(text)
+    lines[lines.len() - 1u64].clone()
+}
+
+/// The last `max` bytes of a file, "" when it is absent or unreadable.
+fn read_tail(path: str, max: u64) -> str needs { std.sys.Fs } {
+    let bytes = try {
+        let size = std.sys.Fs.stat(path)?.len
+        let n = if size < max { size } else { max }
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        Option.Some(std.sys.Fs.read_exact_at(fd, size - n, n)?)
+    } catch { std.sys.IoError { .. } => .None }
+    let .Some(got) = bytes else { return "" }
+    std.text.from_utf8_lossy(got)
+}
+
+/// Transcripts reach tens of megabytes, so only their end is read, further back when tools filled it.
+fn claude_says(path: str) -> str needs { std.sys.Fs } {
+    let near = last_claude_text(read_tail(path, 65_536u64))
+    reply_part(if near.is_empty() { last_claude_text(read_tail(path, 1_048_576u64)) } else { near })
 }
 
 fn parse_claude_session_id(text: str) -> str {
@@ -365,6 +435,365 @@ fn trim_slash(path: str) -> str {
     out
 }
 
+/// (gitdir, is_worktree) of the checkout at `dir`, ("", false) when it has none.
+fn git_dir_of(dir: str) -> (str, bool) needs { std.sys.Fs } {
+    let git = std.path.join(dir, ".git")
+    let found: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(git)?) } catch { std.sys.IoError { .. } => Option.None }
+    let .Some(stat) = found else { return ("", false) }
+    match stat.kind {
+        .Dir => return (git.clone(), false)
+        .File => {
+            let link = read_file(git).trim()
+            if link.starts_with("gitdir: ") {
+                let target = link[8..std.text.len(link)].clone()
+                let abs = if target.starts_with("/") { target } else { std.path.join(dir, target) }
+                return (std.path.normalize(abs), true)
+            }
+        }
+        _ => {}
+    }
+    ("", false)
+}
+
+fn strip_worktrees(gitdir: str) -> str {
+    let n = std.text.len(gitdir)
+    let key = "/worktrees/"
+    let at = 0u64
+    let cut: Option<u64> = Option.None
+    while at < n {
+        match std.text.find_sub_in(gitdir, at, n, key) {
+            .Some(i) => {
+                cut = Option.Some(i)
+                at = i + 1u64
+            }
+            .None => { at = n }
+        }
+    }
+    match cut {
+        .Some(i) => gitdir[0..i].clone()
+        .None => ""
+    }
+}
+
+fn worktree_repo_root(gitdir: str) -> str needs { std.sys.Fs } {
+    let common = read_file(std.path.join(gitdir, "commondir")).trim()
+    let base = if common.is_empty() {
+        strip_worktrees(gitdir)
+    } else if common.starts_with("/") {
+        std.path.normalize(common)
+    } else {
+        std.path.normalize(std.path.join(gitdir, common))
+    }
+    if base.is_empty() { return "" }
+    parent_dir(base)
+}
+
+fn git_branch(gitdir: str) -> str needs { std.sys.Fs } {
+    let head = read_file(std.path.join(gitdir, "HEAD")).trim()
+    if head.is_empty() { return "" }
+    if head.starts_with("ref: ") {
+        let target = head[5..std.text.len(head)].clone()
+        if target.starts_with("refs/heads/") { return target[11..std.text.len(target)].clone() }
+        return leaf(target)
+    }
+    if std.text.len(head) >= 7u64 { return head[0..7u64].clone() }
+    head
+}
+
+/// (repository root, checkout root, worktree name, branch) from `cwd`, files only.
+fn git_meta(cwd: str) -> (str, str, str, str) needs { std.sys.Fs } {
+    let start = trim_slash(cwd)
+    if start.is_empty() { return ("", "", "", "") }
+    let dir = start.clone()
+    let gitdir = ""
+    let worktree = false
+    let done = false
+    while !done {
+        let (g, w) = git_dir_of(dir)
+        if !g.is_empty() {
+            gitdir = g
+            worktree = w
+            done = true
+        } else {
+            if dir == "/" { break }
+            let up = parent_dir(dir)
+            if up.is_empty() || up == dir { break }
+            dir = up
+        }
+    }
+    if gitdir.is_empty() { return ("", "", "", "") }
+    let repo_root = if worktree { worktree_repo_root(gitdir) } else { dir.clone() }
+    let name = if worktree { leaf(gitdir) } else { "" }
+    let branch = git_branch(gitdir)
+    (repo_root, dir, name, branch)
+}
+
+fn write_tool_name(name: str) -> bool {
+    for n in ["Edit", "Write", "MultiEdit", "NotebookEdit", "edit", "write", "multiedit", "notebookedit", "patch", "apply_patch"] {
+        if name == n { return true }
+    }
+    false
+}
+
+fn patch_line_path(line: str) -> str {
+    for prefix in ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", "+++ b/", "+++ "] {
+        if line.starts_with(prefix) {
+            let p = line[std.text.len(prefix)..std.text.len(line)].trim().clone()
+            if !p.is_empty() && p != "/dev/null" { return p }
+        }
+    }
+    ""
+}
+
+fn patch_paths(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in std.text.lines(text) {
+        let p = patch_line_path(raw.trim())
+        if !p.is_empty() && !out.contains(p.clone()) { out.push(p) }
+    }
+    out
+}
+
+/// Paths written by a tool part: edits, writes, notebook edits and patch text.
+fn write_paths(part: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let kind = node_str(part, "type")
+    if kind != "tool" && kind != "tool_use" { return out }
+    let name = node_str(part, "name")
+    if !write_tool_name(name) { return out }
+    let holder = part.get("state") ?? part
+    let .Some(input) = holder.get("input") else { return out }
+    if !input.is_object() { return out }
+    for key in ["file_path", "filePath", "path", "notebook_path"] {
+        let p = node_str(input, key)
+        if !p.is_empty() { out.push(p) }
+    }
+    if name == "patch" || name == "apply_patch" {
+        for key in ["patchText", "patch", "diff", "text", "input"] {
+            let text = node_str(input, key)
+            if text.is_empty() { continue }
+            for p in patch_paths(text) {
+                if !out.contains(p.clone()) { out.push(p.clone()) }
+            }
+        }
+    }
+    out
+}
+
+fn parse_stamp(text: str) -> i64 {
+    let t = text.trim()
+    if t.is_empty() { return 0i64 }
+    let parsed: Option<std.time.Timestamp> = try { Option.Some(std.time.parse_rfc3339(t)?) } catch { std.Malformed { .. } => Option.None }
+    match parsed {
+        .Some(ts) => ts.ns / 1_000_000_000
+        .None => 0i64
+    }
+}
+
+/// File paths written by claude `tool_use` parts, and when the last one was.
+fn claude_writes(tail: str) -> (Vec<str>, i64) {
+    let out: Vec<str> = []
+    let at = 0i64
+    for line in std.text.lines(tail) {
+        if !std.text.contains(line, "\"tool_use\"") { continue }
+        let parsed: Option<std.json.Doc> = try { Option.Some(std.json.Doc.parse(line)?) } catch { std.json.Bad { .. } => Option.None }
+        let .Some(doc) = parsed else { continue }
+        let root = doc.root()
+        let .Some(msg) = root.get("message") else { continue }
+        let .Some(content) = msg.get("content") else { continue }
+        if !content.is_array() { continue }
+        let stamp = node_str(root, "timestamp")
+        let stamp_at = parse_stamp(stamp)
+        for i in 0..content.len() {
+            let .Some(part) = content.at(i) else { continue }
+            if node_str(part, "type") != "tool_use" { continue }
+            let paths = write_paths(part)
+            if paths.is_empty() { continue }
+            for p in paths { out.push(p.clone()) }
+            if stamp_at > 0i64 { at = stamp_at }
+        }
+    }
+    (out, at)
+}
+
+fn positive_i64(node: std.json.DocNode, key: str) -> i64 {
+    let .Some(v) = node.get(key) else { return 0i64 }
+    let n = v.as_i64() ?? 0
+    if n > 0 { n } else { 0i64 }
+}
+
+fn opencode_time(msg: std.json.DocNode) -> i64 {
+    let stamp = parse_stamp(node_str(msg, "timestamp"))
+    if stamp > 0i64 { return stamp }
+    let raw = positive_i64(msg, "created")
+    let nested = match msg.get("time") {
+        .Some(time) => {
+            let c = positive_i64(time, "created")
+            if c > 0 { c } else { positive_i64(time, "start") }
+        }
+        .None => 0i64
+    }
+    let raw = if nested > 0i64 { nested } else { raw }
+    if raw <= 0i64 { return 0i64 }
+    if raw > 100_000_000_000i64 { raw / 1000i64 } else { raw }
+}
+
+/// File paths written by opencode tool parts in a message list, and when the last one was.
+fn opencode_writes(text: str) -> (Vec<str>, i64) {
+    let out: Vec<str> = []
+    let at = 0i64
+    let parsed: Option<std.json.Doc> = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => Option.None }
+    let .Some(doc) = parsed else { return (out, at) }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return (out, at) }
+    if !data.is_array() { return (out, at) }
+    for i in 0..data.len() {
+        let .Some(msg) = data.at(i) else { continue }
+        let msg_at = opencode_time(msg)
+        for key in ["content", "parts"] {
+            match msg.get(key) {
+                .Some(list) => {
+                    if list.is_array() {
+                        for j in 0..list.len() {
+                            let .Some(part) = list.at(j) else { continue }
+                            let paths = write_paths(part)
+                            if paths.is_empty() { continue }
+                            for p in paths { out.push(p.clone()) }
+                            if msg_at > 0i64 { at = msg_at }
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+    }
+    (out, at)
+}
+
+fn repo_path(file: str, cwd: str, check_root: str) -> str {
+    let raw = file.trim()
+    if raw.is_empty() { return "" }
+    let abs = if raw.starts_with("/") {
+        std.path.normalize(raw)
+    } else {
+        std.path.normalize(std.path.join(cwd, raw))
+    }
+    if check_root.is_empty() || !abs.starts_with("/") { return abs }
+    let rel = std.path.relative(std.path.normalize(check_root), abs)
+    if rel.is_empty() || rel == "." || rel == ".." || rel.starts_with("../") { return abs.clone() }
+    rel
+}
+
+fn normalize_touches(raw: Vec<str>, cwd: str, check_root: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in raw {
+        let q = repo_path(p, cwd, check_root)
+        if !q.is_empty() && !out.contains(q.clone()) { out.push(q) }
+    }
+    out
+}
+
+/// Git metadata of the checkout a session is really editing: its latest write path wins.
+fn git_meta_from_writes(writes: Vec<str>, cwd: str) -> (str, str, str, str) needs { std.sys.Fs } {
+    let i = writes.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let raw = writes[i].trim()
+        if raw.is_empty() { continue }
+        let abs = if raw.starts_with("/") {
+            std.path.normalize(raw)
+        } else {
+            std.path.normalize(std.path.join(cwd, raw))
+        }
+        let meta = git_meta(abs)
+        if !meta.0.is_empty() { return meta }
+    }
+    git_meta(cwd)
+}
+
+fn log_size(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0u64 }
+}
+
+fn prev_session(prev: Vec<Session>, agent: Agent, id: str) -> Option<Session> {
+    for sess in prev {
+        if sess.agent == agent && sess.id == id { return Option.Some(sess.clone()) }
+    }
+    Option.None
+}
+
+/// What to call a session in a warning: its title, else the folder it runs in.
+fn session_topic(sess: Session) -> str {
+    if !sess.title.is_empty() { return sess.title.clone() }
+    let cwd = trim_slash(sess.cwd)
+    if cwd.is_empty() { return session_key(sess) }
+    let name = leaf(cwd)
+    if name.is_empty() { session_key(sess) } else { name }
+}
+
+fn add_collision(mut sessions: Vec<Session>, at: u64, peer: u64, warning: str) {
+    let both = if sessions[at].collision.is_empty() {
+        warning.clone()
+    } else {
+        std.text.concat(sessions[at].collision.clone(), std.text.concat("; ", warning))
+    }
+    sessions[at].collision = both
+    let key = session_key(sessions[peer].clone())
+    if !sessions[at].conflicts.contains(key.clone()) { sessions[at].conflicts.push(key) }
+}
+
+fn session_active(sess: Session, now: i64) -> bool {
+    if sess.busy { return true }
+    if sess.wrote_at <= 0i64 { return false }
+    if now <= 0i64 { return true }
+    sess.wrote_at >= now - 1800i64
+}
+
+fn related_sessions(a: Session, b: Session) -> bool {
+    if !a.parent.is_empty() {
+        if a.parent == b.id || a.parent == b.resume_id { return true }
+    }
+    if !b.parent.is_empty() {
+        if b.parent == a.id || b.parent == a.resume_id { return true }
+    }
+    false
+}
+
+/// Flags sessions in the same checkout, or different checkouts of one repository touching one file.
+fn detect_collisions(mut sessions: Vec<Session>, now: i64) {
+    for sess in mut sessions {
+        sess.collision = ""
+        sess.conflicts = []
+    }
+    for i in 0..sessions.len() {
+        for j in i + 1u64..sessions.len() {
+            let a = sessions[i].clone()
+            let b = sessions[j].clone()
+            if related_sessions(a, b) { continue }
+            if !session_active(a, now) || !session_active(b, now) { continue }
+            let ca = trim_slash(a.checkout)
+            let cb = trim_slash(b.checkout)
+            if !ca.is_empty() && ca == cb {
+                let ta = session_topic(a)
+                let tb = session_topic(b)
+                add_collision(mut sessions, i, j, "same checkout as ${tb}")
+                add_collision(mut sessions, j, i, "same checkout as ${ta}")
+                continue
+            }
+            if a.repo_root.is_empty() || a.repo_root != b.repo_root { continue }
+            let ta = session_topic(a)
+            let tb = session_topic(b)
+            let reported: Vec<str> = []
+            for f in a.touched.clone() {
+                if !b.touched.contains(f.clone()) || reported.contains(f.clone()) { continue }
+                reported.push(f.clone())
+                add_collision(mut sessions, i, j, "also edited in ${tb}'s worktree: ${f}")
+                add_collision(mut sessions, j, i, "also edited in ${ta}'s worktree: ${f}")
+            }
+        }
+    }
+}
+
 fn map_project(projects: Vec<Project>, cwd: str) -> Option<u64> {
     let c = trim_slash(cwd)
     if c.is_empty() { return Option.None }
@@ -410,7 +839,7 @@ fn cancelled_now() -> bool needs { std.tasks.Tasks } {
 }
 
 /// `None` when opencode could not be asked, which is not the same as no session.
-fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: Vec<Session>) -> Option<Vec<Session>> needs { std.sys.Process, std.tasks.Tasks } {
+fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: Vec<Session>) -> Option<Vec<Session>> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
     let out: Vec<Session> = []
     if cancelled_now() { return Option.None }
     let active_text = run_capture("opencode", ["api", "GET", "/api/session/active"], CMD_TIMEOUT_NS)
@@ -463,6 +892,8 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
         let busy = active.contains(id.clone())
         let says_raw = ""
         let thinks_raw = ""
+        let written_raw: Vec<str> = []
+        let wrote_at = 0i64
         if needs_messages(attention, focus_project, proj) {
             if cancelled_now() { return Option.None }
             let msg_path = std.text.concat(info_path, "/message")
@@ -471,12 +902,19 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
                     let (s_raw, t_raw) = parse_opencode_messages(msg_raw)
                     says_raw = s_raw
                     thinks_raw = t_raw
+                    let (w_raw, w_at) = opencode_writes(msg_raw)
+                    written_raw = w_raw
+                    wrote_at = w_at
                 }
                 .None => {}
             }
         }
         let says_src = if attention && !question.is_empty() { question } else { says_raw }
-        let title_out = if title.is_empty() { id.clone() } else { title }
+        let folder = leaf(trim_slash(dir))
+        let title_out = if title.is_empty() { if folder.is_empty() { id.clone() } else { folder } } else { title }
+        let (repo_root, check_root, worktree, branch) = git_meta_from_writes(written_raw, dir)
+        let touched = normalize_touches(written_raw, dir, check_root)
+        let parent = parse_session_parent(info_raw)
         out.push(Session {
             agent: .Opencode,
             project: proj,
@@ -493,13 +931,20 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
             perm_full: pinfo.perm_full,
             resume_id: "",
             background: false,
-            cwd: dir.clone()
+            cwd: dir.clone(),
+            repo_root: repo_root.clone(),
+            checkout: check_root.clone(),
+            worktree: worktree.clone(),
+            branch: branch.clone(),
+            touched: touched.clone(),
+            wrote_at,
+            parent
         })
     }
     Option.Some(out)
 }
 
-fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+fn discover_claude(projects: Vec<Project>, home: str, prev: Vec<Session>) -> Option<Vec<Session>> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
     let out: Vec<Session> = []
     if cancelled_now() { return Option.None }
     let text = run_capture("claude", ["agents", "--json"], CMD_TIMEOUT_NS)
@@ -528,10 +973,64 @@ fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> ne
             if row.kind == "background" && !state_text.is_empty() {
                 says_raw = parse_claude_state(state_text)
             }
-            if says_raw.is_empty() { says_raw = row.waiting.clone() }
+        }
+        let log = "$home/.claude/projects/${claude_slug(row.cwd)}/${row.uuid}.jsonl"
+        if says_raw.is_empty() {
+            says_raw = if row.uuid.is_empty() { "" } else { claude_says(log) }
+            if attention && !row.waiting.is_empty() {
+                says_raw = if says_raw.is_empty() { row.waiting.clone() } else { "${row.waiting}: $says_raw" }
+            }
         }
         let resume_id = claude_resume_id(resume, state_text)
-        let title = if row.name.is_empty() { row.id.clone() } else { row.name.clone() }
+        let folder = leaf(trim_slash(row.cwd))
+        let title = if row.name.is_empty() { if folder.is_empty() { row.id.clone() } else { folder } } else { row.name.clone() }
+        let size = if row.uuid.is_empty() { 0u64 } else { log_size(log) }
+        let reuse = false
+        let old_repo = ""
+        let old_checkout = ""
+        let old_worktree = ""
+        let old_branch = ""
+        let old_touched: Vec<str> = []
+        let old_wrote_at = 0i64
+        match prev_session(prev, .Claude, row.id) {
+            .Some(old) => {
+                if old.cwd == row.cwd && old.touch_size == size && size > 0u64 {
+                    reuse = true
+                    old_repo = old.repo_root.clone()
+                    old_checkout = old.checkout.clone()
+                    old_worktree = old.worktree.clone()
+                    old_branch = old.branch.clone()
+                    old_touched = old.touched.clone()
+                    old_wrote_at = old.wrote_at
+                }
+            }
+            .None => {}
+        }
+        let writes: Vec<str> = []
+        let write_at = 0i64
+        if !reuse && size > 0u64 {
+            let (w_raw, w_at) = claude_writes(read_tail(log, 1_048_576u64))
+            writes = w_raw
+            write_at = w_at
+        }
+        let repo_root = old_repo.clone()
+        let checkout = old_checkout.clone()
+        let worktree = old_worktree.clone()
+        let branch = old_branch.clone()
+        let touched = old_touched.clone()
+        let wrote_at = old_wrote_at
+        if !reuse {
+            let meta = git_meta_from_writes(writes, row.cwd)
+            repo_root = meta.0.clone()
+            checkout = meta.1.clone()
+            worktree = meta.2.clone()
+            branch = meta.3.clone()
+            touched = normalize_touches(writes, row.cwd, meta.1)
+            wrote_at = write_at
+            if wrote_at <= 0i64 && !touched.is_empty() && size > 0u64 {
+                wrote_at = changed_at(log)
+            }
+        }
         out.push(Session {
             agent: .Claude,
             project: proj,
@@ -544,18 +1043,32 @@ fn discover_claude(projects: Vec<Project>, home: str) -> Option<Vec<Session>> ne
             resume_id,
             background: row.kind == "background",
             cwd: row.cwd.clone(),
-            seen: if attention || busy || row.uuid.is_empty() { 0 } else { changed_at("$home/.claude/projects/${claude_slug(row.cwd)}/${row.uuid}.jsonl") }
+            repo_root: repo_root.clone(),
+            checkout: checkout.clone(),
+            worktree: worktree.clone(),
+            branch: branch.clone(),
+            touched: touched.clone(),
+            touch_size: size,
+            wrote_at,
+            parent: row.parent.clone(),
+            seen: if attention || busy || row.uuid.is_empty() { 0 } else { changed_at(log) }
         })
     }
     Option.Some(out)
 }
 
-fn discover_sessions(projects: Vec<Project>, focus_project: Option<u64>, home: str, prev: Vec<Session>) -> Vec<Session> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
-    let out = or_previous(discover_opencode(projects, focus_project, prev), prev, .Opencode)
-    for sess in or_previous(discover_claude(projects, home), prev, .Claude) {
+/// Every session, and those that began to wait since the round before.
+fn discover_sessions(projects: Vec<Project>, focus_project: Option<u64>, home: str, prev: Vec<Session>, mut waits: Waits) -> (Vec<Session>, Vec<Session>) needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let opencode = discover_opencode(projects, focus_project, prev)
+    let claude = discover_claude(projects, home, prev)
+    let news = new_waits(mut waits.opencode, opencode)
+    for sess in new_waits(mut waits.claude, claude) { news.push(sess.clone()) }
+    let out = or_previous(opencode, prev, .Opencode)
+    for sess in or_previous(claude, prev, .Claude) {
         out.push(sess.clone())
     }
-    out
+    detect_collisions(mut out, 0i64)
+    (out, news)
 }
 
 fn or_previous(got: Option<Vec<Session>>, prev: Vec<Session>, agent: Agent) -> Vec<Session> {
@@ -584,6 +1097,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
         let round = 0u64
         let roots = roots_of(home)
         let last: Vec<Session> = []
+        let waits = Waits {}
         while !done && !std.tasks.scope_token().is_cancelled() {
             let now = std.time.wall_ns() / 1_000_000_000
             let asked = roots_of(home)
@@ -604,7 +1118,8 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
                 })
             }
             round = round + 1u64
-            let sessions = discover_sessions(projects, Option.None, home, last)
+            let (sessions, news) = discover_sessions(projects, Option.None, home, last, mut waits)
+            detect_collisions(mut sessions, now)
             // A round costs about 0.5 s of CPU in CLI startups, so slow down while nothing changes.
             let pause = if sessions == last { POLL_QUIET_NS } else { POLL_NS }
             mark_live(mut projects, sessions, now)
@@ -615,6 +1130,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
             })
             board_publish(board, sessions)
             last = sessions
+            tell_waits(news, home)
             let woken = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), pause)
             if woken { done = true }
         }
@@ -688,6 +1204,7 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
         .None => {}
     }
     sync_draft(mut s)
+    sync_talk(mut s)
     // Last, so that the refresh does not wipe its status.
     if result is .Some(why) { settle(mut s, why) }
 }

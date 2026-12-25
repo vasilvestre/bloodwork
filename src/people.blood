@@ -355,18 +355,22 @@ fn walk_to(mut v: ui.View<Msg>, name: str, to: (f32, f32)) -> (f32, f32) {
     // Any slower and a long trip would not settle in four seconds, which pkg/ui replaces with a dash.
     let pace = ui.motion.Spring { duration: 1.6, bounce: 0.0 }
     let quick = ui.motion.Spring { duration: 0.05, bounce: 0.0 }
-    let walk = ui.motion.Token { enter: pace, exit: pace }
+    let blink = ui.motion.Spring { duration: 0.001, bounce: 0.0 }
     let snap = ui.motion.Token { enter: quick, exit: quick }
-    // How far the trip is, as the straight line would go.
-    let trip = (v.spring("${name}_trip_u", to.0, walk), v.spring("${name}_trip_v", to.1, walk))
-    let there = trip == to
-    // Where the trip started: a spring keeps its place while its target is not a number.
-    let (hold_u, hold_v) = if there { to } else { (std.f32.NAN, std.f32.NAN) }
-    let from = (v.spring("${name}_from_u", hold_u, snap), v.spring("${name}_from_v", hold_v, snap))
-    let goal = if there { to } else {
-        let done = span(from, trip)
-        along(route(from, to), done / (done + span(trip, to)))
+    let now = ui.motion.Token { enter: blink, exit: blink }
+    // One frame behind `to`, which tells the frame a new trip starts on.
+    let turned = (v.spring("${name}_to_u", to.0, now), v.spring("${name}_to_v", to.1, now)) != to
+    // How much of the trip is done: back to 0 at once, then up to 1 at walking pace.
+    let done = v.spring("${name}_trip", if turned { 0.0 } else { 1.0 }, ui.motion.Token { enter: pace, exit: blink })
+    if turned {
+        // The trip starts where the walker is: a spring keeps its place while its target is not a number.
+        let at = (v.spring("${name}_u", std.f32.NAN, snap), v.spring("${name}_v", std.f32.NAN, snap))
+        let _ = v.spring("${name}_from_u", at.0, now)
+        let _ = v.spring("${name}_from_v", at.1, now)
+        return at
     }
-    // Softens corners, and the jump when the target changes on the way.
+    let from = (v.spring("${name}_from_u", std.f32.NAN, now), v.spring("${name}_from_v", std.f32.NAN, now))
+    let goal = if done == 1.0 { to } else { along(route(from, to), done) }
+    // Softens corners.
     (v.spring("${name}_u", goal.0, snap), v.spring("${name}_v", goal.1, snap))
 }

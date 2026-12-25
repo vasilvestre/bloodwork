@@ -1,0 +1,170 @@
+namespace app
+
+fn search_roster() -> Vec<Project> {
+    [
+        Project { name: "api", path: "/w/api", office: "/w/a" },
+        Project { name: "cap", path: "/w/cap", office: "/w/a" }
+    ]
+}
+
+fn search_crew() -> Vec<Session> {
+    [
+        Session { agent: .Opencode, project: 1u64, id: "s1", title: "Apply patch", says: "", thinks: "", attention: false, busy: true },
+        Session { agent: .Opencode, project: 1u64, id: "s2", title: "map", says: "", thinks: "", attention: false, busy: true },
+        Session { agent: .Claude, project: 0u64, id: "s3", title: "quiet", says: "secret words", thinks: "", attention: false, busy: false }
+    ]
+}
+
+fn open_search(mut w: ui.Scene<Msg>, mut s: State) {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    press(mut w, mut s, ui.KeyIn.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    assert s.search_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+}
+
+fn type_search(mut w: ui.Scene<Msg>, mut s: State, text: str) {
+    for i in 0..std.text.len(text) {
+        press(mut w, mut s, ui.KeyIn.Char { ch: std.text.byte(text, i).to_u32() }, ui.Mods {})
+    }
+}
+
+test "quick search filters and ranks prefix matches first" {
+    let roster = search_roster()
+    let crew = search_crew()
+    let got = search_hits(roster, crew, "AP")
+    assert got == [Hit.Project { index: 0u64 }, Hit.Session { index: 0u64 }, Hit.Session { index: 2u64 }, Hit.Project { index: 1u64 }, Hit.Session { index: 1u64 }]
+    assert search_hits(roster, crew, "/w/cap") == [Hit.Project { index: 1u64 }]
+    assert search_hits(roster, crew, "SECRET") == [Hit.Session { index: 2u64 }]
+    assert search_hits(roster, crew, "claude") == [Hit.Session { index: 2u64 }]
+    assert search_hits(roster, crew, "api") == [Hit.Project { index: 0u64 }, Hit.Session { index: 2u64 }]
+    assert search_hits(roster, crew, "zzz").is_empty()
+    // An empty query lists the roster then the crew.
+    assert search_hits(roster, crew, "") == [
+        Hit.Project { index: 0u64 }, Hit.Project { index: 1u64 },
+        Hit.Session { index: 0u64 }, Hit.Session { index: 1u64 }, Hit.Session { index: 2u64 }
+    ]
+    // A hit shows its kind, label and office · project.
+    let s = State { projects: [], roster: roster.clone(), crew: crew.clone() }
+    assert hit_row(s, Hit.Project { index: 0u64 }) == ("project", "api", "a · api")
+    assert hit_row(s, Hit.Session { index: 2u64 }) == ("claude", "quiet", "a · api")
+    // The list is capped.
+    let many: Vec<Project> = []
+    for i in 0..12u64 {
+        many.push(Project { name: "all$i", path: "/w/all$i", office: "/w/a" })
+    }
+    assert search_hits(many, [], "all").len() == SEARCH_ROWS
+}
+
+test "quick search opens on Ctrl+K and typing filters" {
+    let s = company([agent_at(0u64, "a", false)])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    assert s.search_query.is_empty() && s.search_pick == 0u64
+    type_search(mut w, mut s, "thr")
+    assert s.search_query == "thr"
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert ui.Scene.rect_of(w, search_id().child("hit_0").child("label")) is .Some(_)
+    assert ui.Scene.rect_of(w, search_id().child("hit_1")) is .None
+}
+
+test "quick search opens on the map too" {
+    let s = floor_company([agent_at(0u64, "x", false)])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert ui.Scene.rect_of(w, search_id()) is .Some(_)
+}
+
+test "quick search arrows move the highlighted row" {
+    let s = company([agent_at(0u64, "a", false)])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    press(mut w, mut s, ui.KeyIn.Down, ui.Mods {})
+    assert s.search_pick == 1u64
+    press(mut w, mut s, ui.KeyIn.Down, ui.Mods {})
+    assert s.search_pick == 2u64
+    press(mut w, mut s, ui.KeyIn.Up, ui.Mods {})
+    assert s.search_pick == 1u64
+    press(mut w, mut s, ui.KeyIn.Up, ui.Mods {})
+    press(mut w, mut s, ui.KeyIn.Up, ui.Mods {})
+    assert s.search_pick == 0u64
+    press(mut w, mut s, ui.KeyIn.Char { ch: 'o' }, ui.Mods {})
+    assert s.search_pick == 0u64 && s.search_query == "o"
+}
+
+test "quick search Enter on a project goes to its office and desk" {
+    let s = company([])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    type_search(mut w, mut s, "three")
+    press(mut w, mut s, ui.KeyIn.Enter, ui.Mods {})
+    assert !s.search_open && s.office == "/w/b" && s.selected == 0u64
+    assert s.search_query.is_empty()
+}
+
+test "quick search respects an unsent draft" {
+    let s = company([])
+    act(mut s, .Char { ch: 'h' })
+    assert s.draft == "h"
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    type_search(mut w, mut s, "three")
+    press(mut w, mut s, ui.KeyIn.Enter, ui.Mods {})
+    assert s.search_open && s.office == "/w/a" && s.draft == "h"
+    assert s.status.contains("draft")
+    press(mut w, mut s, ui.KeyIn.Escape, ui.Mods {})
+    assert !s.search_open && s.draft == "h"
+}
+
+test "quick search Enter on a session opens its discussion" {
+    let s = company([agent_at(3u64, "de", true)])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    type_search(mut w, mut s, "de")
+    press(mut w, mut s, ui.KeyIn.Enter, ui.Mods {})
+    assert !s.search_open && s.office == "/w/b" && s.selected == 0u64
+    assert s.chosen == "oc_de" && s.talk == "oc_de" && talking(s)
+}
+
+test "quick search does not disturb a draft on its own session" {
+    let s = company([agent_at(0u64, "needle", false)])
+    act(mut s, .Char { ch: 'h' })
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    type_search(mut w, mut s, "needle")
+    press(mut w, mut s, ui.KeyIn.Enter, ui.Mods {})
+    assert !s.search_open && talking(s) && s.draft == "h"
+    assert s.office == "/w/a" && s.selected == 0u64
+}
+
+test "quick search Escape closes and letters do not trigger shortcuts" {
+    let s = company([agent_at(0u64, "a", false)])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    open_search(mut w, mut s)
+    type_search(mut w, mut s, "tmwq2")
+    assert s.search_query == "tmwq2"
+    assert s.page == .Office && s.dark && !s.music && s.selected == 0u64
+    press(mut w, mut s, ui.KeyIn.Escape, ui.Mods {})
+    assert !s.search_open && s.search_query.is_empty() && s.search_pick == 0u64
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    assert ui.Scene.rect_of(w, search_id()) is .None
+}
+
+test "quick search opens from the reply box and does not open twice" {
+    let s = company([agent_at(0u64, "a", false)])
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Focus { id: reply_id() }, draw_ui, on_test)
+    press(mut w, mut s, ui.KeyIn.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    assert s.search_open && s.draft.is_empty()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    type_search(mut w, mut s, "ab")
+    assert s.search_query == "ab" && s.draft.is_empty()
+    press(mut w, mut s, ui.KeyIn.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    assert s.search_open && s.search_query == "ab"
+}

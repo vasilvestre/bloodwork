@@ -63,7 +63,7 @@ test "thoughts ask no AI by default, nor while you go through the choices" {
         let s = State { projects: [], page: .Settings }
         let board = std.sync.Shared.new_mutex(Board {})
         let cmds = ui.Cmds.new<Msg>()
-        update_main(mut s, .Adjust { row: 6u64, right: true }, mut cmds, board)
+        update_main(mut s, .Adjust { row: 7u64, right: true }, mut cmds, board)
         assert s.muse == .Claude
         assert std.sync.Shared.with_mutex(board, |mut b| b.muse) == .Jokes
         update_main(mut s, .Turn { page: .Office }, mut cmds, board)
@@ -107,7 +107,7 @@ test "thoughts leave room for every line of the settings, in the smallest window
             let .Some(panel) = ui.Scene.rect_of(scene, page) else { assert false; return }
             let .Some(last) = ui.Scene.rect_of(scene, page.child("list")) else { assert false; return }
             assert inside(last, panel)
-            let line = page.child("set_6")
+            let line = page.child("set_7")
             let .Some(about) = ui.Scene.rect_of(scene, line.child("what").child("about")) else { assert false; return }
             let .Some(value) = ui.Scene.rect_of(scene, line.child("value")) else { assert false; return }
             assert about.x + about.w < value.x

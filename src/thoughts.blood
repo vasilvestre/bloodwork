@@ -12,7 +12,7 @@ const THOUGHT_LINE: f32 = 15.0
 const CLOUD: f32 = 16.0
 /// Side of the squares it is made of.
 const CLOUD_STEP: f32 = 2.0
-const THOUGHT_MAX: u64 = 80
+const MUSING_MAX: u64 = 80
 const THOUGHT_POLL_NS: u64 = 2_000_000_000
 const THOUGHT_RETRY: i64 = 3600
 const THOUGHT_LIMIT_NS: u64 = 600_000_000_000
@@ -185,7 +185,7 @@ fn parse_musings(text: str) -> Option<Vec<Musing>> {
             for busy in [true, false] {
                 let head = "${MUSE_WORLDS[i]} ${if busy { "work" } else { "dream" }}: "
                 if !line.starts_with(head) { continue }
-                let words = one_line_truncate(line[std.text.len(head)..].clone(), THOUGHT_MAX)
+                let words = one_line_truncate(line[std.text.len(head)..].clone(), MUSING_MAX)
                 if !words.is_empty() { out.push(Musing { world: WORLDS[i], busy, words }) }
             }
         }

@@ -1,0 +1,199 @@
+namespace app
+
+const COORD_NOW: i64 = 1_798_200_000
+
+fn coord_seed(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = std.text.len(path)
+    let cut = 0u64
+    let i = n
+    let found = false
+    while i > 0u64 && !found {
+        i = i - 1u64
+        if std.text.byte(path, i) == 47u8 {
+            cut = i
+            found = true
+        }
+    }
+    if cut > 0u64 {
+        let dir = path[0..cut].clone()
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    std.sys.write_text(path, text)?
+}
+
+fn coord_repo() needs { std.sys.Fs } fails { std.sys.IoError } {
+    coord_seed("/repo/.git/HEAD", "ref: refs/heads/main\n")?
+    coord_seed("/repo/.git/worktrees/x/HEAD", "ref: refs/heads/feat/x\n")?
+    coord_seed("/repo/.git/worktrees/x/commondir", "../..\n")?
+    coord_seed("/repo/.claude/worktrees/x/.git", "gitdir: /repo/.git/worktrees/x\n")?
+    coord_seed("/repo/.claude/worktrees/y/.git", "gitdir: ../../../.git/worktrees/y\n")?
+    coord_seed("/repo/.git/worktrees/y/HEAD", "0123456789abcdef0123456789abcdef01234567\n")?
+}
+
+test "coordination git metadata follows normal checkouts, worktrees and detached HEAD" {
+    provide { std.sys.MemFs } {
+        coord_repo()?
+        let (r, c, w, b) = git_meta("/repo/")
+        assert r == "/repo" && c == "/repo" && w == "" && b == "main"
+
+        let (rw, cw, ww, bw) = git_meta("/repo/.claude/worktrees/x")
+        assert rw == "/repo" && cw == "/repo/.claude/worktrees/x" && ww == "x" && bw == "feat/x"
+
+        // Without `commondir`, the `/worktrees/` path names the repository; relative gitdir works too.
+        let (ry, cy, wy, by) = git_meta("/repo/.claude/worktrees/y")
+        assert ry == "/repo" && cy == "/repo/.claude/worktrees/y" && wy == "y" && by == "0123456"
+
+        // A subfolder still finds its checkout.
+        coord_seed("/repo/src/deep/keep.blood", "x")?
+        let (rd, cd, _, bd) = git_meta("/repo/src/deep")
+        assert rd == "/repo" && cd == "/repo" && bd == "main"
+
+        // Missing or malformed metadata answers empty strings.
+        let (rm, cm, wm, bm) = git_meta("/missing")
+        assert rm == "" && cm == "" && wm == "" && bm == ""
+        coord_seed("/bad/.git", "not a gitdir\n")?
+        let (rb, cb, _, _) = git_meta("/bad")
+        assert rb == "" && cb == ""
+    }
+}
+
+test "coordination counts only writes, and reads paths inside patch text" {
+    let stamp = "2026-12-25T12:00:00Z"
+    let edit = "{\"type\":\"assistant\",\"timestamp\":\"$stamp\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Edit\",\"input\":{\"file_path\":\"/repo/src/view.blood\"}}]}}\n"
+    let write = "{\"type\":\"assistant\",\"timestamp\":\"$stamp\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Write\",\"input\":{\"filePath\":\"/repo/src/a.blood\"}}]}}\n"
+    let multi = "{\"type\":\"assistant\",\"timestamp\":\"$stamp\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"MultiEdit\",\"input\":{\"path\":\"/repo/src/m.blood\",\"edits\":[]}}]}}\n"
+    let note = "{\"type\":\"assistant\",\"timestamp\":\"$stamp\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"NotebookEdit\",\"input\":{\"notebook_path\":\"/repo/nb.ipynb\"}}]}}\n"
+    let read = "{\"type\":\"assistant\",\"timestamp\":\"2026-12-25T12:05:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/repo/src/read.blood\"}}]}}\n"
+    assert parse_stamp(stamp) > 0i64
+    let (claude_paths, claude_at) = claude_writes("$edit$write$multi$note$read")
+    assert claude_paths == ["/repo/src/view.blood", "/repo/src/a.blood", "/repo/src/m.blood", "/repo/nb.ipynb"]
+    assert claude_at == parse_stamp(stamp)
+    assert !claude_paths.contains("/repo/src/read.blood")
+
+    let oc = "{\"data\":[{\"type\":\"assistant\",\"time\":{\"created\":1798200000000},\"content\":[{\"type\":\"tool\",\"name\":\"edit\",\"state\":{\"input\":{\"file_path\":\"/repo/src/view.blood\"}}},{\"type\":\"tool\",\"name\":\"read\",\"state\":{\"input\":{\"file_path\":\"/repo/src/read.blood\"}}}]},{\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"name\":\"patch\",\"state\":{\"input\":{\"patchText\":\"*** Begin Patch\\n*** Update File: /repo/src/p.blood\\n@@\\n-a\\n+b\\n*** Add File: src/q.blood\\n+q\\n*** End Patch\"}}}]}]}"
+    let (oc_paths, oc_at) = opencode_writes(oc)
+    assert oc_paths == ["/repo/src/view.blood", "/repo/src/p.blood", "src/q.blood"]
+    assert oc_at == 1_798_200_000i64
+    assert !oc_paths.contains("/repo/src/read.blood")
+
+    // Only reads leave nothing to compare.
+    let (read_claude, at) = claude_writes(read)
+    assert read_claude.is_empty() && at == 0i64
+    let (read_oc, _) = opencode_writes("{\"data\":[{\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"name\":\"read\",\"state\":{\"input\":{\"path\":\"/repo/src/x\"}}}]}]}")
+    assert read_oc.is_empty()
+}
+
+test "coordination effective checkout follows the write path, not cwd" {
+    provide { std.sys.MemFs } {
+        coord_repo()?
+        let write = "/repo/.claude/worktrees/x/src/a.blood"
+        let (repo, checkout, worktree, branch) = git_meta_from_writes([write], "/repo")
+        assert repo == "/repo" && checkout == "/repo/.claude/worktrees/x"
+        assert worktree == "x" && branch == "feat/x"
+        let touched = normalize_touches(["/repo/.claude/worktrees/x/src/a.blood"], "/repo", checkout)
+        assert touched == ["src/a.blood"]
+        let main = normalize_touches(["/repo/src/a.blood"], "/repo", "/repo")
+        assert main == ["src/a.blood"]
+    }
+}
+
+test "coordination flags same checkout only between active sessions, skipping a parent and its subagent" {
+    let a = Session { title: "Build", checkout: "/repo", busy: true, ..agent_session("a", false) }
+    let b = Session { title: "Deploy", checkout: "/repo/", busy: true, ..agent_session("b", false) }
+    let list: Vec<Session> = [a.clone(), b.clone()]
+    detect_collisions(mut list, COORD_NOW)
+    assert list[0].collision == "same checkout as Deploy"
+    assert list[1].collision == "same checkout as Build"
+    assert list[0].conflicts == ["oc_b"] && list[1].conflicts == ["oc_a"]
+
+    // One idle session stays quiet.
+    let idle = Session { title: "Idle", checkout: "/repo", busy: false, wrote_at: 0i64, ..agent_session("c", false) }
+    let quiet: Vec<Session> = [a.clone(), idle]
+    detect_collisions(mut quiet, COORD_NOW)
+    assert quiet[0].collision == "" && quiet[1].collision == "" && quiet[0].conflicts.is_empty()
+
+    // A recent write counts as active; an old one does not.
+    let wrote = Session { title: "Writer", checkout: "/repo", busy: false, wrote_at: COORD_NOW - 60i64, ..agent_session("d", false) }
+    let fresh: Vec<Session> = [a.clone(), wrote.clone()]
+    detect_collisions(mut fresh, COORD_NOW)
+    assert fresh[0].collision == "same checkout as Writer"
+    let stale = Session { title: "Stale", checkout: "/repo", busy: false, wrote_at: COORD_NOW - 3600i64, ..agent_session("e", false) }
+    let old: Vec<Session> = [a.clone(), stale]
+    detect_collisions(mut old, COORD_NOW)
+    assert old[0].collision == ""
+
+    // A subagent shares its parent's checkout without a warning.
+    let child = Session { title: "Child", checkout: "/repo", busy: true, parent: "a", ..agent_session("f", false) }
+    let family: Vec<Session> = [a.clone(), child]
+    detect_collisions(mut family, COORD_NOW)
+    assert family[0].collision == "" && family[1].collision == ""
+}
+
+test "coordination flags shared files only between different checkouts and active sessions" {
+    let a = Session { title: "Main", checkout: "/repo", repo_root: "/repo", busy: true, touched: ["src/view.blood"], ..agent_session("a", false) }
+    let b = Session { title: "Work", checkout: "/repo/.claude/worktrees/x", repo_root: "/repo", worktree: "x", busy: true, touched: ["src/view.blood"], ..agent_session("b", false) }
+    let list: Vec<Session> = [a.clone(), b.clone()]
+    detect_collisions(mut list, COORD_NOW)
+    assert list[0].collision == "also edited in Work's worktree: src/view.blood"
+    assert list[1].collision == "also edited in Main's worktree: src/view.blood"
+    assert list[0].conflicts == ["oc_b"]
+
+    // Reading the same file leaves touched empty, so no warning.
+    let quiet: Vec<Session> = [
+        Session { ..a.clone() },
+        Session { touched: [], ..b.clone() }
+    ]
+    detect_collisions(mut quiet, COORD_NOW)
+    assert quiet[0].collision == "" && quiet[1].collision == ""
+}
+
+test "coordination shows checkout, warning and markers, and stays quiet without a collision" {
+    let a = Session { project: 0u64, title: "Build", cwd: "/p/alpha/.claude/worktrees/wt", repo_root: "/p/alpha", checkout: "/p/alpha/.claude/worktrees/wt", worktree: "wt", branch: "feat/x", busy: true, collision: "same checkout as Other", conflicts: ["oc_b"], ..agent_session("a", false) }
+    let b = Session { project: 0u64, title: "Other", busy: true, collision: "same checkout as Build", conflicts: ["oc_a"], ..agent_session("b", false) }
+    let s = state_with([a.clone(), b.clone()])
+    act(mut s, .Talk)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let talk = ui.key("root").child("tiles").child("talk_dim").child("talk")
+    assert ui.Scene.rect_of(w, talk.child("head").child("where")) is .Some(_)
+    assert ui.Scene.rect_of(w, talk.child("head").child("warn")) is .Some(_)
+    let footer = ui.key("root").child("footer")
+    assert ui.Scene.rect_of(w, footer.child("speech_box").child("who").child("warn")) is .Some(_)
+    assert ui.Scene.rect_of(w, ui.key("root").child("tiles").child("warn_oc_a")) is .Some(_)
+    assert ui.Scene.rect_of(w, ui.key("root").child("tiles").child("warn_oc_b")) is .Some(_)
+    assert std.text.contains(footer_status(s, 0u64), "same checkout as Other")
+    assert std.text.contains(footer_status(s, 0u64), "worktree wt")
+    assert std.text.contains(session_place(a, "alpha"), "branch feat/x")
+
+    // Without a collision the warnings and marker disappear.
+    let plain = Session { collision: "", conflicts: [], ..a.clone() }
+    let s2 = state_with([plain])
+    act(mut s2, .Talk)
+    let w2 = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let _ = w2.step_with(s2, mut sh, ui.OutlineText {}, draw_ui)
+    let talk2 = ui.key("root").child("tiles").child("talk_dim").child("talk")
+    assert ui.Scene.rect_of(w2, talk2.child("head").child("warn")) is .None
+    assert ui.Scene.rect_of(w2, ui.key("root").child("footer").child("speech_box").child("who").child("warn")) is .None
+    assert ui.Scene.rect_of(w2, ui.key("root").child("tiles").child("warn_oc_a")) is .None
+    assert footer_status(s2, 0u64).contains("worktree wt")
+
+    // A pending permission keeps the status line, and hides the warning badge.
+    let asking_sess = Session { collision: "same checkout as Other", perm_id: "per_1", perm_text: "read: /a", perm_full: true, ..a.clone() }
+    assert !warning_shown(asking_sess)
+    let s3 = state_with([asking_sess])
+    let status = footer_status(s3, 0u64)
+    assert status.contains("allow once") && !status.contains("same checkout")
+}
+
+test "coordination footer warning also shows on the map" {
+    let a = Session { project: 0u64, title: "Build", busy: true, collision: "same checkout as Other", conflicts: ["oc_b"], ..agent_session("a", false) }
+    let s = floor_company([a])
+    assert s.page == .Campus
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let footer = ui.key("root").child("footer")
+    assert ui.Scene.rect_of(w, footer.child("speech_box").child("who").child("warn")) is .Some(_)
+    assert std.text.contains(footer_status(s, 0u64), "same checkout as Other")
+}
