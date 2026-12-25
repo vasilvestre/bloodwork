@@ -1,5 +1,7 @@
 # bloodwork
 
+[![Work OS: a tiny isometric office for your coding agents](video/poster.png)](video/work-os.mp4)
+
 **Work OS**: a tiny isometric office for your coding agents, written in [Blood](https://github.com/anomalyco/blood). Hence *bloodwork*, and yes, you check it with `blood test`.
 
 ![An office: one desk per project, agents typing, napping, or walking over with a question](docs/office.png)

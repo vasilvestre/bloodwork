@@ -1,0 +1,12 @@
+Work OS is a tiny isometric office for your coding agents. Every opencode or Claude Code session is an employee at its project's desk: working ones type, idle ones nap, and waiting ones walk to the rug and wave.
+
+Every office of repositories sits on one floor, joined by corridors. You answer in place: replies, y/n permissions, the discussion log and pasted files.
+
+Worlds and a quiet 8-bit loop, custom worlds from a text file, thought bubbles, and desktop notifications that show the whole message.
+
+Install:
+curl -fsSL https://raw.githubusercontent.com/vasilvestre/bloodwork/main/scripts/update.sh | sh -s install stable
+
+Written in Blood 🩸 So is this video.
+
+https://github.com/vasilvestre/bloodwork
