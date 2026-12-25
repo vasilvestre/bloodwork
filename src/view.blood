@@ -284,6 +284,7 @@ fn draw_hud(s: State, mut v: ui.View<Msg>, stack_w: f32) {
     let (working, idle, waiting) = head_counts(if s.roster.is_empty() { s.sessions } else { s.crew })
     let look = frame(s.dark)
     let back = palette(s.dark).bg
+    if !s.update.version.is_empty() { draw_update(s, mut v, stack_w) }
     v.row("hud", ui.Box { w: .Fixed(stack_w), h: .Fixed(HUD_H), gap: 6.0, justify: .End }) { mut v =>
         let p = local_pen()
         p.rect(8.0, 6.0, 17.0, 11.0, look.edge)
@@ -501,11 +502,15 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         } else if s.page is .Folders {
             draw_folders(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter or click ticks  |  Esc returns to the settings")
+        } else if s.page is .News {
+            draw_news(s, mut v, wide, space)
+            draw_note(s, mut v, if s.update.version.is_empty() { "u or Esc goes back" } else { "Enter restarts on ${s.update.version}  |  u or Esc goes back" })
         } else if s.page is .Settings {
             draw_settings(s, mut v, wide, space)
             draw_note(s, mut v, if s.cursor == 0u64 && !s.welcome { "up and down pick  |  Enter chooses folders  |  Esc saves and goes on  |  q quit" } else { "up and down pick  |  left and right change  |  Enter or Esc saves and goes on  |  q quit" })
         } else if s.projects.is_empty() {
             v.text("empty", empty_text(s), text)
+            if !s.update.version.is_empty() { draw_update(s, mut v, wide) }
         } else {
             let r = room(s.projects.len())
             let fit = fit_scene(s.projects.len(), v.width(), v.height())
@@ -593,11 +598,17 @@ fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
     v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods {}, .Turn { page: .Campus })
     v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods {}, .Turn { page: .Campus })
     v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
+    v.key(ui.KeyIn.Char { ch: 'u' }, ui.Mods {}, .Turn { page: .News })
     v.key(ui.KeyIn.Space, ui.Mods {}, .NextWaiting)
     v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
     v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
     if s.page is .Archive {
         v.key(ui.KeyIn.Enter, ui.Mods {}, .HirePicked)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+        return
+    }
+    if s.page is .News {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Update)
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
         return
     }

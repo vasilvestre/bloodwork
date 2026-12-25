@@ -20,6 +20,8 @@ pub enum Page {
     Settings
     /// Which folders to search, behind the first setting.
     Folders
+    /// The changelog of the update, or of this version.
+    News
 }
 
 /// Not a desk: what `selected` holds in an office you are not in.
@@ -69,6 +71,8 @@ struct Board {
     result: Option<str> = Option.None
     /// The window is gone: `send_worker` sends what is left and stops.
     closing: bool = false
+    /// Downloaded and ready, empty when there is none.
+    update: Release = Release {}
 }
 
 pub struct State {
@@ -115,6 +119,11 @@ pub struct State {
     own: Vec<OwnWorld> = []
     /// World files that were left out, and why.
     own_problems: Vec<str> = []
+    /// Follows the unstable channel.
+    pub unstable: bool = false
+    /// This version, empty for a build from source.
+    here: Release = Release {}
+    update: Release = Release {}
     pub music: bool = false
     pub sessions: Vec<Session> = []
     pub draft: str = ""
@@ -174,6 +183,8 @@ pub enum Msg {
     Fire
     Hire { index: u64 }
     HirePicked
+    /// Restarts on the downloaded version.
+    Update
     Quit
 }
 
@@ -218,7 +229,7 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     mark_claude(mut roster, home)
     let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
     let (own, own_problems) = load_own(home)
-    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", now: std.time.wall_ns() / 1_000_000_000 }
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", unstable: channel_of(home) == "unstable", here: release_here(), now: std.time.wall_ns() / 1_000_000_000 }
     wear_named(mut s, read_file(std.path.join(home, WORLD_FILE)))
     arrange(mut s, [])
     for o in s.offices {
@@ -311,7 +322,7 @@ fn focus_key(s: State) -> str {
 fn app_shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     // The size stays the same from one office to the next.
     let (w, h) = window_size(if s.window_desks > 0u64 { s.window_desks } else { s.projects.len() })
-    sh.window(ui.app.MAIN, "Work OS", w, h)
+    sh.window(ui.app.MAIN, if s.update.version.is_empty() { "Work OS" } else { "Work OS (update ready, press u)" }, w, h)
     sh.every("poll", std.time.millis(POLL_MS), .Poll)
     let waits = s.tick < s.enter_tick || s.tick < s.fire_tick
     if !s.crew.is_empty() || !s.sessions.is_empty() || s.entering || s.leaving is .Some(_) || waits { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
@@ -359,7 +370,7 @@ fn update(mut s: State, move msg: Msg) {
             } else if s.page is .Settings {
                 let next = s.cursor.to_i64() + rows
                 if cols != 0 { adjust(mut s, s.cursor, cols > 0) } else if next >= 0 && next < SETTINGS.to_i64() { s.cursor = next.to_u64() }
-            } else if s.draft.is_empty() {
+            } else if s.draft.is_empty() && !(s.page is .News) {
                 let index = neighbour(s, cols, rows)
                 // Walking off the side of the room leads to the next office.
                 if index == s.selected {
@@ -458,6 +469,7 @@ fn update(mut s: State, move msg: Msg) {
             }
         }
         .Poll => {}
+        .Update => {}
         .Quit => {}
     }
 }
@@ -539,6 +551,11 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
     if msg is .Quit {
         if s.page is .Settings || s.page is .Folders { save_settings(mut s) }
         cmds.quit()
+        return
+    }
+    if msg is .Update {
+        if s.update.version.is_empty() { return }
+        if switch_version(s.update.version) is .Some(why) { s.status = why } else { cmds.quit() }
         return
     }
     if (msg is .Send || msg is .AllowOnce || msg is .Reject) && must_wait(mut s) { return }
@@ -635,6 +652,7 @@ pub fn main() -> u8 {
             scope {
                 let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
                 let band = fork { music_worker(board.share(), home.clone()) }
+                let updater = fork { update_worker(board.share(), home.clone()) }
                 board_read(mut s, board)
                 let running = true
                 while running {
@@ -647,6 +665,7 @@ pub fn main() -> u8 {
                 }
                 close_board(board)
                 std.tasks.Task.cancel(move band)
+                std.tasks.Task.cancel(move updater)
                 std.tasks.Task.cancel(move worker)
                 r.close()
             }
