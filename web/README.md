@@ -4,6 +4,20 @@ A static browser demo of Work OS: the real office drawing code (`app.draw_ui` an
 `src/`) runs as WebAssembly behind Blood's reusable `ui.web` browser host, fed by fixture data
 instead of your disk and real agents.
 
+Online at <https://vasilvestre.dev/bloodwork/>: `.github/workflows/pages.yml` rebuilds and publishes
+it on every push to `main`.
+
+## Limits
+
+Work OS is a desktop app first. The demo is a preview, not a second target.
+
+- **Use the mouse.** `ui.web` 0.0.22 passes only plain characters, `Enter` and `Esc` to the app. The
+  arrow keys, `Tab`, `Home`, `End`, `Backspace` outside a text field, and every `Ctrl` shortcut
+  (`Ctrl+K` search included) never reach it. `PageUp` and `PageDown` scroll instead of changing office.
+- Nothing is real: see [What is fake](#what-is-fake).
+- Colour gradients are flattened: see [Rendering](#rendering).
+- The build patches `render.js` from `ui.web` 0.0.22, so a Blood update can break it.
+
 ## Serve it locally
 
 ```sh
@@ -11,7 +25,7 @@ python3 -m http.server -d web/dist 8000
 ```
 
 Then open <http://localhost:8000>. The folder `web/dist` is self-contained: upload it to any
-static host (GitHub Pages, Netlify, S3, …). Nothing is deployed by this repository.
+static host. Every path is relative, so a subfolder works too.
 
 ## Rebuild it
 

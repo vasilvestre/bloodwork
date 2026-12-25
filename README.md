@@ -8,6 +8,8 @@ Every opencode or Claude Code session is an employee at its project's desk. Work
 
 ![The map: every office on one floor](docs/campus.png)
 
+**[Try the demo in your browser](https://vasilvestre.dev/bloodwork/)**: fake data, mouse only. The arrow keys and `Ctrl` shortcuts need the desktop app ([limits](web/README.md#limits)).
+
 Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.22, which is pre-alpha itself.
 
 ## Install
