@@ -130,6 +130,12 @@ fn footer_speech(sess: Session) -> str {
     one_line_truncate(speech_line(sess), SPEECH_INPUT_MAX)
 }
 
+/// Under an open discussion, what is asked, else how to answer.
+fn talk_hint(sess: Session) -> str {
+    if sess.attention { return footer_speech(sess) }
+    if can_reply(sess) { "Type your reply on the right, Enter sends it." } else { "This session runs in its own terminal: answer it there." }
+}
+
 fn footer_status(s: State, fi: u64) -> str {
     if !s.status.is_empty() {
         return one_line_truncate(s.status, STATUS_MAX)
@@ -148,10 +154,13 @@ fn footer_status(s: State, fi: u64) -> str {
     if has_form {
         return "form pending: answer + Enter"
     }
-    if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 {
-        return "click reply, type, Enter sends | Tab next agent"
+    if talking(s) {
+        return if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 { "Tab next agent | e editor | Esc closes" } else { "e editor | Esc closes" }
     }
-    "click reply, type, Enter sends"
+    if count_on_project(s.sessions, s.sessions[fi].project) > 1u64 {
+        return "Enter reads the discussion | Tab next agent | e editor"
+    }
+    "Enter reads the discussion | e editor"
 }
 
 fn display_name(name: str) -> str {
@@ -423,6 +432,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                 .Claude => "claude"
             }
             v.col("speech_box", ui.Box { w: .Fixed(speech_w), h: .Fixed(inner), justify: .SpaceBetween }) { mut v =>
+                v.on_click(.Talk)
                 v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     let tag_font = ui.Font { scale: 0.8, face: ui.FACE_BOLD, align: .Center, ..ui.Font.body() }
                     let tag = v.style(ui.Style { bg: .Some(agent_color(s.sessions[fi].agent, s.dark)), color: .Some(hex(0x14151Fu32)), radius: 2.0, font: tag_font })
@@ -432,7 +442,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                     }
                     v.text("title", fit_text(mut v, s.sessions[fi].title, title_font, speech_w - tag_w - 8.0), strong)
                 }
-                v.text("speech", fit_text(mut v, footer_speech(s.sessions[fi]), ui.Font.body(), speech_w * SPEECH_LINES), text)
+                v.text("speech", fit_text(mut v, if talking(s) { talk_hint(s.sessions[fi]) } else { footer_speech(s.sessions[fi]) }, ui.Font.body(), speech_w * SPEECH_LINES), text)
                 let cut = s.status.is_empty() && !shown_permission(s).is_empty() && !perm_shown(s, mut v, fi, panel_w)
                 let status = if cut { PERM_CUT } else { footer_status(s, fi) }
                 v.text("status", fit_text(mut v, status, small, speech_w), quiet)
@@ -440,7 +450,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
             let field = v.style(ui.Style { bg: .Some(if s.dark { hex(0x14151Fu32) } else { hex(0xFFFFFFu32) }), border_w: 2.0, border: .Some(if s.draft.is_empty() { look.edge } else { t.accent }), pressed_border: .Some(t.accent), corners: .Sharp, clip_children: true, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 } })
             v.col("reply", ui.Box { w: .Fixed(REPLY_W), h: .Fixed(inner), style: field }) { mut v =>
                 if s.draft.is_empty() {
-                    v.text("draft", "Reply to $kind...", quiet)
+                    v.text("draft", if can_reply(s.sessions[fi]) { "Reply to $kind..." } else { "Reply in its terminal" }, quiet)
                 } else {
                     v.text("draft", std.text.concat(draft_tail(s.draft), "_"), text)
                 }
@@ -560,7 +570,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                     let pos = ui.Insets { left: x - NPC_W * fit.k * 0.5, top: y - NPC_H * fit.k, right: 0.0, bottom: 0.0 }
                     let nkey = std.text.concat("npc_", npc_key(s.sessions[i].agent, s.sessions[i].id))
                     v.col(nkey, ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: pos }) { mut v =>
-                        v.rect("body", ui.Box { w: .Fixed(NPC_W * fit.k), h: .Fixed(NPC_H * fit.k), style: ghost_style })
+                        v.stack("body", ui.Box { w: .Fixed(NPC_W * fit.k), h: .Fixed(NPC_H * fit.k), style: ghost_style }) { mut v =>
+                            v.on_click(.TalkTo { index: i })
+                        }
                     }
                 }
                 let (x, y) = fit.at(r, you.0, you.1)
@@ -568,10 +580,20 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 v.col("walker", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: walk_pos }) { mut v =>
                     v.rect("body", ui.Box { w: .Fixed(WALKER_W * fit.k), h: .Fixed(WALKER_H * fit.k), style: ghost_style })
                 }
+                if focused is .Some(fi) {
+                    if talking(s) { draw_talk(s, mut v, fi, fit.w, fit.h) }
+                }
             }
             draw_footer(s, mut v, focused, fit.w)
         }
-        selection_keys(mut v)
+        if talking(s) {
+            // Only what the discussion and its reply need: the office behind must not move.
+            v.key(ui.KeyIn.Escape, ui.Mods {}, if s.draft.is_empty() { Msg.CloseTalk } else { Msg.CancelDraft })
+        } else {
+            selection_keys(mut v)
+            v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
+            v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
+        }
         v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
         v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
         v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods {}, .ToggleMusic)
@@ -581,8 +603,6 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods {}, .Turn { page: .Campus })
         v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
         v.key(ui.KeyIn.Space, ui.Mods {}, .NextWaiting)
-        v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
-        v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
         if s.page is .Archive {
             v.key(ui.KeyIn.Enter, ui.Mods {}, .HirePicked)
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
@@ -609,7 +629,8 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
             return
         }
-        v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods {}, .Fire)
+        if !talking(s) { v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods {}, .Fire) }
+        v.key(ui.KeyIn.Char { ch: 'e' }, ui.Mods {}, .Open)
         if focused is .Some(fi) {
             v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
             if !s.sessions[fi].perm_id.is_empty() {
@@ -620,9 +641,10 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             }
             if !s.draft.trim().is_empty() {
                 v.key(ui.KeyIn.Enter, ui.Mods {}, .Send)
-            } else {
-                v.key(ui.KeyIn.Enter, ui.Mods {}, .Open)
+            } else if !talking(s) {
+                v.key(ui.KeyIn.Enter, ui.Mods {}, .Talk)
             }
+            if talking(s) { return }
             if !s.draft.is_empty() {
                 v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelDraft)
             } else {

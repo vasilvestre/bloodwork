@@ -52,9 +52,10 @@ A project keeps its desk while something happens there: a git commit or checkout
 | `Space` | next agent waiting for you, in any office |
 | `f` / `h` | fire the selected project / former staff |
 | `Tab` | next agent |
-| `Enter` | open the project in `$EDITOR` (or `code`), or send the reply you typed |
+| `Enter`, click an agent | read the discussion with it, or send the reply you typed; at an empty desk, open the project |
+| `e` | open the project in `$EDITOR` (or `code`) |
 | `y` / `n` | allow once / reject an opencode permission |
-| `Esc` | settings, or back to the office |
+| `Esc` | close the discussion, settings, or back to the office |
 | `w` / `m` | worlds / music |
 | `t` / `r` / `q` | theme / refresh / quit |
 

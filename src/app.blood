@@ -64,6 +64,10 @@ struct Board {
     now: i64 = 0
     /// The world whose music should be playing.
     song: Option<World> = Option.None
+    /// The discussion to read, then the last one read and whose it is.
+    talk_ask: Option<TalkAsk> = Option.None
+    talk: Vec<Say> = []
+    talk_for: str = ""
     /// Waiting for `send_worker`, then what `deliver` returned for it.
     outgoing: Option<Outgoing> = Option.None
     result: Option<str> = Option.None
@@ -115,6 +119,12 @@ pub struct State {
     pub status: str = ""
     /// Session key picked with Tab.
     pub chosen: str = ""
+    /// Session key of the open discussion, "" when closed, and how many points it is scrolled up.
+    pub talk: str = ""
+    pub talk_back: i64 = 0
+    /// Messages read, and the session they belong to.
+    pub talk_log: Vec<Say> = []
+    pub talk_for: str = ""
     /// The permission request on screen, the tick it appeared at, and the last one answered.
     pub perm_seen: str = ""
     pub perm_tick: u64 = 0
@@ -157,6 +167,11 @@ pub enum Msg {
     Reject
     NextSession
     NextWaiting
+    /// Opens the discussion with the agent in front, or with a given one.
+    Talk
+    TalkTo { index: u64 }
+    CloseTalk
+    Scroll { to: i64 }
     StepOffice { right: bool }
     EnterOffice { index: u64 }
     Turn { page: Page }
@@ -303,6 +318,7 @@ fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Share
     }
     let song: Option<World> = if s.music { Option.Some(world_of(s)) } else { Option.None }
     std.sync.Shared.with_mutex(board, |mut b| { b.song = song })
+    talk_swap(mut s, board)
 }
 
 fn update(mut s: State, move msg: Msg) {
@@ -378,13 +394,33 @@ fn update(mut s: State, move msg: Msg) {
         }
         .CancelDraft => {
             drop_focus(mut s)
+            // The discussion stays open on the same agent.
+            s.chosen = s.talk.clone()
         }
+        .Talk => open_talk(mut s)
+        .TalkTo { index } => {
+            if index < s.sessions.len() && (session_key(s.sessions[index]) == focus_key(s) || may_leave(mut s)) {
+                s.selected = s.sessions[index].project
+                s.chosen = session_key(s.sessions[index])
+                open_talk(mut s)
+            }
+        }
+        .CloseTalk => { s.talk = "" }
+        .Scroll { to } => { s.talk_back = to }
         .PinFocus => { s.chosen = focus_key(s) }
         .Send => {}
         .AllowOnce => {}
         .Reject => {}
-        .NextSession => { next_session(mut s) }
-        .NextWaiting => { if may_leave(mut s) { next_waiting(mut s) } }
+        .NextSession => {
+            next_session(mut s)
+            if !s.talk.is_empty() { open_talk(mut s) }
+        }
+        .NextWaiting => {
+            if may_leave(mut s) {
+                next_waiting(mut s)
+                if !s.talk.is_empty() { open_talk(mut s) }
+            }
+        }
         .StepOffice { right } => { if !(s.page is .Archive) && may_leave(mut s) { step_office(mut s, right) } }
         .EnterOffice { index } => {
             if may_leave(mut s) {
@@ -424,9 +460,21 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             update(mut s, move msg)
             cmds.focus(ui.Id.none())
         }
+        .Talk | .TalkTo { .. } => {
+            update(mut s, move msg)
+            // Ready to type, unless y or n is what it waits for.
+            if focus_index(s) is .Some(fi) {
+                if can_reply(s.sessions[fi]) && s.sessions[fi].perm_id.is_empty() { cmds.focus(ui.key("root").child("footer").child("reply")) }
+            }
+        }
+        .CloseTalk => {
+            update(mut s, move msg)
+            cmds.focus(ui.Id.none())
+        }
         _ => update(mut s, move msg)
     }
     sync_draft(mut s)
+    sync_talk(mut s)
     // A request that came up behind another page is only on screen from now on.
     if away && s.page is .Office { s.perm_tick = s.tick }
 }
@@ -503,7 +551,7 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
             return
         }
     }
-    // Enter in the reply box with nothing typed opens the project, like Enter elsewhere.
+    // Enter in the reply box with nothing typed opens the discussion, like Enter elsewhere.
     if msg is .Send && !s.draft.trim().is_empty() {
         send_reply(mut s)
         return
@@ -535,10 +583,14 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
         if staff_text(s.decisions) != before { save_staff(mut s) }
         return
     }
-    if msg is .Open || msg is .Send {
+    if msg is .Open || msg is .Send || msg is .Talk {
         // A held key repeats, and each repeat makes the wait longer.
         if s.tick < s.enter_tick {
             s.enter_tick = s.tick + PERM_TICKS
+            return
+        }
+        if !(msg is .Open) && focus_index(s) is .Some(_) {
+            if !talking(s) { apply(mut s, .Talk, mut cmds) }
             return
         }
         if s.selected < s.projects.len() {
@@ -583,6 +635,7 @@ pub fn main() -> u8 {
             scope {
                 let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
                 let band = fork { music_worker(board.share(), home.clone()) }
+                let reader = fork { talk_worker(board.share(), home.clone()) }
                 board_read(mut s, board)
                 let running = true
                 while running {
@@ -595,6 +648,7 @@ pub fn main() -> u8 {
                 }
                 close_board(board)
                 std.tasks.Task.cancel(move band)
+                std.tasks.Task.cancel(move reader)
                 std.tasks.Task.cancel(move worker)
                 r.close()
             }
