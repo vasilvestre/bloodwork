@@ -596,6 +596,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 if focused is .Some(fi) {
                     if talking(s) { draw_talk(s, mut v, fi, fit.w, fit.h) }
                 }
+                if s.search_open { draw_search(s, mut v, fit.w, fit.h) }
             }
             draw_footer(s, mut v, focused, fit.w)
         }
@@ -605,6 +606,15 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
 
 /// The keys of the page on screen.
 fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
+    // The palette takes the keys while it is open, so no shortcut runs behind it.
+    if s.search_open {
+        v.key(ui.KeyIn.Up, ui.Mods {}, .SearchUp)
+        v.key(ui.KeyIn.Down, ui.Mods {}, .SearchDown)
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .SearchPick)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .SearchClose)
+        v.key(ui.KeyIn.Backspace, ui.Mods {}, .SearchBackspace)
+        return
+    }
     // Only what the discussion and its reply need: the office behind must not move.
     if !talking(s) {
         selection_keys(mut v)
@@ -653,6 +663,7 @@ fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
     let enter: Msg = if s.page is .Campus { .EnterOffice { index: office_index(s) } } else if focused is .Some(_) { .Talk } else { .Open }
     // Escape steps back: from an office to the map, from the map to the settings.
     let out: Msg = .Turn { page: if s.page is .Office && s.offices.len() > 1u64 { .Campus } else { .Settings } }
+    v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { ctrl: true }, .SearchOpen)
     if focused is .Some(fi) {
         v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
         if !s.sessions[fi].perm_id.is_empty() {

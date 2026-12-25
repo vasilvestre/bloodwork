@@ -64,6 +64,7 @@ On the map and in an office:
 | click, arrows | pick a project; left and right also go on to the next office |
 | `1`-`9` | on the map, walk into an office; in an office, pick a project |
 | `PageUp` / `PageDown` | previous / next office |
+| `Ctrl`+`K` | search projects and sessions |
 | `,` or `o` | the map, or back into the office |
 | `Space` | next agent waiting for you, in any office |
 | `Tab` | next agent of the same project |
