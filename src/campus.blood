@@ -1,0 +1,256 @@
+namespace app
+
+// Everything beyond the room you are in: the way to the other offices, their plan, and the archive.
+
+const TAB_W: f32 = 132.0
+const ENTER_SLOT: (f32, f32) = (6.0, 109.0)
+
+/// Wall colours, so that each office is recognisable at a glance.
+const WALLS: [u32; 7] = [0xF9826Cu32, 0x3FAF9Fu32, 0x8B7BE8u32, 0xE3A33Fu32, 0x5AA0DCu32, 0xE079A6u32, 0x86AD54u32]
+
+fn wall_color(s: State) -> ui.Color {
+    for o in s.offices {
+        if o.path == s.office { return hex(WALLS[o.tone]) }
+    }
+    hex(WALLS[0])
+}
+
+fn sign_text(s: State) -> str {
+    if s.office.is_empty() { "WORK OS" } else { leaf(s.office) }
+}
+
+/// Clickable list of offices in the empty corner above the left wall.
+fn draw_tabs(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    if s.offices.len() < 2u64 { return }
+    let look = frame(s.dark)
+    let font = ui.Font { scale: 0.85, face: ui.FACE_SEMIBOLD, ..ui.Font.body() }
+    let here = office_index(s)
+    for i in 0..s.offices.len() {
+        let o = s.offices[i].clone()
+        let picked = i == here
+        let (bg, ink, edge) = if picked { (palette(s.dark).accent, hex(0x20222Du32), hex(0xFFD98Au32)) } else { (look.bg, look.text, look.edge) }
+        let tab = v.style(ui.Style { bg: .Some(bg), color: .Some(ink), border_w: 2.0, border: .Some(edge), corners: .Sharp, font })
+        // Two columns that narrow downwards would hit the wall, so the third row keeps to the left.
+        let (col, row) = if i < 4u64 { (i % 2u64, i / 2u64) } else { (0u64, i - 2u64) }
+        let pad = ui.Insets { left: col.to_f32() * (TAB_W + 6.0), top: row.to_f32() * 30.0, right: 0.0, bottom: 0.0 }
+        v.col("tab_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad }) { mut v =>
+            v.row("tab_$i", ui.Box { w: .Fixed(TAB_W), h: .Fixed(HUD_H), gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: tab }) { mut v =>
+                v.on_click(.EnterOffice { index: i })
+                paint_bevel(mut v, TAB_W, HUD_H, if picked { hex(0xFFC45Cu32) } else { look.lit }, palette(s.dark).bg)
+                v.text("name", fit_text(mut v, o.label, font, TAB_W - if o.waiting > 0u64 { 38.0 } else { 18.0 }), tab)
+                if o.waiting > 0u64 { draw_badge(mut v, o.waiting) }
+            }
+        }
+    }
+}
+
+fn draw_badge(mut v: ui.View<Msg>, count: u64) {
+    let badge = v.style(ui.Style { bg: .Some(hex(ALERT)), border_w: 1.0, border: .Some(hex(0xFFFFFFu32)), radius: 3.0, color: .Some(hex(0xFFFFFFu32)), font: ui.Font { scale: 0.75, face: ui.FACE_BOLD, align: .Center, ..ui.Font.body() } })
+    v.col("badge", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), justify: .Center, style: badge }) { mut v =>
+        v.text_box("count", "$count", ui.Sizing.Fixed { pt: 15.0 }, ui.Sizing.Fixed { pt: 13.0 }, badge)
+    }
+}
+
+/// Mesh of an office you are not in, everyone at their place.
+fn quiet_mesh(s: State, index: u64) -> Vec<ui.engine.TriInst> {
+    let there = office_state(s, index)
+    let agents: Vec<(f32, f32)> = []
+    for i in 0..there.sessions.len() { agents.push(agent_target(there, i)) }
+    office_mesh(there, AWAY, ENTER_SLOT, agents)
+}
+
+/// Columns and rows that show `n` offices largest in a `w` by `h` space.
+fn campus_grid(n: u64, w: f32, h: f32) -> (u64, u64) {
+    let best = (1u64, n)
+    let best_side: f32 = 0.0
+    for cols in 1..n + 1u64 {
+        let rows = (n + cols - 1u64) / cols
+        let cw = w / cols.to_f32()
+        let ch = h / rows.to_f32() * 1.6
+        let side = if cw < ch { cw } else { ch }
+        if side > best_side {
+            best = (cols, rows)
+            best_side = side
+        }
+    }
+    best
+}
+
+/// Plan of all the offices. A click walks in.
+fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let n = s.offices.len()
+    let (cols, rows) = campus_grid(n, w, h - HUD_H)
+    let cw = w / cols.to_f32()
+    let ch = (h - HUD_H - 6.0) / rows.to_f32()
+    let here = office_index(s)
+    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.85, ..ui.Font.body() }
+    let strong = v.style(ui.Style { color: .Some(look.text), font })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        for i in 0..n {
+            let o = s.offices[i].clone()
+            let (sw, sh) = scene_size(o.desks.len())
+            let kw = (cw - 24.0) / sw
+            let kh = (ch - 46.0) / sh
+            let k = if kw < kh { kw } else { kh }
+            let x = (i % cols).to_f32() * cw
+            let y = HUD_H + 6.0 + (i / cols).to_f32() * ch
+            let card = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(if i == here { palette(s.dark).accent } else { look.edge }), hover_border: .Some(if i == here { palette(s.dark).accent } else { look.quiet }), corners: .Sharp, clip_children: true })
+            v.col("office_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x + 4.0, top: y + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("office_$i", ui.Box { w: .Fixed(cw - 8.0), h: .Fixed(ch - 8.0), style: card }) { mut v =>
+                    v.on_click(.EnterOffice { index: i })
+                    v.tris(move_mesh(quiet_mesh(s, i), k, (cw - 8.0 - sw * k) * 0.5, 30.0 + (ch - 46.0 - sh * k) * 0.5))
+                    v.row("title", ui.Box { w: .Fixed(cw - 12.0), h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 10.0, top: 4.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                        v.text("name", fit_text(mut v, o.label, font, (cw - 40.0) * 0.55), strong)
+                        let desks = o.desks.len()
+                        v.text("desks", "${desks} ${if desks == 1u64 { "desk" } else { "desks" }}, ${o.working} working", quiet)
+                        if o.waiting > 0u64 { draw_badge(mut v, o.waiting) }
+                    }
+                }
+            }
+        }
+        draw_hud(s, mut v, w)
+    }
+}
+
+/// First archive line on the page that holds the cursor.
+fn archive_top(cursor: u64) -> u64 {
+    cursor / (ARCHIVE_ROWS * 3u64) * (ARCHIVE_ROWS * 3u64)
+}
+
+/// Projects without a desk. A click hires one back.
+fn draw_archive(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let list = former_staff(s)
+    let top = archive_top(s.cursor)
+    let per_page = ARCHIVE_ROWS * 3u64
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true })
+    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.85, ..ui.Font.body() }
+    let strong = v.style(ui.Style { color: .Some(look.text), font })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let col_w = (w - 32.0) / 3.0
+    let row_h = (h - 48.0) / ARCHIVE_ROWS.to_f32()
+    v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h), style: panel }) { mut v =>
+        v.row("title", ui.Box { w: .Fixed(w), h: .Fixed(36.0), gap: 10.0, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+            v.text("name", "Former staff", strong)
+            let more = if list.len() > per_page { ", page ${top / per_page + 1u64} of ${(list.len() + per_page - 1u64) / per_page}" } else { "" }
+            v.text("count", "${list.len()} projects without a desk$more. Idle for ${s.idle_days} days, or fired. Files stay where they are.", quiet)
+        }
+        for at in 0..per_page {
+            let n = top + at
+            if n >= list.len() { break }
+            let p = s.roster[list[n]].clone()
+            let picked = n == s.cursor
+            let line = v.style(ui.Style { bg: if picked { .Some(palette(s.dark).accent) } else { .None }, hover_bg: .Some(if picked { palette(s.dark).accent } else { look.lit }), radius: 3.0, color: .Some(if picked { hex(0x20222Du32) } else { look.text }), font: small })
+            let faint = v.style(ui.Style { color: .Some(if picked { hex(0x20222Du32) } else { look.quiet }), font: small })
+            let pad = ui.Insets { left: 16.0 + (at / ARCHIVE_ROWS).to_f32() * col_w, top: 38.0 + (at % ARCHIVE_ROWS).to_f32() * row_h, right: 0.0, bottom: 0.0 }
+            v.col("line_at_$n", ui.Box { w: .Fixed(w), h: .Fixed(h), pad }) { mut v =>
+                v.row("line_$n", ui.Box { w: .Fixed(col_w - 8.0), h: .Fixed(row_h - 2.0), gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: line }) { mut v =>
+                    v.on_click(.Hire { index: list[n] })
+                    let gone = if decision_on(s, p.path) is .Some(d) { !s.decisions[d].hired } else { false }
+                    let when = if gone { "fired" } else { ago(s.now, p.seen) }
+                    let tail = "${leaf(p.office)}, $when"
+                    let tail_w = v.measure_text(tail, small)
+                    let room_w = col_w - 34.0
+                    let tail = if tail_w > room_w * 0.6 { fit_text(mut v, tail, small, room_w * 0.6) } else { tail }
+                    v.text("name", fit_text(mut v, p.name, small, room_w - v.measure_text(tail, small)), line)
+                    v.text("when", tail, faint)
+                }
+            }
+        }
+    }
+}
+
+/// 5 by 7 dots per letter, top row first. Accents and other signs show as a dash.
+fn glyph(ch: u8) -> [u8; 7] {
+    let c = if ch >= 97u8 && ch <= 122u8 { ch - 32u8 } else { ch }
+    match c {
+        48u8 => [14u8, 17u8, 19u8, 21u8, 25u8, 17u8, 14u8]
+        49u8 => [4u8, 12u8, 4u8, 4u8, 4u8, 4u8, 14u8]
+        50u8 => [14u8, 17u8, 1u8, 2u8, 4u8, 8u8, 31u8]
+        51u8 => [31u8, 2u8, 4u8, 2u8, 1u8, 17u8, 14u8]
+        52u8 => [2u8, 6u8, 10u8, 18u8, 31u8, 2u8, 2u8]
+        53u8 => [31u8, 16u8, 30u8, 1u8, 1u8, 17u8, 14u8]
+        54u8 => [6u8, 8u8, 16u8, 30u8, 17u8, 17u8, 14u8]
+        55u8 => [31u8, 1u8, 2u8, 4u8, 8u8, 8u8, 8u8]
+        56u8 => [14u8, 17u8, 17u8, 14u8, 17u8, 17u8, 14u8]
+        57u8 => [14u8, 17u8, 17u8, 15u8, 1u8, 2u8, 12u8]
+        65u8 => [14u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8]
+        66u8 => [30u8, 17u8, 17u8, 30u8, 17u8, 17u8, 30u8]
+        67u8 => [14u8, 17u8, 16u8, 16u8, 16u8, 17u8, 14u8]
+        68u8 => [30u8, 17u8, 17u8, 17u8, 17u8, 17u8, 30u8]
+        69u8 => [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 31u8]
+        70u8 => [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 16u8]
+        71u8 => [14u8, 17u8, 16u8, 23u8, 17u8, 17u8, 15u8]
+        72u8 => [17u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8]
+        73u8 => [14u8, 4u8, 4u8, 4u8, 4u8, 4u8, 14u8]
+        74u8 => [7u8, 2u8, 2u8, 2u8, 2u8, 18u8, 12u8]
+        75u8 => [17u8, 18u8, 20u8, 24u8, 20u8, 18u8, 17u8]
+        76u8 => [16u8, 16u8, 16u8, 16u8, 16u8, 16u8, 31u8]
+        77u8 => [17u8, 27u8, 21u8, 21u8, 17u8, 17u8, 17u8]
+        78u8 => [17u8, 25u8, 21u8, 19u8, 17u8, 17u8, 17u8]
+        79u8 => [14u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8]
+        80u8 => [30u8, 17u8, 17u8, 30u8, 16u8, 16u8, 16u8]
+        81u8 => [14u8, 17u8, 17u8, 17u8, 21u8, 18u8, 13u8]
+        82u8 => [30u8, 17u8, 17u8, 30u8, 20u8, 18u8, 17u8]
+        83u8 => [15u8, 16u8, 16u8, 14u8, 1u8, 1u8, 30u8]
+        84u8 => [31u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8]
+        85u8 => [17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8]
+        86u8 => [17u8, 17u8, 17u8, 17u8, 17u8, 10u8, 4u8]
+        87u8 => [17u8, 17u8, 17u8, 21u8, 21u8, 21u8, 10u8]
+        88u8 => [17u8, 17u8, 10u8, 4u8, 10u8, 17u8, 17u8]
+        89u8 => [17u8, 17u8, 10u8, 4u8, 4u8, 4u8, 4u8]
+        90u8 => [31u8, 1u8, 2u8, 4u8, 8u8, 16u8, 31u8]
+        32u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+        46u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 12u8, 12u8]
+        _ => [0u8, 0u8, 0u8, 14u8, 0u8, 0u8, 0u8]
+    }
+}
+
+/// Billboard in front of the room, with the office's name.
+fn paint_sign(mut p: Pen, name: str) {
+    let ink = hex(0xFFF6E3u32)
+    let text = safe_prefix(name, 20u64)
+    let n = std.text.len(text)
+    if n == 0u64 { return }
+    let wide: f32 = 205.2
+    let high: f32 = 37.8
+    // Long names get smaller dots, short ones stop at the board's height.
+    let px = wide / (n.to_f32() * 6.0 - 1.0)
+    let px = if px > 5.4 { 5.4 } else { px }
+    let v = p.r.v + 6.0
+    let left: f32 = 36.0
+    // The top edge sits level with the floor, so the sign hides none of it.
+    let foot: f32 = -49.0
+    p.block(left - 11.0, v, wide + 22.0, 5.0, foot - 11.0, high + 22.0, hex(0xE4572Eu32))
+    p.face_v(left - 8.0, v + 5.0, wide + 16.0, foot - 8.0, high + 16.0, hex(0x1B2145u32))
+    let from = left + (wide - (n.to_f32() * 6.0 - 1.0) * px) * 0.5
+    let low = foot + (high - 7.0 * px) * 0.5
+    for g in 0..n {
+        let dots = glyph(std.text.byte(text, g))
+        for up in 0..7u64 {
+            for col in 0..5u64 {
+                if (dots[6u64 - up] >> (4u64 - col).to_u8()) & 1u8 == 0u8 { continue }
+                p.face_v(from + (g.to_f32() * 6.0 + col.to_f32()) * px, v + 5.0, px, low + up.to_f32() * px, px, ink)
+            }
+        }
+    }
+}
+
+/// Way out to the other offices, on the left wall beside the first corridor.
+fn paint_door(mut p: Pen) {
+    let wood = hex(0x8A5A34u32)
+    p.face_u(0.0, 98.0, 24.0, 0.0, 58.0, hex(0xF4F1EAu32))
+    p.face_u(0.0, 100.5, 19.0, 0.0, 55.5, wood)
+    p.face_u(0.0, 103.5, 13.0, 30.0, 20.0, shade(wood, 0.25))
+    p.face_u(0.0, 103.5, 13.0, 6.0, 18.0, shade(wood, 0.25))
+    p.face_u(0.0, 102.0, 2.5, 26.0, 2.5, hex(0xFFD166u32))
+    // Lit exit sign.
+    p.face_u(0.0, 101.0, 18.0, 61.0, 8.0, hex(0x2BB35Au32))
+    p.face_u(0.0, 104.0, 12.0, 64.0, 2.0, hex(0xF4F1EAu32))
+    p.flat(2.0, 99.0, 14.0, 22.0, 0.0, hex(0xB93F1Du32))
+    p.flat(4.0, 101.0, 10.0, 18.0, 0.0, hex(0xE4572Eu32))
+}

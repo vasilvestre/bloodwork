@@ -566,11 +566,38 @@ fn or_previous(got: Option<Vec<Session>>, prev: Vec<Session>, agent: Agent) -> V
     out
 }
 
-fn discover_worker(move board: Shared<Mutex<Board>>, home: str, projects: Vec<Project>) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+/// The projects on disk now, with their last activity.
+fn take_roll(home: str) -> Vec<Project> needs { std.sys.Process, std.sys.Fs } {
+    let (projects, _) = projects_of(home)
+    mark_claude(mut projects, home)
+    mark_opencode(mut projects)
+    projects
+}
+
+fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Project>) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     scope {
         let done = false
+        let projects = start.clone()
+        let round = 0u64
         let last: Vec<Session> = []
         while !done && !std.tasks.scope_token().is_cancelled() {
+            if round % SURVEY_ROUNDS == 0u64 {
+                let fresh = take_roll(home)
+                // An unreadable disk is not a reason to fire everyone.
+                if !fresh.is_empty() {
+                    keep_seen(mut fresh, projects)
+                    last = renumber(last, projects, fresh)
+                    projects = fresh
+                }
+                let now = std.time.wall_ns() / 1_000_000_000
+                // Published with the sessions, whose numbers refer to it.
+                std.sync.Shared.with_mutex(board, |mut b| {
+                    b.sessions = last.clone()
+                    b.roster = projects.clone()
+                    b.now = now
+                })
+            }
+            round = round + 1u64
             let sessions = discover_sessions(projects, Option.None, home, last)
             // A round costs about 0.5 s of CPU in CLI startups, so slow down while nothing changes.
             let pause = if sessions == last { POLL_QUIET_NS } else { POLL_NS }
@@ -587,18 +614,22 @@ fn board_publish(board: Shared<Mutex<Board>>, sessions: Vec<Session>) {
     std.sync.Shared.with_mutex(board, |mut b| { b.sessions = sessions.clone() })
 }
 
-fn board_snapshot(mut b: Board) -> Vec<Session> {
-    b.sessions.clone()
+fn board_snapshot(mut b: Board) -> Board {
+    Board { sessions: b.sessions.clone(), roster: b.roster.clone(), now: b.now }
 }
 
 fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
     let got = std.sync.Shared.try_with_mutex(board, board_snapshot)
     match got {
-        .Some(list) => {
-            let ghost = draft_ghost(s, list)
+        .Some(seen) => {
+            let ghost = draft_ghost(s, seen.sessions)
             let form = draft_form(s)
-            s.sessions = list
-            if ghost is .Some(sess) { s.sessions.push(sess.clone()) }
+            if !seen.roster.is_empty() {
+                s.roster = seen.roster.clone()
+                s.now = seen.now
+            }
+            arrange(mut s, seen.sessions)
+            if ghost is .Some(sess) { s.sessions.push(Session { project: s.selected, ..sess.clone() }) }
             if draft_form(s) != form { s.form_moved = true }
         }
         .None => {}

@@ -1,0 +1,247 @@
+namespace app
+
+const NOW: i64 = 1_798_200_000
+
+fn worker_at(office: str, name: str, days: i64) -> Project {
+    Project { name: name.clone(), path: std.path.join(office, name), office: office.clone(), seen: NOW - days * DAY - 60 }
+}
+
+/// Offices /w/a (one, two, old) and /w/b (three), with nobody in /w/c.
+fn company(crew: Vec<Session>) -> State {
+    let roster: Vec<Project> = [worker_at("/w/a", "one", 0), worker_at("/w/a", "two", 3), worker_at("/w/a", "old", 30), worker_at("/w/b", "three", 1), worker_at("/w/c", "gone", 90)]
+    let s = State { projects: [], roster, now: NOW }
+    arrange(mut s, crew)
+    s
+}
+
+fn agent_at(project: u64, id: str, attention: bool) -> Session {
+    Session { agent: .Opencode, project, id: id.clone(), title: id.clone(), says: "", thinks: "", attention, busy: !attention }
+}
+
+fn names(list: Vec<Project>) -> str {
+    let out: Vec<str> = []
+    for p in list { out.push(p.name.clone()) }
+    std.text.join(out, " ")
+}
+
+/// One message as the running app handles it, board included.
+fn step(mut s: State, move msg: Msg, crew: Vec<Session>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let board = std.sync.Shared.new_mutex(Board { sessions: crew.clone() })
+    let cmds = ui.Cmds.new<Msg>()
+    update_main(mut s, move msg, mut cmds, board)
+    std.sync.Shared.release_mutex(move board)
+}
+
+test "staff only active projects get a desk, grouped by folder" {
+    let s = company([])
+    assert s.offices.len() == 2u64
+    assert s.office == "/w/a" && names(s.projects) == "one two"
+    // Colours depend on every folder, so one office emptying does not repaint the others.
+    assert s.offices[0].tone == 0u64 && s.offices[1].tone == 1u64
+    assert former_staff(s).len() == 2u64
+}
+
+test "staff an agent at work brings its project back and lands at its own desk" {
+    let s = company([agent_at(2u64, "x", false), agent_at(3u64, "y", true)])
+    assert names(s.projects) == "one two old"
+    assert s.sessions.len() == 1u64 && s.sessions[0].id == "x" && s.sessions[0].project == 2u64
+    assert s.offices[1].waiting == 1u64
+}
+
+test "staff arrows go through the wall to the next office and back" {
+    let s = company([])
+    update(mut s, .Move { cols: 1, rows: 0 })
+    assert s.office == "/w/a" && s.selected == 1u64
+    update(mut s, .Move { cols: 1, rows: 0 })
+    assert s.office == "/w/b" && s.selected == 0u64 && s.entering
+    update(mut s, .Tick)
+    assert !s.entering
+    update(mut s, .Move { cols: -1, rows: 0 })
+    assert s.office == "/w/a" && names(s.projects) == "one two" && s.selected == 1u64
+}
+
+test "staff an unsent reply blocks every way out of the office" {
+    let s = company([agent_at(0u64, "x", false)])
+    update(mut s, .Char { ch: 'h' })
+    for msg in [Msg.StepOffice { right: true }, Msg.EnterOffice { index: 1u64 }, Msg.NextWaiting, Msg.Turn { page: .Archive }, Msg.Move { cols: 0, rows: 1 }] {
+        update(mut s, msg)
+        assert s.office == "/w/a" && s.page == .Office && s.draft == "h"
+    }
+}
+
+test "staff a draft keeps its project in the room when its agent leaves" {
+    let s = company([agent_at(2u64, "x", false)])
+    s.selected = 2u64
+    s.draft = "hello"
+    s.draft_for = focus_key(s)
+    arrange(mut s, [])
+    assert names(s.projects) == "one two old" && s.selected == 2u64
+    s.draft = ""
+    arrange(mut s, [])
+    assert names(s.projects) == "one two"
+}
+
+test "staff Space visits waiting agents in every office" {
+    let s = company([agent_at(1u64, "x", true), agent_at(3u64, "y", true)])
+    update(mut s, .NextWaiting)
+    assert s.office == "/w/a" && s.selected == 1u64
+    update(mut s, .NextWaiting)
+    assert s.office == "/w/b" && s.selected == 0u64
+    update(mut s, .NextWaiting)
+    assert s.office == "/w/a" && s.selected == 1u64
+    arrange(mut s, [])
+    update(mut s, .NextWaiting)
+    assert s.status == "nobody is waiting for you"
+}
+
+test "staff firing is saved, reversible, and undone by new activity" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        let s = company([])
+        step(mut s, .Fire, [])
+        assert names(s.projects) == "two" && s.status.contains("one is fired")
+        let saved = parse_staff(read_file("/home/tester/.config/work-os/staff"))
+        assert saved.len() == 1u64 && saved[0].path == "/w/a/one" && !saved[0].hired
+        // The same activity as before does not undo it, newer activity does.
+        s.roster[0].seen = NOW + 5
+        arrange(mut s, [])
+        assert names(s.projects) == "one two"
+        s.roster[0].seen = NOW - 60
+        arrange(mut s, [])
+        step(mut s, .Turn { page: .Archive }, [])
+        let list = former_staff(s)
+        assert s.roster[list[0]].name == "one"
+        step(mut s, .HirePicked, [])
+        assert s.page == .Office && names(s.projects) == "one two" && s.selected == 0u64 && s.status == "one is back"
+        assert parse_staff(read_file("/home/tester/.config/work-os/staff"))[0].hired
+    }
+}
+
+test "staff hiring an idle project opens its office" {
+    let s = company([])
+    assert hire(mut s, 4u64)
+    assert s.office == "/w/c" && names(s.projects) == "gone"
+    s.now = NOW + 8 * DAY
+    s.roster[0].seen = s.now
+    arrange(mut s, [])
+    assert s.office == "/w/a"
+}
+
+test "staff a project with an agent cannot be fired" {
+    let s = company([agent_at(0u64, "x", false)])
+    assert !fire(mut s)
+    assert names(s.projects) == "one two" && s.status.contains("agent at work")
+}
+
+test "staff firing everyone leaves a way back" {
+    let s = company([])
+    for _ in 0..3u64 { assert fire(mut s) }
+    assert s.projects.is_empty() && empty_text(s).contains("Press h")
+    let w = ui.Scene.open<Msg>(256, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: 'h' }, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.page == .Archive
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_ui, on_test)
+    assert s.page == .Office
+    assert s.projects.len() == 1u64
+}
+
+test "staff survey splits folders of repositories into offices" {
+    provide { std.sys.MemFs } {
+        for repo in ["solo", "group/r1", "group/r2", "multi", "multi/plugins/p1", "multi/plugins/p2", "one-deep", "one-deep/sub", "group/node_modules/dep", "group/deep/d1", "group/deep/d2"] {
+            std.sys.Fs.make_dir_all("/p/$repo/.git")?
+        }
+        std.sys.Fs.make_dir_all("/p/plain")?
+        let out: Vec<Project> = []
+        survey("/p", mut out)
+        let lines: Vec<str> = []
+        for p in out { lines.push("${leaf(p.office)}/${p.name}") }
+        lines.sort()
+        assert std.text.join(lines, " ") == "deep/d1 deep/d2 deep/reception group/r1 group/r2 group/reception multi/multi multi/p1 multi/p2 p/one-deep p/plain p/solo"
+    }
+}
+
+test "staff file and idle-days survive nonsense" {
+    let list = parse_staff("fired 12 /a b/c\nhired 13 /d\nfired x /e\nfired -4 /f\nburned 1 /g\n\nfired 5\n")
+    assert staff_text(list) == "fired 12 /a b/c\nhired 13 /d\n"
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/.config/work-os")?
+        let cases: [(str, i64); 4] = [("14\n", 14), ("0", 7), ("lots", 7), ("99999999999999999999", 7)]
+        for (text, days) in cases {
+            std.sys.write_text("/h/.config/work-os/idle-days", text)?
+            assert idle_days("/h") == days
+        }
+    }
+}
+
+test "staff activity comes from Claude transcripts and opencode sessions" {
+    assert claude_slug("/home/u/my.app_2") == "-home-u-my-app-2"
+    let got = parse_opencode_history("{\"data\":[{\"location\":{\"directory\":\"/w/a/one\"},\"time\":{\"updated\":1798196786341}},{\"time\":{}},7]}")
+    assert got.len() == 1u64 && got[0].0 == "/w/a/one" && got[0].1 == 1798196786
+    let old: Vec<Project> = [worker_at("/w/a", "one", 1)]
+    let fresh: Vec<Project> = [worker_at("/w/a", "zero", 2), worker_at("/w/a", "one", 9)]
+    keep_seen(mut fresh, old)
+    assert fresh[1].seen == old[0].seen
+    let moved = renumber([agent_at(0u64, "x", false)], old, fresh)
+    assert moved.len() == 1u64 && moved[0].project == 1u64
+}
+
+test "staff every page draws and its clicks work" {
+    let s = company([agent_at(0u64, "x", true), agent_at(3u64, "y", false)])
+    s.page = .Campus
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let .Some(card) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("office_at_1").child("office_1")) else { assert false; return }
+    let x = card.x + card.w * 0.5
+    let y = card.y + card.h * 0.5
+    w.input_with(mut s, .Move { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Down { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Up { x, y }, draw_ui, on_test)
+    assert s.page == .Office && s.office == "/w/b"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    s.page = .Archive
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    let .Some(line) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("line_at_1").child("line_1")) else { assert false; return }
+    let x = line.x + 12.0
+    let y = line.y + line.h * 0.5
+    w.input_with(mut s, .Move { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Down { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Up { x, y }, draw_ui, on_test)
+    assert s.page == .Office && s.office == "/w/c"
+}
+
+test "staff a name on the sign stays on its board" {
+    for name in ["a", "work-os", "a-rather-long-name", "été-2026-très-long-nom-de-dossier"] {
+        let r = room(6u64)
+        let p = Pen { r, out: [] }
+        paint_sign(mut p, name)
+        // The board's face runs from u 28 to u 249.2 along the plane v.
+        let (lo, _) = project_uv(r, 28.0, r.v + 11.0, 0.0)
+        let (hi, _) = project_uv(r, 249.2, r.v + 11.0, 0.0)
+        // Three board sides, then its face: two triangles each.
+        assert p.out.len() > 8u64
+        for i in 8..p.out.len() {
+            for at in [p.out[i].a, p.out[i].b, p.out[i].c] {
+                let x = std.simd.f32x2.lane(at, 0u64)
+                assert x >= lo && x <= hi
+            }
+        }
+    }
+}
+
+test "staff open offices wear different colours while there are enough" {
+    let roster: Vec<Project> = []
+    for i in 0..9u64 { roster.push(worker_at("/w/f$i", "p", if i == 0u64 || i > 6u64 { 0 } else { 90 })) }
+    let s = State { projects: [], roster, now: NOW }
+    arrange(mut s, [])
+    assert s.offices.len() == 3u64
+    assert s.offices[0].tone == 0u64 && s.offices[1].tone == 1u64 && s.offices[2].tone == 2u64
+    for p in 0..s.roster.len() { s.roster[p].seen = NOW }
+    arrange(mut s, [])
+    assert s.offices.len() == 9u64
+    for o in s.offices { assert o.tone < WALL_COUNT }
+}

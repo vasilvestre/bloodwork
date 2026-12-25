@@ -1,9 +1,8 @@
 namespace app
 
-fn paint_shell(mut p: Pen, dark: bool) {
+fn paint_shell(mut p: Pen, dark: bool, warm: ui.Color) {
     let r = p.r
     let floor = if dark { hex(0x2C2E3Eu32) } else { hex(0xB9BFCCu32) }
-    let warm = hex(0xF9826Cu32)
     let blue = hex(0x4C7BE0u32)
     let office = COLS.to_f32() * CELL
     p.face_v(0.0, r.v, r.u, 0.0 - SLAB_H, SLAB_H, shade(floor, 0.35))
@@ -164,7 +163,8 @@ fn furnish(mut props: Vec<Placed>, r: Room, count: u64, waiting: u64) {
     let rows = (r.v / CELL).to_u64()
     for i in count..rows * COLS {
         let (u, v) = cell_uv(i)
-        let kind = i % 4u64
+        // Low furniture at cell 3, so nothing hides the door.
+        let kind = (i + 2u64) % 4u64
         if kind == 0u64 {
             put(mut props, .Chair { facing: true }, u + 44.0, v + 35.0)
             put(mut props, .Chair { facing: true }, u + 72.0, v + 35.0)
@@ -472,38 +472,5 @@ fn paint_desk(mut p: Pen, u: f32, v: f32, seat: u64, busy: bool, glow: ui.Color,
         p.block(u + 34.0, v + 11.0, 3.5, 3.5, 20.0, 5.0, hex(0xE4572Eu32))
     } else {
         p.block(u + 1.0, v + 10.0, 6.0, 6.0, 20.0, 2.0, hex(0x4C7BE0u32))
-    }
-}
-
-/// "WORK OS" standing along the front-left edge, as 5 by 7 bitmaps.
-fn paint_sign(mut p: Pen) {
-    let glyphs: [[u8; 7]; 6] = [
-        [17u8, 17u8, 17u8, 21u8, 21u8, 21u8, 10u8],
-        [14u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8],
-        [30u8, 17u8, 17u8, 30u8, 20u8, 18u8, 17u8],
-        [17u8, 18u8, 20u8, 24u8, 20u8, 18u8, 17u8],
-        [14u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8],
-        [15u8, 16u8, 16u8, 14u8, 1u8, 1u8, 30u8]
-    ]
-    let ink = hex(0xFFF6E3u32)
-    let px: f32 = 5.4
-    let v = p.r.v + 6.0
-    let left: f32 = 36.0
-    let wide = 38.0 * px
-    // The top edge sits level with the floor, so the sign hides none of it.
-    let foot: f32 = -49.0
-    let frame = hex(0xE4572Eu32)
-    p.block(left - 11.0, v, wide + 22.0, 5.0, foot - 11.0, 7.0 * px + 22.0, frame)
-    p.face_v(left - 8.0, v + 5.0, wide + 16.0, foot - 8.0, 7.0 * px + 16.0, hex(0x1B2145u32))
-    for g in 0..6u64 {
-        let gap = if g > 3u64 { 2.5 } else { 0.0 }
-        let gu = left + (g.to_f32() * 6.1 + gap) * px
-        for up in 0..7u64 {
-            for col in 0..5u64 {
-                let bit = (glyphs[g][6u64 - up] >> (4u64 - col).to_u8()) & 1u8
-                if bit == 0u8 { continue }
-                p.face_v(gu + col.to_f32() * px, v + 5.0, px, foot + up.to_f32() * px, px, ink)
-            }
-        }
     }
 }

@@ -28,27 +28,22 @@ pub fn parse_projects(text: str) -> Vec<Project> {
     out
 }
 
-/// List `~/projects` subdirectories sorted by name.
+/// Survey `~/projects`, refusing when it cannot be read.
 fn scan_projects(home: str) -> Vec<Project> needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = std.path.join(home, "projects")
-    let names: Vec<str> = []
-    for entry in std.sys.Fs.list(dir)? {
-        if entry.kind is .Dir && !entry.hidden && !entry.name.starts_with(".") {
-            names.push(entry.name.clone())
-        }
-    }
-    names.sort()
+    let _ = std.sys.Fs.list(dir)?
     let out: Vec<Project> = []
-    for name in move names {
-        let path = std.path.join(dir, name)
-        out.push(Project { name, path })
-    }
+    survey(dir, mut out)
     out
 }
 
 /// Load the config file if it exists, else scan `~/projects`. When the list is empty, the text says why.
 pub fn load_projects() -> (Vec<Project>, str) needs { std.sys.Fs, std.sys.Env } {
     let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return ([], "HOME is not set.") }
+    projects_of(home)
+}
+
+fn projects_of(home: str) -> (Vec<Project>, str) needs { std.sys.Fs } {
     let config = std.path.join(home, CONFIG)
     let unreadable = "Could not read ~/$CONFIG."
     let found = try { Option.Some(std.sys.Fs.exists(config)?) } catch { std.sys.IoError { .. } => .None }
@@ -65,12 +60,16 @@ pub fn load_projects() -> (Vec<Project>, str) needs { std.sys.Fs, std.sys.Env } 
     for p in mut projects {
         let original = p.path.clone()
         p.path = expand_home(home, original)
+        p.office = parent_dir(p.path)
+        p.seen = git_seen(p.path)
+        p.pinned = true
     }
     let problem = if projects.is_empty() { "~/$CONFIG has no name=path line." } else { "" }
     (projects, problem)
 }
 
 fn empty_text(s: State) -> str {
+    if !s.roster.is_empty() { return "${s.problem}\nPress h to hire a project back." }
     "No projects. ${s.problem}\nAdd one name=path line per project to ~/$CONFIG, then restart."
 }
 

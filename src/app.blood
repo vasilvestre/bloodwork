@@ -4,7 +4,22 @@ namespace app
 pub struct Project {
     pub name: str
     pub path: str
+    /// The folder whose office it works in.
+    pub office: str = ""
+    /// Last sign of activity, in seconds since 1970.
+    pub seen: i64 = 0
+    pub pinned: bool = false
 }
+
+@derive(Copy, Eq)
+pub enum Page {
+    Office
+    Campus
+    Archive
+}
+
+/// Not a desk: what `selected` holds in an office you are not in.
+const AWAY: u64 = 1_000_000
 
 @derive(Copy, Eq)
 pub enum Agent {
@@ -38,11 +53,31 @@ pub struct Session {
 
 struct Board {
     sessions: Vec<Session> = []
+    /// What the sessions' project numbers refer to. Empty until the worker has looked.
+    roster: Vec<Project> = []
+    now: i64 = 0
 }
 
 pub struct State {
     pub tick: u64 = 0
+    /// The desks of the current office.
     pub projects: Vec<Project>
+    /// Every known project, and every session with its place in that list.
+    pub roster: Vec<Project> = []
+    pub crew: Vec<Session> = []
+    pub offices: Vec<Office> = []
+    /// Folder of the current office.
+    pub office: str = ""
+    pub page: Page = .Office
+    /// Line picked in the archive.
+    pub cursor: u64 = 0
+    /// You just changed office and still stand at the door.
+    pub entering: bool = false
+    pub decisions: Vec<Decision> = []
+    pub idle_days: i64 = 7
+    pub now: i64 = 0
+    /// Desks the window was sized for.
+    pub window_desks: u64 = 0
     /// Why `projects` is empty, for the empty state.
     pub problem: str = ""
     pub selected: u64 = 0
@@ -80,10 +115,18 @@ pub enum Msg {
     AllowOnce
     Reject
     NextSession
+    NextWaiting
+    StepOffice { right: bool }
+    EnterOffice { index: u64 }
+    Turn { page: Page }
+    Fire
+    Hire { index: u64 }
+    HirePicked
     Quit
 }
 
 const COLS: u64 = 3
+const ARCHIVE_ROWS: u64 = 18
 const TILE_W: f32 = 116.0
 const TILE_H: f32 = 116.0
 const WALKER_W: f32 = 16.0
@@ -115,9 +158,17 @@ const DRAFT_TAIL: u64 = 72
 const TEXT_CAP_FACTOR: u64 = 4
 const LABEL_H: f32 = 16.0
 
-fn state() -> State needs { std.sys.Fs, std.sys.Env } {
-    let (projects, problem) = load_projects()
-    State { projects, problem, selected: 0 }
+fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let (roster, problem) = load_projects()
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    mark_claude(mut roster, home)
+    let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), now: std.time.wall_ns() / 1_000_000_000 }
+    arrange(mut s, [])
+    for o in s.offices {
+        if o.desks.len() > s.window_desks { s.window_desks = o.desks.len() }
+    }
+    s
 }
 
 pub fn focus_index(s: State) -> Option<u64> {
@@ -189,10 +240,11 @@ fn focus_key(s: State) -> str {
 }
 
 fn app_shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    let (w, h) = window_size(s.projects.len())
+    // The size stays the same from one office to the next.
+    let (w, h) = window_size(if s.window_desks > 0u64 { s.window_desks } else { s.projects.len() })
     sh.window(ui.app.MAIN, "Work OS", w, h)
     sh.every("poll", std.time.millis(POLL_MS), .Poll)
-    if !s.sessions.is_empty() { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
+    if !s.crew.is_empty() || !s.sessions.is_empty() || s.entering { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
 }
 
 fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Shared<Mutex<Board>>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
@@ -207,19 +259,25 @@ fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Share
 fn update(mut s: State, move msg: Msg) {
     match move msg {
         .Select { index } => {
-            if index < s.projects.len() && s.selected != index {
+            if s.page is .Campus {
+                update(mut s, .EnterOffice { index })
+            } else if s.page is .Office && index < s.projects.len() && s.selected != index {
                 s.selected = index
-                s.draft = ""
-                s.status = ""
-                s.draft_for = ""
-                s.chosen = ""
+                drop_focus(mut s)
             }
         }
         .Move { cols, rows } => {
             // Selecting another project drops the draft, so arrows wait until it is empty.
-            if s.draft.is_empty() {
+            if s.page is .Archive {
+                let n = former_staff(s).len().to_i64()
+                let next = s.cursor.to_i64() + rows + cols * ARCHIVE_ROWS.to_i64()
+                if next >= 0 && next < n { s.cursor = next.to_u64() }
+            } else if s.page is .Campus {
+                if cols != 0 { step_office(mut s, cols > 0) }
+            } else if s.draft.is_empty() {
                 let index = neighbour(s, cols, rows)
-                update(mut s, .Select { index })
+                // Walking off the side of the room leads to the next office.
+                if index == s.selected && cols != 0 { step_office(mut s, cols > 0) } else { update(mut s, .Select { index }) }
             }
         }
         .Open => {
@@ -248,17 +306,38 @@ fn update(mut s: State, move msg: Msg) {
             s.status = ""
         }
         .CancelDraft => {
-            s.draft = ""
-            s.status = ""
-            s.draft_for = ""
-            s.chosen = ""
+            drop_focus(mut s)
         }
         .PinFocus => { s.chosen = focus_key(s) }
         .Send => {}
         .AllowOnce => {}
         .Reject => {}
         .NextSession => { next_session(mut s) }
-        .Tick => { s.tick = s.tick + 1u64 }
+        .NextWaiting => { if may_leave(mut s) { next_waiting(mut s) } }
+        .StepOffice { right } => { if may_leave(mut s) { step_office(mut s, right) } }
+        .EnterOffice { index } => {
+            if may_leave(mut s) {
+                s.page = .Office
+                if index != office_index(s) { enter_office(mut s, index, 0u64) }
+            }
+        }
+        .Turn { page } => {
+            if may_leave(mut s) {
+                s.page = if s.page == page { Page.Office } else { page }
+                s.cursor = 0u64
+                s.status = ""
+            }
+        }
+        .Fire => { let _ = fire(mut s) }
+        .Hire { index } => { let _ = hire(mut s, index) }
+        .HirePicked => {
+            let list = former_staff(s)
+            if s.cursor < list.len() { let _ = hire(mut s, list[s.cursor]) }
+        }
+        .Tick => {
+            s.tick = s.tick + 1u64
+            s.entering = false
+        }
         .Poll => {}
         .Quit => {}
     }
@@ -352,6 +431,12 @@ fn on_run(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
         answer_permission(mut s, false)
         return
     }
+    if msg is .Fire || msg is .HirePicked || msg is .Hire { .. } {
+        let before = staff_text(s.decisions)
+        apply(mut s, move msg, mut cmds)
+        if staff_text(s.decisions) != before { save_staff(mut s) }
+        return
+    }
     if msg is .Open || msg is .Send {
         // Ticks stop without sessions, so the wait only counts while there are some.
         if !s.sessions.is_empty() && s.tick < s.enter_tick { return }
@@ -372,7 +457,7 @@ pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks } {
         let home = std.sys.Env.var_non_empty("HOME") ?? ""
         let s = state()
-        let projects = s.projects.clone()
+        let projects = s.roster.clone()
         let board = std.sync.Shared.new_mutex(Board { sessions: [] })
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         scope {

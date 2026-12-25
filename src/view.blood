@@ -23,6 +23,7 @@ fn window_size(count: u64) -> (f32, f32) {
 struct Fit {
     k: f32
     dx: f32
+    dy: f32
     w: f32
     h: f32
 }
@@ -37,13 +38,17 @@ fn fit_scene(count: u64, win_w: f32, win_h: f32) -> Fit {
     // A tiny window clips instead of making the office unreadable.
     let k = if k > 1.0 { 1.0 } else if k < 0.3 { 0.3 } else { k }
     let dx = (w - sw * k) * 0.5
-    Fit { k, dx: if dx > 0.0 { dx } else { 0.0 }, w, h: sh * k }
+    let high = win_h - 2.0 * ROOT_PAD - GAP - FOOTER_H
+    // A room smaller than the window floats in the middle, and the footer stays at the bottom.
+    let dy = (high - sh * k) * 0.5
+    let dy = if dy > 0.0 { dy } else { 0.0 }
+    Fit { k, dx: if dx > 0.0 { dx } else { 0.0 }, dy, w, h: sh * k + 2.0 * dy }
 }
 
 /// Floor position to window position.
 fn Fit.at(f: Fit, r: Room, u: f32, v: f32) -> (f32, f32) {
     let (x, y) = project_uv(r, u, v, 0.0)
-    (x * f.k + f.dx, y * f.k)
+    (x * f.k + f.dx, y * f.k + f.dy)
 }
 
 /// Scales, then shifts, every triangle.
@@ -272,7 +277,7 @@ fn draw_counter(mut v: ui.View<Msg>, key: str, label: str, icon: Vec<ui.engine.T
 
 /// Live head counts in the empty corner above the right wall.
 fn draw_hud(s: State, mut v: ui.View<Msg>, stack_w: f32) {
-    let (working, idle, waiting) = head_counts(s.sessions)
+    let (working, idle, waiting) = head_counts(if s.roster.is_empty() { s.sessions } else { s.crew })
     let look = frame(s.dark)
     let back = palette(s.dark).bg
     v.row("hud", ui.Box { w: .Fixed(stack_w), h: .Fixed(HUD_H), gap: 6.0, justify: .End }) { mut v =>
@@ -436,11 +441,23 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                 let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
                 v.text("title", fit_text(mut v, s.projects[sel].name, title_font, speech_w), strong)
                 let line = "No agent here. Press Enter to open the project."
+                if s.projects[sel].seen > 0 { line = "No agent here. Last active: ${ago(s.now, s.projects[sel].seen)}. Enter opens it, f fires it." }
                 if s.opened is .Some(name) { line = "Opened $name." }
                 v.text("speech", fit_text(mut v, line, ui.Font.body(), speech_w), text)
-                v.text("hint", if s.status.is_empty() { "Click, 1-9 or arrows  |  Enter open  |  t theme  |  q quit" } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
+                v.text("hint", if s.status.is_empty() { if s.offices.len() > 1u64 { "arrows walk, also next door  |  o offices  |  f fire  |  h former staff  |  Space next waiting  |  q quit" } else { "Click, 1-9 or arrows  |  Enter open  |  f fire  |  h former staff  |  t theme  |  q quit" } } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
             }
         }
+    }
+}
+
+/// One line of help in place of the dialogue panel.
+fn draw_note(s: State, mut v: ui.View<Msg>, help: str) {
+    let look = frame(s.dark)
+    let w = v.width() - 2.0 * ROOT_PAD
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, color: .Some(look.text) })
+    v.col("footer", ui.Box { w: .Fixed(w), h: .Fixed(FOOTER_H), justify: .Center, align: .Center, style: panel }) { mut v =>
+        paint_bevel(mut v, w, FOOTER_H, look.lit, palette(s.dark).bg)
+        v.text("help", if s.status.is_empty() { help } else { one_line_truncate(s.status, DRAFT_MAX) }, panel)
     }
 }
 
@@ -450,25 +467,50 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text), pad: ui.Insets { left: ROOT_PAD, top: ROOT_PAD, right: ROOT_PAD, bottom: ROOT_PAD } })
     let text = v.style(ui.Style { color: .Some(t.text) })
     v.col("root", ui.Box { h: .Fill, gap: GAP, style: root }) { mut v =>
-        if s.projects.is_empty() {
+        let wide = v.width() - 2.0 * ROOT_PAD
+        let space = v.height() - 2.0 * ROOT_PAD - GAP - FOOTER_H
+        if s.page is .Archive {
+            draw_archive(s, mut v, wide, space)
+            draw_note(s, mut v, "arrows pick  |  Enter or click hires back  |  h or Esc returns to the office")
+        } else if s.projects.is_empty() {
             v.text("empty", empty_text(s), text)
+        } else if s.page is .Campus {
+            draw_campus(s, mut v, wide, space)
+            draw_note(s, mut v, "arrows pick  |  Enter or click walks in  |  o or Esc returns to the office")
         } else {
             let r = room(s.projects.len())
             let fit = fit_scene(s.projects.len(), v.width(), v.height())
             let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
-            let you = walk_to(mut v, "walker", you_target(sel))
+            // The camera slides from one office to the next.
+            let here = office_index(s)
+            let glide = ui.motion.Spring { duration: 0.5, bounce: 0.0 }
+            let cam = v.spring("camera", here.to_f32(), ui.motion.Token { enter: glide, exit: glide })
+            let away = here.to_f32() - cam
+            let sliding = away.abs() > 0.004
+            let stride_w = fit.w + 40.0
+            let you = walk_to(mut v, if here == 0u64 { "walker" } else { "walker_$here" }, if s.entering { ENTER_SLOT } else { you_target(sel) })
             let agents: Vec<(f32, f32)> = []
             for i in 0..s.sessions.len() {
                 let key = npc_key(s.sessions[i].agent, s.sessions[i].id)
                 agents.push(walk_to(mut v, "npc_$key", agent_target(s, i)))
             }
             let mesh = office_mesh(s, sel, you, agents)
-            if fit.k < 1.0 || fit.dx > 0.0 { mesh = move_mesh(mesh, fit.k, fit.dx, 0.0) }
+            if sliding || fit.k < 1.0 || fit.dx > 0.0 || fit.dy > 0.0 { mesh = move_mesh(mesh, fit.k, fit.dx + away * stride_w, fit.dy) }
+            if sliding {
+                for i in 0..s.offices.len() {
+                    let off = i.to_f32() - cam
+                    if i == here || off.abs() >= 1.0 { continue }
+                    let there = fit_scene(s.offices[i].desks.len(), v.width(), v.height())
+                    for tri in move_mesh(quiet_mesh(s, i), there.k, there.dx + off * stride_w, there.dy) { mesh.push(tri) }
+                }
+            }
             let ghost_style = v.style(ui.Style {})
             v.stack("tiles", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h) }) { mut v =>
                 v.tris(mesh)
                 draw_hud(s, mut v, fit.w)
+                draw_tabs(s, mut v, fit.w, fit.h)
                 for i in 0..s.projects.len() {
+                    if sliding { break }
                     let (cu, cv) = cell_uv(i)
                     let (cx, cy) = fit.at(r, cu, cv)
                     let pos = ui.Insets { left: cx - TILE_W * fit.k * 0.5, top: cy, right: 0.0, bottom: 0.0 }
@@ -500,6 +542,22 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
         v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
         v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods {}, .Quit)
+        v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods {}, .Turn { page: .Campus })
+        v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
+        v.key(ui.KeyIn.Space, ui.Mods {}, .NextWaiting)
+        v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
+        v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
+        if s.page is .Archive {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .HirePicked)
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+            return
+        }
+        if s.page is .Campus {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .EnterOffice { index: office_index(s) })
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+            return
+        }
+        v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods {}, .Fire)
         if focused is .Some(fi) {
             v.key(ui.KeyIn.Tab, ui.Mods {}, .NextSession)
             if !s.sessions[fi].perm_id.is_empty() {

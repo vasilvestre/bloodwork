@@ -57,10 +57,17 @@ Goal: one Blood window that shows projects as sprite tiles. Picking a tile opens
 
 The UI runs on `ui.app.Runner` with a `Shell.every("poll", ...)` timer re-declared each shell turn and starting when the window opens; session discovery runs off the UI thread in a `scope` fork worker with `PoolTasks` and a `Shared<Mutex<Board>>` snapshot. The scene is pixel art: `v.paint_rect` sprites and `v.tris` floors, desks and screens. NPCs stay clear of the project label across distinct desk slots, opencode and claude use distinct colours, and waiting agents queue in order at the bottom centre, wrapping rows when needed. The window size comes from the project count (`window_size`), with 7 projects at 560x320.
 
+## Phase 7: offices and staff
+
+- `survey` turns each folder holding two or more repositories, or a repository holding two or more, into an office. `State.roster` and `State.crew` hold everything; `State.projects` and `State.sessions` hold the current office only, renumbered from 0 by `arrange`.
+- `employed` decides who has a desk: a live session, an unsent draft, a line in the config file, or activity in the last `idle-days` days. Firing wins over all but a live session, a draft, and activity newer than the firing.
+- Activity is the newest of the git reflog, the Claude Code transcripts and the opencode session list. It never goes back when one source fails.
+- Limits: sessions outside the known projects are not shown, and repositories deeper than the survey looks are missed.
+
 ## Settled decisions
 
 - Sprites are procedural shapes (no PNG files; `pkg/image` is not needed).
-- The project list lives in `~/.config/work-os/projects` as `name=path` lines and falls back to scanning `~/projects` when the config file is absent.
+- The project list lives in `~/.config/work-os/projects` as `name=path` lines and falls back to surveying `~/projects` when the config file is absent.
 - Enter spawns `$EDITOR` (falling back to `code`) with `std.sys.spawn_io` and leaves the window open, whether or not the project has a session. A failure goes to the status line.
 - The window loop uses `ui.app.Runner`; each `app_shell` turn re-declares the window at `window_size(project count)` and the `every` poll timer, so timers are keyed by name and never stack.
 - Limit: the app-level theme toggle does not change native window chrome under `ui.app.Runner` (the same limit as the former `ui.app.run`).

@@ -1,0 +1,505 @@
+namespace app
+
+// Who works here: finds the repositories, groups them into offices, and lets idle ones go.
+
+const DAY: i64 = 86_400
+const IDLE_DAYS: i64 = 7
+const IDLE_FILE: str = ".config/work-os/idle-days"
+const STAFF_FILE: str = ".config/work-os/staff"
+/// Rounds of session discovery between two looks at the disk, about a minute when quiet.
+const SURVEY_ROUNDS: u64 = 12
+
+/// The user's last word on a project. Activity after `at` hires a fired project back.
+pub struct Decision {
+    pub path: str
+    pub at: i64
+    pub hired: bool
+}
+
+/// How many colours `WALLS` holds.
+const WALL_COUNT: u64 = 7
+
+/// A folder of repositories, or a repository holding others. Only offices with staff are listed.
+pub struct Office {
+    pub path: str
+    pub label: str
+    /// Position among all offices, staffed or not, so its colour never changes.
+    pub tone: u64
+    /// Roster indices of its staff.
+    pub desks: Vec<u64>
+    pub working: u64 = 0
+    pub waiting: u64 = 0
+    pub seen: i64 = 0
+}
+
+fn leaf(path: str) -> str {
+    let parts = trim_slash(path).split("/")
+    parts[parts.len() - 1u64].clone()
+}
+
+fn parent_dir(path: str) -> str {
+    let parts = trim_slash(path).split("/")
+    std.text.join(parts.slice(0, parts.len() - 1u64), "/")
+}
+
+fn max_i64(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}
+
+/// Hidden folders and downloaded or built code hold no project of yours.
+fn skipped(name: str) -> bool {
+    name.starts_with(".") || name == "node_modules" || name == "vendor" || name == "target"
+}
+
+fn subdirs(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let found = try { Option.Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(entries) = found else { return out }
+    for entry in entries {
+        if entry.kind is .Dir && !entry.hidden && !skipped(entry.name) {
+            out.push(entry.name.clone())
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Seconds since 1970 of the last change to `path`, 0 when it cannot be read.
+fn changed_at(path: str) -> i64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000 } catch { std.sys.IoError { .. } => 0 }
+}
+
+/// The text of an optional file, "" when it is absent or unreadable.
+fn read_file(path: str) -> str needs { std.sys.Fs } {
+    let text = try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    text ?? ""
+}
+
+fn is_repo(dir: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(std.path.join(dir, ".git"))? } catch { std.sys.IoError { .. } => false }
+}
+
+/// When HEAD last moved: commit, checkout, pull. Unlike the index, a plain `git status` leaves it alone.
+fn git_seen(dir: str) -> i64 needs { std.sys.Fs } {
+    let git = std.path.join(dir, ".git")
+    // In a worktree or a submodule, .git is a file naming the real folder.
+    let link = read_file(git).trim()
+    if link.starts_with("gitdir: ") { git = std.path.join(dir, link[8..].clone()) }
+    changed_at(std.path.join(git, "logs/HEAD"))
+}
+
+/// Repositories at most `depth` folders below `dir`, not looking inside the ones found.
+fn nested_repos(dir: str, depth: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in subdirs(dir) {
+        let path = std.path.join(dir, name)
+        if is_repo(path) {
+            out.push(path)
+        } else if depth > 1u64 {
+            for deeper in nested_repos(path, depth - 1u64) { out.push(deeper.clone()) }
+        }
+    }
+    out
+}
+
+/// Gives every repository and plain folder of `dir` a desk. A folder with several repositories
+/// becomes an office of its own, and so does a repository that contains several others.
+fn survey(dir: str, mut out: Vec<Project>) needs { std.sys.Fs } {
+    for name in subdirs(dir) {
+        let path = std.path.join(dir, name)
+        let nested = nested_repos(path, 2u64)
+        let group = nested.len() > 1u64
+        if group && !is_repo(path) {
+            survey(path, mut out)
+            // For agents started in the folder itself.
+            out.push(Project { name: "reception", path: path.clone(), office: path.clone() })
+            continue
+        }
+        let seen = git_seen(path)
+        if nested.len() == 1u64 { seen = max_i64(seen, git_seen(nested[0])) }
+        out.push(Project { name: name.clone(), path: path.clone(), office: if group { path.clone() } else { dir.clone() }, seen })
+        if group {
+            for sub in nested {
+                out.push(Project { name: leaf(sub), path: sub.clone(), office: path.clone(), seen: git_seen(sub) })
+            }
+        }
+    }
+}
+
+/// Claude names the transcript folder of a project after its path.
+fn claude_slug(path: str) -> str {
+    let b = std.text.Builder.new()
+    for i in 0..std.text.len(path) {
+        let c = std.text.byte(path, i)
+        let plain = c >= 48u8 && c <= 57u8 || c >= 65u8 && c <= 90u8 || c >= 97u8 && c <= 122u8
+        std.text.Builder.push_byte(mut b, if plain { c } else { 45u8 })
+    }
+    std.text.Builder.finish(move b)
+}
+
+/// Marks projects seen when Claude last wrote a transcript there, worktrees included.
+fn mark_claude(mut projects: Vec<Project>, home: str) needs { std.sys.Fs } {
+    let base = std.path.join(home, ".claude/projects")
+    let found = try { Option.Some(std.sys.Fs.list(base)?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(folders) = found else { return }
+    for folder in folders {
+        let hit: Option<u64> = Option.None
+        for i in 0..projects.len() {
+            let slug = claude_slug(projects[i].path)
+            if folder.name == slug || folder.name.starts_with(std.text.concat(slug, "--claude-worktrees-")) { hit = Option.Some(i) }
+        }
+        let .Some(i) = hit else { continue }
+        let dir = std.path.join(base, folder.name)
+        let listed = try { Option.Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
+        let .Some(files) = listed else { continue }
+        for file in files {
+            if file.name.ends_with(".jsonl") {
+                projects[i].seen = max_i64(projects[i].seen, changed_at(std.path.join(dir, file.name)))
+            }
+        }
+    }
+}
+
+/// (folder, last update in seconds) of each session opencode lists.
+fn parse_opencode_history(text: str) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = []
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return out }
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return out }
+    if !data.is_array() { return out }
+    for i in 0..data.len() {
+        let .Some(item) = data.at(i) else { continue }
+        let .Some(place) = item.get("location") else { continue }
+        let .Some(time) = item.get("time") else { continue }
+        let .Some(node) = time.get("updated") else { continue }
+        let .Some(ms) = node.as_i64() else { continue }
+        out.push((node_str(place, "directory"), ms / 1000))
+    }
+    out
+}
+
+fn mark_opencode(mut projects: Vec<Project>) needs { std.sys.Process } {
+    let .Some(text) = run_capture("opencode", ["api", "GET", "/api/session"], CMD_TIMEOUT_NS) else { return }
+    for (dir, at) in parse_opencode_history(text) {
+        if map_project(projects, dir) is .Some(i) { projects[i].seen = max_i64(projects[i].seen, at) }
+    }
+}
+
+fn idle_days(home: str) -> i64 needs { std.sys.Fs } {
+    let text = read_file(std.path.join(home, IDLE_FILE)).trim()
+    let days = try { std.text.parse_i64(text)? } catch { std.Malformed { .. } => IDLE_DAYS, std.Overflow { .. } => IDLE_DAYS }
+    if days < 1 || days > 36500 { IDLE_DAYS } else { days }
+}
+
+/// `fired 1798196786 /path` lines, the path last because it may hold spaces.
+fn parse_staff(text: str) -> Vec<Decision> {
+    let out: Vec<Decision> = []
+    for raw in text.lines() {
+        let parts = raw.trim().split(" ")
+        if parts.len() < 3u64 || parts[0] != "fired" && parts[0] != "hired" { continue }
+        let at = try { std.text.parse_i64(parts[1])? } catch { std.Malformed { .. } => -1, std.Overflow { .. } => -1 }
+        if at < 0 { continue }
+        out.push(Decision { path: std.text.join(parts.slice(2, parts.len()), " "), at, hired: parts[0] == "hired" })
+    }
+    out
+}
+
+fn staff_text(list: Vec<Decision>) -> str {
+    let lines: Vec<str> = []
+    for d in list { lines.push("${if d.hired { "hired" } else { "fired" }} ${d.at} ${d.path}\n") }
+    std.text.join(lines, "")
+}
+
+fn save_staff(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let saved = try {
+        std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
+        std.sys.write_text(std.path.join(home, STAFF_FILE), staff_text(s.decisions))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !saved { s.status = "could not write ~/$STAFF_FILE: this lasts until you quit" }
+}
+
+fn decision_on(s: State, path: str) -> Option<u64> {
+    for i in 0..s.decisions.len() {
+        if s.decisions[i].path == path { return Option.Some(i) }
+    }
+    Option.None
+}
+
+/// Whether a project keeps its desk. `live` means an agent is there right now.
+fn employed(s: State, p: Project, live: bool) -> bool {
+    if live { return true }
+    let hired_at: i64 = 0
+    if decision_on(s, p.path) is .Some(d) {
+        if !s.decisions[d].hired { return p.seen > s.decisions[d].at }
+        hired_at = s.decisions[d].at
+    }
+    // Listed by hand in the config file: only the user fires those.
+    p.pinned || max_i64(p.seen, hired_at) >= s.now - s.idle_days * DAY
+}
+
+fn wears(offices: Vec<Office>, tone: u64) -> bool {
+    for o in offices {
+        if o.tone == tone { return true }
+    }
+    false
+}
+
+fn staffed_offices(s: State) -> Vec<Office> {
+    let all: Vec<Office> = []
+    let held = if s.draft.is_empty() || s.selected >= s.projects.len() { "" } else { s.projects[s.selected].path.clone() }
+    for i in 0..s.roster.len() {
+        let p = s.roster[i].clone()
+        let at = all.len()
+        for k in 0..all.len() {
+            if all[k].path == p.office { at = k }
+        }
+        if at == all.len() {
+            all.push(Office { path: p.office.clone(), label: leaf(p.office), tone: at, desks: [] })
+        }
+        let working = 0u64
+        let waiting = 0u64
+        let live = false
+        for sess in s.crew {
+            if sess.project != i { continue }
+            live = true
+            if sess.attention { waiting = waiting + 1u64 } else if sess.busy { working = working + 1u64 }
+        }
+        // An unsent draft keeps its project in the room.
+        if !employed(s, p, live || p.path == held) { continue }
+        all[at].desks.push(i)
+        all[at].working = all[at].working + working
+        all[at].waiting = all[at].waiting + waiting
+        all[at].seen = max_i64(all[at].seen, if live { s.now } else { p.seen })
+    }
+    let out: Vec<Office> = []
+    for o in all {
+        if o.desks.is_empty() { continue }
+        let o = o.clone()
+        // The folder's own colour, or the next one no open office wears.
+        o.tone = o.tone % WALL_COUNT
+        for _ in 0..WALL_COUNT {
+            if !wears(out, o.tone) { break }
+            o.tone = (o.tone + 1u64) % WALL_COUNT
+        }
+        out.push(move o)
+    }
+    out
+}
+
+fn office_index(s: State) -> u64 {
+    for i in 0..s.offices.len() {
+        if s.offices[i].path == s.office { return i }
+    }
+    0u64
+}
+
+/// The desks of one office and the sessions there, renumbered from 0.
+fn office_view(s: State, index: u64) -> (Vec<Project>, Vec<Session>) {
+    let projects: Vec<Project> = []
+    let sessions: Vec<Session> = []
+    let desks = s.offices[index].desks.clone()
+    for i in desks { projects.push(s.roster[i].clone()) }
+    for sess in s.crew {
+        for k in 0..desks.len() {
+            if desks[k] == sess.project { sessions.push(Session { project: k, ..sess.clone() }) }
+        }
+    }
+    (projects, sessions)
+}
+
+/// The state another office would have, without you in it.
+fn office_state(s: State, index: u64) -> State {
+    let (projects, sessions) = office_view(s, index)
+    State { projects, sessions, selected: AWAY, office: s.offices[index].path.clone(), offices: s.offices.clone(), dark: s.dark, tick: s.tick }
+}
+
+/// Puts everyone at a desk: fills `projects` and `sessions` with the current office.
+fn arrange(mut s: State, crew: Vec<Session>) {
+    s.crew = crew.clone()
+    // Without a roster there is a single office holding every project.
+    if s.roster.is_empty() {
+        s.sessions = crew.clone()
+        return
+    }
+    let before = if s.selected < s.projects.len() { s.projects[s.selected].path.clone() } else { "" }
+    s.offices = staffed_offices(s)
+    if s.offices.is_empty() {
+        s.projects = []
+        s.sessions = []
+        s.selected = 0u64
+        s.problem = "Nobody has worked here for ${s.idle_days} days."
+        return
+    }
+    if s.offices[office_index(s)].path != s.office {
+        let best = 0u64
+        for i in 0..s.offices.len() {
+            if s.offices[i].seen > s.offices[best].seen { best = i }
+        }
+        s.office = s.offices[best].path.clone()
+    }
+    let (projects, sessions) = office_view(s, office_index(s))
+    s.projects = projects
+    s.sessions = sessions
+    if s.selected >= s.projects.len() { s.selected = s.projects.len() - 1u64 }
+    for i in 0..s.projects.len() {
+        if s.projects[i].path == before { s.selected = i }
+    }
+}
+
+fn drop_focus(mut s: State) {
+    s.draft = ""
+    s.status = ""
+    s.draft_for = ""
+    s.chosen = ""
+}
+
+/// Refuses to leave while a reply is being written.
+fn may_leave(mut s: State) -> bool {
+    if s.draft.is_empty() { return true }
+    s.status = "send the draft or press Esc first"
+    false
+}
+
+/// Moves you to office `index`, in front of desk `desk` or the last one before it.
+fn enter_office(mut s: State, index: u64, desk: u64) {
+    if index >= s.offices.len() { return }
+    if s.offices[index].path != s.office {
+        s.office = s.offices[index].path.clone()
+        s.entering = true
+        drop_focus(mut s)
+    }
+    s.projects = []
+    s.selected = desk
+    let crew = s.crew.clone()
+    arrange(mut s, crew)
+}
+
+/// The next office on the right or the left, in a ring.
+fn step_office(mut s: State, right: bool) {
+    let n = s.offices.len()
+    if n < 2u64 { return }
+    let at = office_index(s)
+    if right { enter_office(mut s, (at + 1u64) % n, 0u64) } else { enter_office(mut s, (at + n - 1u64) % n, COLS - 1u64) }
+}
+
+/// Walks to the next project with a waiting agent, whatever its office.
+fn next_waiting(mut s: State) {
+    let n = s.offices.len()
+    if n == 0u64 { return }
+    let at = office_index(s)
+    // Desks after yours, then the other offices, then the desks before yours.
+    for step in 0..n + 1u64 {
+        let o = (at + step) % n
+        let (_, sessions) = office_view(s, o)
+        let best: Option<u64> = Option.None
+        for sess in sessions {
+            if !sess.attention || step == 0u64 && sess.project <= s.selected { continue }
+            if best is .None { best = Option.Some(sess.project) }
+            if best is .Some(b) {
+                if sess.project < b { best = Option.Some(sess.project) }
+            }
+        }
+        if best is .Some(desk) {
+            s.page = .Office
+            if o != at || desk != s.selected { drop_focus(mut s) }
+            enter_office(mut s, o, desk)
+            return
+        }
+    }
+    s.status = "nobody is waiting for you"
+}
+
+fn decide(mut s: State, path: str, hired: bool, at: i64) {
+    let old = decision_on(s, path)
+    let list: Vec<Decision> = []
+    for i in 0..s.decisions.len() {
+        if old is .Some(k) {
+            if k == i { continue }
+        }
+        list.push(s.decisions[i].clone())
+    }
+    list.push(Decision { path: path.clone(), at, hired })
+    s.decisions = list
+}
+
+/// Takes the selected project's desk away. Its files are not touched.
+fn fire(mut s: State) -> bool {
+    if s.roster.is_empty() || s.selected >= s.projects.len() || !may_leave(mut s) { return false }
+    let p = s.projects[s.selected].clone()
+    if count_on_project(s.sessions, s.selected) > 0u64 {
+        s.status = "${p.name} has an agent at work: you cannot fire it now"
+        return false
+    }
+    decide(mut s, p.path, false, max_i64(s.now, p.seen))
+    let crew = s.crew.clone()
+    arrange(mut s, crew)
+    drop_focus(mut s)
+    s.opened = .None
+    s.draft_for = focus_key(s)
+    s.status = "${p.name} is fired. Its files are safe, h hires it back."
+    true
+}
+
+/// Roster indices without a desk, the last ones seen first.
+fn former_staff(s: State) -> Vec<u64> {
+    let taken: Vec<u64> = []
+    for o in s.offices {
+        for i in o.desks { taken.push(i) }
+    }
+    let out: Vec<u64> = []
+    for i in 0..s.roster.len() {
+        // A reception only exists while someone is there.
+        if !taken.contains(i) && s.roster[i].path != s.roster[i].office { out.push(i) }
+    }
+    out.sort_by_key({ i => 0 - s.roster[i].seen })
+    out
+}
+
+fn hire(mut s: State, index: u64) -> bool {
+    if index >= s.roster.len() || !may_leave(mut s) { return false }
+    let p = s.roster[index].clone()
+    decide(mut s, p.path, true, s.now)
+    let crew = s.crew.clone()
+    arrange(mut s, crew)
+    for o in 0..s.offices.len() {
+        for k in 0..s.offices[o].desks.len() {
+            if s.offices[o].desks[k] == index {
+                s.page = .Office
+                enter_office(mut s, o, k)
+                s.draft_for = focus_key(s)
+                s.status = "${p.name} is back"
+                return true
+            }
+        }
+    }
+    true
+}
+
+fn ago(now: i64, seen: i64) -> str {
+    if seen <= 0 { return "never seen" }
+    let days = (now - seen) / DAY
+    if days < 1 { "today" } else if days == 1 { "yesterday" } else { "$days days ago" }
+}
+
+/// Activity never goes back: an agent that did not answer this time fires nobody.
+fn keep_seen(mut fresh: Vec<Project>, old: Vec<Project>) {
+    for i in 0..fresh.len() {
+        for p in old {
+            if p.path == fresh[i].path { fresh[i].seen = max_i64(fresh[i].seen, p.seen) }
+        }
+    }
+}
+
+/// Moves sessions found with roster `old` to the same projects in `new`.
+fn renumber(sessions: Vec<Session>, old: Vec<Project>, new: Vec<Project>) -> Vec<Session> {
+    let out: Vec<Session> = []
+    for sess in sessions {
+        for i in 0..new.len() {
+            if new[i].path == old[sess.project].path { out.push(Session { project: i, ..sess.clone() }) }
+        }
+    }
+    out
+}

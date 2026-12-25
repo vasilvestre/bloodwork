@@ -73,7 +73,7 @@ test "config tolerates CRLF, repeated lines and shared names" {
 }
 
 test "an empty project list says why and where the config goes" {
-    provide { std.sys.MemFs, std.sys.Env.Test } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Env.Test } {
         assert load_projects().1 == "HOME is not set."
         std.sys.Env.Test.set("HOME", "/home/tester")
         assert load_projects().1.contains("~/projects could not be read")

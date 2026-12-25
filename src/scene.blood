@@ -193,8 +193,9 @@ fn you_target(sel: u64) -> (f32, f32) {
 fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> Vec<ui.engine.TriInst> {
     let r = room(s.projects.len())
     let p = Pen { r, out: [] }
-    paint_shell(mut p, s.dark)
+    paint_shell(mut p, s.dark, wall_color(s))
     paint_walls(mut p, s.dark)
+    if s.offices.len() > 1u64 { paint_door(mut p) }
     paint_floor(mut p, s, sel)
 
     let props: Vec<Placed> = []
@@ -213,7 +214,7 @@ fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> 
         let (moving, _) = stride((u, v), to)
         if moving && takes_seat(s, i) { props.push(Placed { prop: .Seat, u: to.0, v: to.1 }) }
     }
-    props.push(Placed { prop: .You, u: you.0, v: you.1 })
+    if sel != AWAY { props.push(Placed { prop: .You, u: you.0, v: you.1 }) }
     props.push(Placed { prop: .Kitchen, u: COLS.to_f32() * CELL + 50.0, v: 10.0 })
     furnish(mut props, r, s.projects.len(), head_counts(s.sessions).2)
     props.push(Placed { prop: .Plant, u: r.u - 100.0, v: r.v - 12.0 })
@@ -269,7 +270,7 @@ fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> 
                 paint_chair_back(mut p, q.u, q.v)
             }
             .You => {
-                let to = you_target(sel)
+                let to = if s.entering { you } else { you_target(sel) }
                 let (moving, swing) = stride(you, to)
                 let accent = palette(s.dark).accent
                 let (x, y) = p.at(q.u, q.v, 0.0)
@@ -281,6 +282,6 @@ fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> 
             .Item { item } => paint_item(mut p, item, q.u, q.v)
         }
     }
-    paint_sign(mut p)
+    paint_sign(mut p, sign_text(s))
     p.out
 }

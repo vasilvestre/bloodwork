@@ -2,9 +2,13 @@
 
 **Work OS**: a tiny isometric office for your coding agents, written in [Blood](https://github.com/anomalyco/blood). Hence *bloodwork*, and yes, you check it with `blood test`.
 
-![The office: one desk area per project, agents typing, napping, or walking over with a question](docs/office.png)
+![An office: one desk per project, agents typing, napping, or walking over with a question](docs/office.png)
 
 Every opencode or Claude Code session is an employee at its project's desk. Working ones type, idle ones nap, and the ones that need an answer walk over to the rug and wave.
+
+Each folder of repositories is its own office, with its own walls, sign and door. A repository that holds others gets one too.
+
+![The plan: every office at once](docs/campus.png)
 
 Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.22, which is pre-alpha itself.
 
@@ -18,13 +22,23 @@ blood run app.main
 blood test
 ```
 
-Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, every folder in `~/projects` gets a desk.
+Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, Work OS looks for repositories in `~/projects`, a few folders deep.
+
+## Hiring and firing
+
+A project keeps its desk while something happens there: a git commit or checkout, or a Claude Code or opencode session. After 7 idle days it is let go. Put another number in `~/.config/work-os/idle-days` to change that. Projects you listed by hand stay until you fire them.
+
+`f` fires the selected project now, `h` lists the former staff and hires them back. New activity also brings a project back by itself. Firing only clears a desk: it never touches your files. The decisions are kept in `~/.config/work-os/staff`.
 
 ## Keys
 
 | Key | Does |
 |---|---|
-| click, `1`-`9`, arrows | pick a project |
+| click, `1`-`9`, arrows | pick a project; arrows also walk into the next office |
+| `PageUp` / `PageDown` | previous / next office |
+| `o` | plan of all offices |
+| `Space` | next agent waiting for you, in any office |
+| `f` / `h` | fire the selected project / former staff |
 | `Tab` | next agent |
 | `Enter` | open the project in `$EDITOR` (or `code`), or send the reply you typed |
 | `y` / `n` | allow once / reject an opencode permission |
