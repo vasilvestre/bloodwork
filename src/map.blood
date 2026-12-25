@@ -6,6 +6,8 @@ const MAP_GAP: f32 = 110.0
 /// The corridor every door is on, measured from the back wall.
 const DOOR_V: f32 = 98.0
 const DOOR_W: f32 = 24.0
+/// The map scale from which every desk shows its project.
+const PLATES_FROM: f32 = 0.6
 
 /// Where each office's back corner is on the shared floor, and the size of that floor.
 struct Plan {
@@ -79,8 +81,8 @@ fn plan_cam(s: State, p: Plan, w: f32, h: f32, near: Fit, zoom: f32) -> Cam {
     Cam { k: near.k + (far.k - near.k) * zoom, dx: dx + (far.dx - dx) * zoom, dy: dy + (far.dy - dy) * zoom }
 }
 
-/// All the offices and corridors, seen by `cam`.
-fn map_mesh(s: State, p: Plan, cam: Cam) -> Vec<ui.engine.TriInst> {
+/// All the offices and corridors, seen by `cam`. `live` is the office you are in, with you in it.
+fn map_mesh(s: State, p: Plan, cam: Cam, live: Vec<ui.engine.TriInst>) -> Vec<ui.engine.TriInst> {
     let floor = if s.dark { hex(0x34384Fu32) } else { hex(0xD8D3C8u32) }
     let runner = if s.dark { hex(0x8C6A2Bu32) } else { hex(0xE8B95Au32) }
     let out: Vec<ui.engine.TriInst> = []
@@ -102,13 +104,15 @@ fn map_mesh(s: State, p: Plan, cam: Cam) -> Vec<ui.engine.TriInst> {
         for tri in move_mesh(q.out, cam.k, cam.dx, cam.dy) { out.push(tri) }
         q.out = []
         let (x, y) = plan_shift(s, p, i)
-        for tri in move_mesh(quiet_mesh(s, i), cam.k, cam.dx + x * cam.k, cam.dy + y * cam.k) { out.push(tri) }
+        let (dx, dy) = (cam.dx + x * cam.k, cam.dy + y * cam.k)
+        let placed = if i == office_index(s) { move_mesh(live, cam.k, dx, dy) } else { move_mesh(quiet_mesh(s, i), cam.k, dx, dy) }
+        for tri in placed { out.push(tri) }
     }
     out
 }
 
-/// The whole company on one floor. A click walks in.
-fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32) {
+/// The whole company on one floor. A click goes to a desk, a second one walks in.
+fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32, live: Vec<ui.engine.TriInst>) {
     let look = frame(s.dark)
     let n = s.offices.len()
     let top = HUD_H + 6.0
@@ -118,9 +122,9 @@ fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32) {
     let here = office_index(s)
     let font = ui.Font { scale: 0.85, face: ui.FACE_SEMIBOLD, ..ui.Font.body() }
     let ghost = v.style(ui.Style {})
-    let clip = v.style(ui.Style { clip_children: true })
+    let clip = v.style(ui.Style { clip_children: !talking(s) })
     v.stack("tiles", ui.Box { w: .Fixed(w), h: .Fixed(h), style: clip }) { mut v =>
-        v.tris(map_mesh(s, plan, Cam { dy: cam.dy + top * zoom, ..cam }))
+        v.tris(map_mesh(s, plan, Cam { dy: cam.dy + top * zoom, ..cam }, live))
         for i in 0..n {
             if zoom < 0.98 { break }
             let o = s.offices[i].clone()
@@ -132,6 +136,40 @@ fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32) {
             let (bw, bh) = ((r.u + r.v) * 0.5 * cam.k, (r.u + r.v) * 0.25 * cam.k)
             v.col("office_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x - bw * 0.5, top: y - bh * 0.5, right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.col("office_$i", ui.Box { w: .Fixed(bw), h: .Fixed(bh), justify: .Center, align: .Center, style: ghost }) { mut v =>
+                    v.on_click(.EnterOffice { index: i })
+                }
+            }
+            for d in 0..o.desks.len() {
+                let (cu, cv) = cell_uv(d)
+                let (cx, cy) = project_uv(r, cu, cv, 0.0)
+                let (cx, cy) = ((cx + sx) * cam.k + cam.dx, (cy + sy) * cam.k + cam.dy + top)
+                v.col("desk_at_${i}_$d", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: cx - TILE_W * cam.k * 0.5, top: cy, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.stack("desk_${i}_$d", ui.Box { w: .Fixed(TILE_W * cam.k), h: .Fixed(TILE_H * cam.k), style: ghost }) { mut v =>
+                        v.on_click(.PickDesk { office: i, desk: d })
+                    }
+                }
+                let mine = i == here && d == s.selected
+                // Names need room: far away, only the desk you are at has one.
+                if mine || cam.k >= PLATES_FROM {
+                    let small = ui.Font { scale: 0.75, ..ui.Font.body() }
+                    let name = fit_text(mut v, display_name(s.roster[o.desks[d]].name), small, if mine { 130.0 } else { CELL * 1.5 * cam.k })
+                    let nw = v.measure_text(name, small) + 10.0
+                    let plate = v.style(ui.Style { bg: .Some(if mine { palette(s.dark).accent } else { hex(0x14151Fu32) }), radius: 3.0, color: .Some(if mine { hex(0x20222Du32) } else { hex(0xF4F1EAu32) }), font: small })
+                    v.col("name_at_${i}_$d", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: cx - nw * 0.5, top: cy + 76.0 * cam.k, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.row("name", ui.Box { w: .Fixed(nw), h: .Fixed(15.0), align: .Center, justify: .Center, style: plate }) { mut v => v.text("text", name, plate) }
+                    }
+                }
+            }
+        }
+        // Over every desk, on the back corner of each office.
+        for i in 0..n {
+            if zoom < 0.98 { break }
+            let o = s.offices[i].clone()
+            let (sx, sy) = plan_shift(s, plan, i)
+            let (x, y) = project_uv(room(o.desks.len()), 0.0, 0.0, WALL_H)
+            let (x, y) = ((x + sx) * cam.k + cam.dx, (y + sy) * cam.k + cam.dy + top)
+            v.col("tag_at_$i", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x - 90.0, top: y - 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.col("tag_$i", ui.Box { w: .Fixed(180.0), h: .Fixed(22.0), align: .Center, style: ghost }) { mut v =>
                     v.on_click(.EnterOffice { index: i })
                     let picked = i == here
                     let tag = v.style(ui.Style { bg: .Some(if picked { palette(s.dark).accent } else { look.bg }), border_w: 2.0, border: .Some(if picked { hex(0xFFD98Au32) } else { look.edge }), corners: .Sharp, color: .Some(if picked { hex(0x20222Du32) } else { look.text }), font })
@@ -153,6 +191,9 @@ fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32) {
                 v.on_click(.Turn { page: .Archive })
                 v.text("name", text, tag)
             }
+        }
+        if talking(s) {
+            if focus_index(s) is .Some(fi) { draw_talk(s, mut v, fi, w, h) }
         }
     }
 }

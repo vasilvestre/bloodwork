@@ -2,7 +2,7 @@ namespace app
 
 fn paint_shell(mut p: Pen, warm: ui.Color) {
     let r = p.r
-    let skin = skin_of(p.world, p.dark)
+    let skin = p.skin()
     let floor = skin.floor
     let blue = skin.nook
     let office = COLS.to_f32() * CELL
@@ -103,7 +103,7 @@ fn paint_walls(mut p: Pen, dark: bool) {
 const CARPETS: [u32; 6] = [0x7CB7FFu32, 0x6FD3A8u32, 0xFF8FA3u32, 0xB79CFFu32, 0x5FD6DEu32, 0xE8E07Au32]
 
 fn paint_floor(mut p: Pen, s: State, sel: u64) {
-    let skin = skin_of(p.world, p.dark)
+    let skin = p.skin()
     let base = skin.cell
     let accent = palette(s.dark).accent
     let wash = if s.dark { 0.1 } else { 0.22 }
@@ -228,7 +228,7 @@ fn paint_item(mut p: Pen, item: Item, u: f32, v: f32) {
     let white = hex(0xF4F1EAu32)
     let black = hex(0x30323Fu32)
     let wood = hex(0xC98645u32)
-    let sofa = skin_of(p.world, p.dark).sofa
+    let sofa = p.skin().sofa
     let (x, y) = p.at(u, v, 0.0)
     match item {
         .Chair { facing } => {
@@ -271,7 +271,7 @@ fn paint_item(mut p: Pen, item: Item, u: f32, v: f32) {
         }
         .Beanbag { tone } => {
             let tones: [u32; 4] = [0xE8495Fu32, 0x2BB3A3u32, 0xFFC247u32, 0x8B6FE8u32]
-            let ink = if p.world == .Office { hex(tones[tone % 4u64]) } else { tint(sofa, (tone % 3u64).to_f32() * 0.15) }
+            let ink = if p.world == .Office && p.tints.sofa is .None { hex(tones[tone % 4u64]) } else { tint(sofa, (tone % 3u64).to_f32() * 0.15) }
             p.disc(x + 1.0, y + 1.0, 17.0, 8.0, ui.Color.from_rgb(0x000000u32, 0.25))
             p.disc(x, y - 6.0, 15.0, 9.0, shade(ink, 0.3))
             p.disc(x - 1.5, y - 8.0, 13.5, 8.0, shade(ink, 0.12))
@@ -463,7 +463,7 @@ fn paint_plant(mut p: Pen, u: f32, v: f32) {
 }
 
 fn paint_desk(mut p: Pen, u: f32, v: f32, seat: u64, busy: bool, glow: ui.Color, tick: u64) {
-    let wood = skin_of(p.world, p.dark).desk
+    let wood = p.skin().desk
     p.block(u, v, 4.0, 18.0, 0.0, 17.0, shade(wood, 0.12))
     p.block(u + 28.0, v, 12.0, 18.0, 0.0, 17.0, shade(wood, 0.12))
     p.face_v(u + 29.5, v + 18.0, 9.0, 10.0, 1.2, hex(0x8A4E1Cu32))

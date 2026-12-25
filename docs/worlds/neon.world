@@ -1,0 +1,41 @@
+# A world of your own, for Work OS.
+#
+# Copy this file to ~/.config/work-os/worlds/, change it, and restart Work OS.
+# Then press w and pick it: your worlds come after the built-in ones.
+#
+# One key=value per line. A line that starts with # is a comment, and a comment
+# needs a line of its own. Only the name is required: every key you leave out
+# keeps the value of the base world.
+# Limits: 32 files, 16 KB each, 40 letters per text.
+
+# The world whose furniture, costumes and music you borrow: Office, Dark Tower,
+# Mutant School, Hero Tower, Paper Company, Blood Castle or Space Opera.
+# Some of its furniture and wall decoration has fixed colours.
+base=Space Opera
+
+# Shown in the picker. No two worlds may share a name.
+name=Neon Arcade
+# You.
+boss=The High Score
+# These two follow a project's name: "api is out of coins".
+fired=is out of coins
+hired=pressed continue
+# Title of the list of projects without a desk.
+former=Game over
+
+# Colours are #RRGGBB, and the same in the dark and the light theme.
+floor=#1A1033
+# Desk areas, before their own tint.
+cell=#2A1B52
+# The left and right walls.
+wall=#5B2A9D
+# The wall behind the kitchen.
+nook=#1F7A8C
+rug=#FF2E88
+rug_edge=#3DF5E7
+desk=#8A4FFF
+sofa=#FF7AC6
+# The billboard with the office's name: frame, board and letters.
+sign=#FF2E88
+board=#120A26
+letters=#3DF5E7

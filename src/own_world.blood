@@ -1,0 +1,256 @@
+namespace app
+
+// Worlds people make themselves: one text file each, with the colours and words that differ from a built-in world.
+
+const OWN_DIR: str = ".config/work-os/worlds"
+const OWN_BYTES: u64 = 16384
+const OWN_MAX: u64 = 32
+const WORD_MAX: u64 = 40
+
+/// The colours a world changes. The others are those of its base, in the dark and in the light theme.
+@derive(Copy)
+struct Tints {
+    floor: Option<ui.Color> = Option.None
+    cell: Option<ui.Color> = Option.None
+    wall: Option<ui.Color> = Option.None
+    nook: Option<ui.Color> = Option.None
+    rug: Option<ui.Color> = Option.None
+    rug_edge: Option<ui.Color> = Option.None
+    desk: Option<ui.Color> = Option.None
+    sofa: Option<ui.Color> = Option.None
+    sign: Option<ui.Color> = Option.None
+    board: Option<ui.Color> = Option.None
+    letters: Option<ui.Color> = Option.None
+}
+
+struct OwnWorld {
+    /// Whose furniture, costumes and music it borrows.
+    base: World
+    tints: Tints
+    words: Words
+}
+
+fn dyed(skin: Skin, t: Tints) -> Skin {
+    Skin {
+        floor: t.floor ?? skin.floor
+        cell: t.cell ?? skin.cell
+        wall: t.wall ?? skin.wall
+        nook: t.nook ?? skin.nook
+        rug: t.rug ?? skin.rug
+        rug_edge: t.rug_edge ?? skin.rug_edge
+        desk: t.desk ?? skin.desk
+        sofa: t.sofa ?? skin.sofa
+        sign: t.sign ?? skin.sign
+        board: t.board ?? skin.board
+        letters: t.letters ?? skin.letters
+    }
+}
+
+/// Returns false when no colour has that name.
+fn set_tint(mut t: Tints, key: str, ink: ui.Color) -> bool {
+    let c = Option.Some(ink)
+    match key {
+        "floor" => { t.floor = c }
+        "cell" => { t.cell = c }
+        "wall" => { t.wall = c }
+        "nook" => { t.nook = c }
+        "rug" => { t.rug = c }
+        "rug_edge" => { t.rug_edge = c }
+        "desk" => { t.desk = c }
+        "sofa" => { t.sofa = c }
+        "sign" => { t.sign = c }
+        "board" => { t.board = c }
+        "letters" => { t.letters = c }
+        _ => { return false }
+    }
+    true
+}
+
+/// `#RRGGBB`, the sign being optional.
+fn parse_color(text: str) -> Option<ui.Color> {
+    let digits = if text.starts_with("#") { text[1..].clone() } else { text.clone() }
+    if std.text.len(digits) != 6u64 { return .None }
+    let rgb = 0u32
+    for i in 0..6u64 {
+        let c = std.text.byte(digits, i)
+        let d = if c >= 48u8 && c <= 57u8 { c - 48u8 } else if c >= 65u8 && c <= 70u8 { c - 55u8 } else if c >= 97u8 && c <= 102u8 { c - 87u8 } else { return .None }
+        rgb = rgb * 16u32 + d.to_u32()
+    }
+    .Some(hex(rgb))
+}
+
+/// What is wrong with a name or a phrase, empty when nothing is.
+fn word_problem(text: str) -> str {
+    if text.is_empty() { return "has no value" }
+    let letters = 0u64
+    for i in 0..std.text.len(text) {
+        let c = std.text.byte(text, i)
+        if c < 32u8 || c == 127u8 { return "holds a control character" }
+        // Bytes 128 to 191 only continue a letter.
+        if c < 128u8 || c > 191u8 { letters = letters + 1u64 }
+    }
+    if letters > WORD_MAX { "is longer than $WORD_MAX letters" } else { "" }
+}
+
+/// The world that `text` describes, or else what is wrong and on which line. `taken` holds the names in use.
+fn parse_own(text: str, taken: Vec<str>) -> (Option<OwnWorld>, str) {
+    let base = World.Office
+    let tints = Tints {}
+    let said: Vec<(str, str)> = []
+    let seen: Vec<str> = []
+    let n = 0u64
+    for raw in text.lines() {
+        n = n + 1u64
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let parts = line.split("=")
+        if parts.len() < 2u64 { return (.None, "line $n: expected key=value") }
+        let key = parts[0].trim()
+        let shown = one_line_truncate(key, 20u64)
+        let value = std.text.join(parts.slice(1, parts.len()), "=").trim()
+        if seen.contains(key) { return (.None, "line $n: $shown is set twice") }
+        seen.push(key.clone())
+        if key == "base" {
+            let found = named_world(value)
+            if found is .None || found == .Some(World.Multiverse) { return (.None, "line $n: no world to build on is called \"${one_line_truncate(value, 24u64)}\"") }
+            base = found ?? World.Office
+        } else if key == "name" || key == "boss" || key == "fired" || key == "hired" || key == "former" {
+            let why = word_problem(value)
+            if !why.is_empty() { return (.None, "line $n: $key $why") }
+            if key == "name" && taken.contains(value) { return (.None, "line $n: another world is already called \"$value\"") }
+            said.push((key.clone(), value.clone()))
+        } else {
+            // Any colour will do to learn whether the key exists.
+            let ink = parse_color(value)
+            if !set_tint(mut tints, key, ink ?? hex(0u32)) { return (.None, "line $n: unknown key \"$shown\"") }
+            if ink is .None { return (.None, "line $n: $key needs a colour like #3565C4") }
+        }
+    }
+    if !seen.contains("name") { return (.None, "it needs a name= line") }
+    let words = words_of(base)
+    for (key, value) in said {
+        match key {
+            "name" => { words.name = value.clone() }
+            "boss" => { words.boss = value.clone() }
+            "fired" => { words.fired = value.clone() }
+            "hired" => { words.hired = value.clone() }
+            _ => { words.former = value.clone() }
+        }
+    }
+    (.Some(OwnWorld { base, tints, words }), "")
+}
+
+/// Reads every world file, in the order of their names. The second list says which were left out, and why.
+fn load_own(home: str) -> (Vec<OwnWorld>, Vec<str>) needs { std.sys.Fs } {
+    let out: Vec<OwnWorld> = []
+    let problems: Vec<str> = []
+    let dir = std.path.join(home, OWN_DIR)
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+    let names: Vec<str> = []
+    for e in entries {
+        // Hidden files and those ending in ~ are leftovers of editors.
+        if !(e.kind is .Dir) && !e.name.starts_with(".") && !e.name.ends_with("~") { names.push(e.name.clone()) }
+    }
+    names.sort()
+    let taken: Vec<str> = []
+    for w in WORLDS { taken.push(words_of(w).name.clone()) }
+    for i in 0..names.len() {
+        if i == OWN_MAX {
+            problems.push("only the first $OWN_MAX files of ~/$OWN_DIR are read")
+            break
+        }
+        let file = one_line_truncate(names[i], 32u64)
+        let read = try { Option.Some(std.sys.Fs.read_regular_bounded(std.path.join(dir, names[i]), OWN_BYTES)?) } catch { std.sys.IoError { .. } => .None }
+        let .Some(bytes) = read else {
+            problems.push("$file: not a readable file of at most ${OWN_BYTES / 1024u64} KB")
+            continue
+        }
+        let text = try { Option.Some(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => .None }
+        let .Some(body) = text else {
+            problems.push("$file: not UTF-8 text")
+            continue
+        }
+        let (world, why) = parse_own(body, taken)
+        if world is .Some(w) {
+            taken.push(w.words.name.clone())
+            out.push(w.clone())
+        } else {
+            problems.push("$file, $why")
+        }
+    }
+    (out, problems)
+}
+
+/// One line for all the files left out.
+fn own_note(problems: Vec<str>) -> str {
+    if problems.is_empty() { return "" }
+    if problems.len() == 1u64 { problems[0].clone() } else { "${problems[0]} (and ${problems.len() - 1u64} more)" }
+}
+
+fn world_count(s: State) -> u64 {
+    WORLDS.len() + s.own.len()
+}
+
+/// A built-in world, as it is.
+fn plain_world(world: World) -> OwnWorld {
+    OwnWorld { base: world, tints: Tints {}, words: words_of(world) }
+}
+
+/// The world at `index` in the picker: the built-in ones, then your own.
+fn world_at(s: State, index: u64) -> OwnWorld {
+    if index < WORLDS.len() { return plain_world(WORLDS[index]) }
+    s.own[index - WORLDS.len()].clone()
+}
+
+/// Where the world you wear is in the picker.
+fn worn_index(s: State) -> u64 {
+    if s.worn is .Some(w) {
+        for i in 0..s.own.len() { if s.own[i].words.name == w.words.name { return WORLDS.len() + i } }
+    }
+    world_index(s.world)
+}
+
+fn wear(mut s: State, index: u64) {
+    if index >= world_count(s) { return }
+    let w = world_at(s, index)
+    s.world = w.base
+    s.worn = if index < WORLDS.len() { .None } else { .Some(w) }
+}
+
+/// Puts on the saved world. One whose file is gone or broken leaves you in the plain office.
+fn wear_named(mut s: State, text: str) {
+    for i in 0..world_count(s) {
+        if world_at(s, i).words.name == text.trim() {
+            wear(mut s, i)
+            return
+        }
+    }
+}
+
+fn world_name(s: State) -> str {
+    if s.worn is .Some(w) { w.words.name.clone() } else { words_of(s.world).name }
+}
+
+/// What the office you are in calls things.
+fn words_in(s: State) -> Words {
+    if s.worn is .Some(w) { w.words.clone() } else { words_of(world_of(s)) }
+}
+
+fn tints_in(s: State) -> Tints {
+    if s.worn is .Some(w) { w.tints } else { Tints {} }
+}
+
+/// First card of the picker page that holds the cursor.
+fn worlds_top(cursor: u64) -> u64 {
+    cursor / WORLD_PAGE * WORLD_PAGE
+}
+
+/// The card `cols` and `rows` away. Going down always reaches a shorter last row.
+fn world_step(s: State, cols: i64, rows: i64) -> u64 {
+    let n = world_count(s).to_i64()
+    let wide = WORLD_COLS.to_i64()
+    let at = s.cursor.to_i64()
+    let next = at + cols + rows * wide
+    if next >= n && rows > 0 && at / wide < (n - 1) / wide { return (n - 1).to_u64() }
+    if next >= 0 && next < n { next.to_u64() } else { s.cursor }
+}

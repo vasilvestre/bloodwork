@@ -48,7 +48,7 @@ test "audit2 a fired repository that holds others can be hired back" {
 
 test "audit2 a request that arrived behind another page must stay in view before y works" {
     provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
-        for page in [Page.Archive, Page.Campus] {
+        for page in [Page.Archive, Page.Worlds] {
             let s = state_with([agent_session("ses_a", false)])
             send_msg(mut s, .Turn { page })
             refresh(mut s, [asking("ses_a", "per_1", "read: /etc/passwd")])

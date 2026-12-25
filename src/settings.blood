@@ -113,7 +113,8 @@ fn adjust(mut s: State, row: u64, right: bool) {
         for i in 0..7u64 { if REST_CHOICES[i] == s.rest_hours { at = i } }
         s.rest_hours = REST_CHOICES[(at + if right { 1u64 } else { 6u64 }) % 7u64]
     } else if row == 3u64 {
-        s.world = WORLDS[(world_index(s.world) + if right { 1u64 } else { 7u64 }) % 8u64]
+        let n = world_count(s)
+        wear(mut s, (worn_index(s) + if right { 1u64 } else { n - 1u64 }) % n)
     } else if row == 4u64 {
         s.dark = !s.dark
     } else {
@@ -134,6 +135,22 @@ fn save_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     if !saved { s.status = "could not save the settings in ~/.config/work-os" }
 }
 
+/// `t` works on every page, so it is saved on its own.
+fn save_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let saved = try {
+        std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
+        std.sys.write_text(std.path.join(home, THEME_FILE), if s.dark { "dark" } else { "light" })?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !saved { s.status = "could not write ~/$THEME_FILE: this lasts until you quit" }
+}
+
+/// Projects listed by hand replace the search, so the folders have no effect.
+fn folders_about(s: State) -> str {
+    if s.roster.any({ p => p.pinned }) { "Not used: ~/$CONFIG lists your projects." } else { "Where to look for repositories." }
+}
+
 fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let look = frame(s.dark)
     let accent = palette(s.dark).accent
@@ -143,9 +160,9 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let strong = v.style(ui.Style { color: .Some(look.text), font })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
     let names: [str; 6] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music"]
-    let about: [str; 6] = ["Where to look for repositories.", "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
+    let about: [str; 6] = [folders_about(s), "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop."]
     let day = if s.idle_days == 1 { "day" } else { "days" }
-    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
+    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), fit_text(mut v, world_name(s), font, w * 0.4), if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
     let inner = w - 48.0
     v.col("settings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
         v.text("title", if s.welcome { "Welcome to Work OS" } else { "Settings" }, strong)
