@@ -611,6 +611,7 @@ fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
         v.key(ui.KeyIn.PageDown, ui.Mods {}, .StepOffice { right: true })
         v.key(ui.KeyIn.PageUp, ui.Mods {}, .StepOffice { right: false })
     }
+    // Shells report these as the layout's produced character; only Windows Ctrl/Alt chords name physical keys.
     v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
     v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
     v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods {}, .ToggleMusic)
