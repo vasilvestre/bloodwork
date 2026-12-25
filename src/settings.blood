@@ -5,7 +5,7 @@ namespace app
 const ROOT_FILE: str = ".config/work-os/root"
 const THEME_FILE: str = ".config/work-os/theme"
 const REST_FILE: str = ".config/work-os/idle-hours"
-const SETTINGS: u64 = 7
+const SETTINGS: u64 = 8
 const FOLDER_ROWS: u64 = 12
 /// 0 is never, the longest.
 const REST_CHOICES: [i64; 7] = [1, 4, 12, 24, 72, 168, 0]
@@ -119,6 +119,8 @@ fn adjust(mut s: State, row: u64, right: bool) {
         s.dark = !s.dark
     } else if row == 5u64 {
         s.music = !s.music
+    } else if row == 6u64 {
+        s.muse = MUSES[(muse_index(s.muse) + if right { 1u64 } else { 3u64 }) % 4u64]
     } else {
         s.unstable = !s.unstable
     }
@@ -132,6 +134,7 @@ fn save_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
         std.sys.write_text(std.path.join(home, IDLE_FILE), "${s.idle_days}")?
         std.sys.write_text(std.path.join(home, REST_FILE), "${s.rest_hours}")?
         std.sys.write_text(std.path.join(home, THEME_FILE), if s.dark { "dark" } else { "light" })?
+        std.sys.write_text(std.path.join(home, THOUGHTS_FILE), MUSE_NAMES[muse_index(s.muse)])?
         std.sys.write_text(std.path.join(home, CHANNEL_FILE), if s.unstable { "unstable" } else { "stable" })?
         true
     } catch { std.sys.IoError { .. } => false }
@@ -162,10 +165,10 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp })
     let strong = v.style(ui.Style { color: .Some(look.text), font })
     let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
-    let names: [str; 7] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music", "Updates"]
-    let about: [str; 7] = [folders_about(s), "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop.", if s.here.version.is_empty() { "Off: this one is built from source." } else { "${s.here.version}. u shows what changed." }]
+    let names: [str; 8] = ["Projects folders", "Hide projects idle for", "Hide sessions idle for", "World", "Theme", "Music", "Thoughts", "Updates"]
+    let about: [str; 8] = [folders_about(s), "Any new activity brings them back.", "Those that wait for you always show.", "Costumes and furniture.", "", "A quiet loop.", muse_about(s), if s.here.version.is_empty() { "Off: this one is built from source." } else { "${s.here.version}. u shows what changed." }]
     let day = if s.idle_days == 1 { "day" } else { "days" }
-    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), fit_text(mut v, world_name(s), font, w * 0.4), if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }, if s.unstable { "Unstable" } else { "Stable" }]
+    let values: Vec<str> = [fit_text(mut v, roots_text(s.roots), font, w * 0.4), "${s.idle_days} $day", rest_text(s.rest_hours), fit_text(mut v, world_name(s), font, w * 0.4), if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }, muse_text(s.muse), if s.unstable { "Unstable" } else { "Stable" }]
     let inner = w - 48.0
     v.col("settings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
         v.text("title", if s.welcome { "Welcome to Work OS" } else { "Settings" }, strong)
@@ -173,7 +176,7 @@ fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
         for i in 0..SETTINGS {
             let picked = i == s.cursor
             let line = v.style(ui.Style { bg: .Some(if picked { look.lit } else { look.bg }), border_w: 2.0, border: .Some(if picked { accent } else { look.edge }), corners: .Sharp })
-            v.row("set_$i", ui.Box { w: .Fixed(inner), h: .Fixed(40.0), gap: 12.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }, style: line }) { mut v =>
+            v.row("set_$i", ui.Box { w: .Fixed(inner), h: .Fixed(34.0), gap: 12.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }, style: line }) { mut v =>
                 v.on_click(.Adjust { row: i, right: true })
                 v.row("what", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                     v.text("name", names[i], strong)

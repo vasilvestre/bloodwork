@@ -22,6 +22,8 @@ Make your own with a text file in `~/.config/work-os/worlds/`: a built-in world 
 
 `m` turns on a very quiet 8-bit loop that follows the world you are in. It is off by default. The scores are typed into [src/music.blood](src/music.blood): public-domain themes by Grieg, Bach, Holst and Wagner, and a few originals. It plays through `pw-play`, `paplay` or `aplay`, whichever is there.
 
+Now and then an agent has something on its mind, at its desk or in its sleep, and a little cloud shows it. Each world has its own: vampires want blood. The jokes are built in. The settings can turn them off, or have Claude or opencode write new ones: one request a day on your account, which says nothing about your projects. No AI is asked unless you pick one.
+
 The worlds are affectionate parodies, drawn from scratch and not affiliated with anyone.
 
 Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.22, which is pre-alpha itself.

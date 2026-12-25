@@ -580,6 +580,12 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 v.col("walker", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: walk_pos }) { mut v =>
                     v.rect("body", ui.Box { w: .Fixed(WALKER_W * fit.k), h: .Fixed(WALKER_H * fit.k), style: ghost_style })
                 }
+                if !sliding && !(s.muse is .Off) {
+                    if thinker(s.sessions, s.tick) is .Some(i) {
+                        let (x, y) = fit.at(r, agents[i].0, agents[i].1)
+                        draw_thought(mut v, thought_of(s, world_of(s), s.sessions[i].busy), x, y, fit.k, fit.w, fit.h)
+                    }
+                }
             }
             draw_footer(s, mut v, focused, fit.w)
         }

@@ -66,6 +66,10 @@ struct Board {
     now: i64 = 0
     /// The world whose music should be playing.
     song: Option<World> = Option.None
+    /// Who should write the thoughts, what they wrote, and whether they last failed to.
+    muse: Muse = .Jokes
+    musings: Vec<Musing> = []
+    muse_failed: bool = false
     /// Waiting for `send_worker`, then what `deliver` returned for it.
     outgoing: Option<Outgoing> = Option.None
     result: Option<str> = Option.None
@@ -125,6 +129,10 @@ pub struct State {
     here: Release = Release {}
     update: Release = Release {}
     pub music: bool = false
+    pub muse: Muse = .Jokes
+    /// Written by an AI, empty until it has.
+    musings: Vec<Musing> = []
+    muse_failed: bool = false
     pub sessions: Vec<Session> = []
     pub draft: str = ""
     pub draft_for: str = ""
@@ -229,7 +237,7 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     mark_claude(mut roster, home)
     let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
     let (own, own_problems) = load_own(home)
-    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", unstable: channel_of(home) == "unstable", here: release_here(), now: std.time.wall_ns() / 1_000_000_000 }
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", muse: muse_of(home), unstable: channel_of(home) == "unstable", here: release_here(), now: std.time.wall_ns() / 1_000_000_000 }
     wear_named(mut s, read_file(std.path.join(home, WORLD_FILE)))
     arrange(mut s, [])
     for o in s.offices {
@@ -340,7 +348,13 @@ fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Share
         board_read(mut s, board)
     }
     let song: Option<World> = if s.music { Option.Some(world_of(s)) } else { Option.None }
-    std.sync.Shared.with_mutex(board, |mut b| { b.song = song })
+    // Going through the choices must not ask anyone: only the one you leave the page with counts.
+    let chosen = !(s.page is .Settings || s.page is .Folders)
+    let muse = s.muse
+    std.sync.Shared.with_mutex(board, |mut b| {
+        b.song = song
+        if chosen { b.muse = muse }
+    })
 }
 
 fn update(mut s: State, move msg: Msg) {
@@ -653,6 +667,7 @@ pub fn main() -> u8 {
                 let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
                 let band = fork { music_worker(board.share(), home.clone()) }
                 let updater = fork { update_worker(board.share(), home.clone()) }
+                let muser = fork { muse_worker(board.share(), home.clone()) }
                 board_read(mut s, board)
                 let running = true
                 while running {
@@ -666,6 +681,7 @@ pub fn main() -> u8 {
                 close_board(board)
                 std.tasks.Task.cancel(move band)
                 std.tasks.Task.cancel(move updater)
+                std.tasks.Task.cancel(move muser)
                 std.tasks.Task.cancel(move worker)
                 r.close()
             }
