@@ -30,7 +30,7 @@ pub fn parse_projects(text: str) -> Vec<Project> {
 
 /// Survey `~/projects`, refusing when it cannot be read.
 fn scan_projects(home: str) -> Vec<Project> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir = std.path.join(home, "projects")
+    let dir = std.path.join(home, root_of(home))
     let _ = std.sys.Fs.list(dir)?
     let out: Vec<Project> = []
     survey(dir, mut out)

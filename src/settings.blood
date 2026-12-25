@@ -1,0 +1,102 @@
+namespace app
+
+// The settings page, on Escape. It also greets you the first time.
+
+const ROOT_FILE: str = ".config/work-os/root"
+const THEME_FILE: str = ".config/work-os/theme"
+const SETTINGS: u64 = 5
+/// Where people keep their repositories. Only those that exist are offered.
+const ROOTS: [str; 12] = ["projects", "Projects", "code", "Code", "dev", "src", "work", "repos", "git", "workspace", "Developer", "Documents"]
+const IDLE_CHOICES: [i64; 6] = [1, 3, 7, 14, 30, 90]
+
+/// The folder that is searched for repositories, relative to the home folder.
+fn root_of(home: str) -> str needs { std.sys.Fs } {
+    let text = read_file(std.path.join(home, ROOT_FILE)).trim()
+    if text.is_empty() { "projects" } else { text }
+}
+
+fn root_choices(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let own = root_of(home)
+    let out: Vec<str> = [own.clone()]
+    for name in ROOTS {
+        if name != own && changed_at(std.path.join(home, name)) > 0 { out.push(name.clone()) }
+    }
+    out
+}
+
+/// Nothing says yet where the projects are.
+fn first_run(home: str) -> bool needs { std.sys.Fs } {
+    changed_at(std.path.join(home, ROOT_FILE)) == 0 && changed_at(std.path.join(home, CONFIG)) == 0
+}
+
+fn adjust(mut s: State, row: u64, right: bool) {
+    s.cursor = row
+    if row == 0u64 {
+        let n = s.roots.len()
+        if n == 0u64 { return }
+        let at = 0u64
+        for i in 0..n { if s.roots[i] == s.root { at = i } }
+        s.root = s.roots[if right { (at + 1u64) % n } else { (at + n - 1u64) % n }].clone()
+    } else if row == 1u64 {
+        let next = s.idle_days
+        if right {
+            for i in 0..6u64 { if IDLE_CHOICES[5u64 - i] > s.idle_days { next = IDLE_CHOICES[5u64 - i] } }
+        } else {
+            for d in IDLE_CHOICES { if d < s.idle_days { next = d } }
+        }
+        s.idle_days = next
+        let crew = s.crew.clone()
+        arrange(mut s, crew)
+    } else if row == 2u64 {
+        s.world = WORLDS[(world_index(s.world) + if right { 1u64 } else { 7u64 }) % 8u64]
+    } else if row == 3u64 {
+        s.dark = !s.dark
+    } else {
+        s.music = !s.music
+    }
+}
+
+fn save_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let saved = try {
+        std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
+        if !s.root.is_empty() { std.sys.write_text(std.path.join(home, ROOT_FILE), s.root)? }
+        std.sys.write_text(std.path.join(home, IDLE_FILE), "${s.idle_days}")?
+        std.sys.write_text(std.path.join(home, THEME_FILE), if s.dark { "dark" } else { "light" })?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !saved { s.status = "could not save the settings in ~/.config/work-os" }
+}
+
+fn draw_settings(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let accent = palette(s.dark).accent
+    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.85, ..ui.Font.body() }
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp })
+    let strong = v.style(ui.Style { color: .Some(look.text), font })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let names: [str; 5] = ["Projects folder", "Hide projects idle for", "World", "Theme", "Music"]
+    let about: [str; 5] = ["Each folder of repositories in it becomes an office.", "Any new activity brings them back.", "Costumes and furniture.", "", "A quiet loop."]
+    let day = if s.idle_days == 1 { "day" } else { "days" }
+    let values: Vec<str> = ["~/${s.root}", "${s.idle_days} $day", words_of(s.world).name, if s.dark { "Dark" } else { "Light" }, if s.music { "On" } else { "Off" }]
+    let inner = w - 48.0
+    v.col("settings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
+        v.text("title", if s.welcome { "Welcome to Work OS" } else { "Settings" }, strong)
+        v.text("intro", if s.welcome { "Your coding agents are the staff, your projects are their desks. Check these, then press Enter." } else { "Saved when you leave this page." }, quiet)
+        for i in 0..SETTINGS {
+            let picked = i == s.cursor
+            let line = v.style(ui.Style { bg: .Some(if picked { look.lit } else { look.bg }), border_w: 2.0, border: .Some(if picked { accent } else { look.edge }), corners: .Sharp })
+            v.row("set_$i", ui.Box { w: .Fixed(inner), h: .Fixed(40.0), gap: 12.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }, style: line }) { mut v =>
+                v.on_click(.Adjust { row: i, right: true })
+                v.row("what", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    v.text("name", names[i], strong)
+                    v.text("about", about[i], quiet)
+                }
+                v.text("value", "<  ${values[i]}  >", strong)
+            }
+        }
+        v.text("keys", ", map  |  arrows walk  |  Space next waiting agent  |  f hide a project, h bring it back  |  w worlds  |  m music", quiet)
+        v.text("list", "To choose projects one by one, list them as name=/path in ~/$CONFIG.", quiet)
+    }
+}

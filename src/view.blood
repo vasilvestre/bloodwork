@@ -494,6 +494,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         } else if s.page is .Worlds {
             draw_worlds(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter, click or 1-8 puts it on  |  w or Esc returns to the office")
+        } else if s.page is .Settings {
+            draw_settings(s, mut v, wide, space)
+            draw_note(s, mut v, "up and down pick  |  left and right change  |  Enter or Esc saves and opens the office  |  q quit")
         } else if s.projects.is_empty() {
             v.text("empty", empty_text(s), text)
         } else if s.page is .Campus {
@@ -587,6 +590,11 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
             return
         }
+        if s.page is .Settings {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .Turn { page: .Office })
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+            return
+        }
         if s.page is .Worlds {
             v.key(ui.KeyIn.Enter, ui.Mods {}, .Wear { index: s.cursor })
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
@@ -609,11 +617,11 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             if !s.draft.is_empty() {
                 v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelDraft)
             } else {
-                v.key(ui.KeyIn.Escape, ui.Mods {}, .Quit)
+                v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Settings })
             }
         } else {
             v.key(ui.KeyIn.Enter, ui.Mods {}, .Open)
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .Quit)
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Settings })
         }
     }
 }

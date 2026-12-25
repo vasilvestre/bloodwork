@@ -34,7 +34,7 @@ blood run app.main
 blood test
 ```
 
-Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, Work OS looks for repositories in `~/projects`, a few folders deep.
+Projects come from `~/.config/work-os/projects`, one `name=/path` per line. Without that file, Work OS looks for repositories in `~/projects`, a few folders deep. The first launch lets you pick another folder, and `Esc` opens these settings again.
 
 ## Hiring and firing
 
@@ -54,6 +54,7 @@ A project keeps its desk while something happens there: a git commit or checkout
 | `Tab` | next agent |
 | `Enter` | open the project in `$EDITOR` (or `code`), or send the reply you typed |
 | `y` / `n` | allow once / reject an opencode permission |
+| `Esc` | settings, or back to the office |
 | `w` / `m` | worlds / music |
 | `t` / `r` / `q` | theme / refresh / quit |
 

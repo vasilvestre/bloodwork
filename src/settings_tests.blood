@@ -1,0 +1,18 @@
+namespace app
+
+test "settings change with the arrows and Escape never quits" {
+    let s = State { projects: [], roots: ["projects", "dev"], root: "projects", page: .Settings }
+    update(mut s, .Move { cols: 1, rows: 0 })
+    assert s.root == "dev"
+    update(mut s, .Move { cols: 0, rows: 1 })
+    update(mut s, .Move { cols: 1, rows: 0 })
+    assert s.idle_days == 14
+    update(mut s, .Move { cols: -1, rows: 0 })
+    update(mut s, .Move { cols: -1, rows: 0 })
+    assert s.idle_days == 3
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Office
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Settings
+}
