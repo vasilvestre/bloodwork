@@ -5,7 +5,7 @@
 <title>Work OS: a tiny office for your coding agents</title>
 <meta name="description" content="Work OS is a Linux desktop app that shows your coding agents as staff in a tiny isometric office. Try it in your browser with made-up agents.">
 <meta property="og:title" content="Work OS">
-<meta property="og:description" content="A tiny isometric office for your coding agents, written in Blood. Try it in your browser.">
+<meta property="og:description" content="Don't sweat on your work, blood. A tiny isometric office for your coding agents, written in Blood. Try it in your browser.">
 <meta property="og:type" content="website">
 <link rel="icon" type="image/svg+xml" href="bob.svg?v=2">
 <style>
@@ -49,23 +49,16 @@
   .hero { padding-top: 2.25rem; padding-bottom: 2.25rem }
   h1 { margin: 0 0 .75rem; font-size: clamp(2.1rem, 6vw, 3rem); font-weight: 800; letter-spacing: -.025em; line-height: 1.2 }
   p.lead { margin: 0 0 1.5rem; max-width: 44rem; font-size: 1.2rem; line-height: 1.5 }
+  .actions { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: center }
   .button { display: inline-block; padding: .6rem 1.4rem; border-radius: 1rem 0; background: var(--cream); font-weight: 700; text-decoration: none }
   .colour .button { color: #8f1d2c }
+  .button.alt { background: transparent; color: var(--cream); outline: 2px solid var(--cream) }
   .button:hover { text-decoration: underline; text-underline-offset: .35em }
   main.wrap { padding-top: 1.75rem }
   main p { margin: 0 0 1rem }
   main a { color: var(--accent) }
   .note { color: var(--muted); font-size: .95rem }
-  #surface { position: relative; margin: 0 0 1rem; overflow: hidden; border-radius: 1.5rem 0;
-    outline: 2px solid var(--head); background: #1b1b1d; font: 15px/1.5 system-ui, sans-serif;
-    user-select: none; touch-action: pan-y; cursor: pointer }
-  canvas, #access, #access-overlay, :is(#access, #access-overlay) button {
-    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
-  :is(#access, #access-overlay) button { background: none; border: 0; padding: 0; border-radius: 6px; color: white }
-  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; pointer-events: auto; user-select: text;
-    background: transparent; border: 0; padding: 0 10px; font: 13px system-ui; color: #efeff1;
-    border-radius: 6px; min-width: 0; box-sizing: border-box; outline: none }
-  #error { color: var(--accent); overflow-wrap: anywhere }
+  .shot { display: block; width: 100%; height: auto; margin: 0 0 1.25rem; border-radius: 1.5rem 0; outline: 2px solid var(--head) }
   footer { margin-top: 3rem; padding: 1.75rem 0 }
   footer p { margin: 0 }
   @media (max-width: 40rem) {
@@ -81,23 +74,19 @@
     <a href="https://github.com/vasilvestre/bloodwork">GitHub</a>
   </header>
   <div class="wrap hero">
-    <h1>Work OS</h1>
-    <p class="lead">A tiny isometric office for your coding agents. Working ones type, idle ones nap, and the ones that need an answer walk over and wave.</p>
-    <a class="button" href="https://github.com/vasilvestre/bloodwork#install">Install on Linux</a>
+    <h1>Don't sweat on your work, blood</h1>
+    <p class="lead">Work OS is a tiny isometric office for your coding agents. Working ones type, idle ones nap, and the ones that need an answer walk over and wave.</p>
+    <div class="actions">
+      <a class="button" href="demo.html">Try the demo</a>
+      <a class="button alt" href="https://github.com/vasilvestre/bloodwork#install">Install on Linux</a>
+    </div>
   </div>
 </div>
 <main class="wrap">
-  <p>Click a desk to go there, and again to walk into its office. Click an agent to read its discussion.</p>
-  <div id="surface" data-height="645" role="group" aria-label="Work OS demo">
-    <canvas id="back" aria-hidden="true"></canvas>
-    <canvas id="labels" aria-hidden="true"></canvas>
-    <div id="access"></div>
-  </div>
-  <p id="error" role="alert" hidden></p>
-  <p class="note">The desks carry the names of <a href="https://vasilvestre.dev/projects">my real projects</a>, but the agents and their discussions
-    are made up, and nothing leaves your browser. Work OS is a desktop app, so this preview has
-    <a href="https://github.com/vasilvestre/bloodwork/blob/main/web/README.md#limits">limits</a>: use the mouse, because the arrow keys, Tab and Ctrl shortcuts do not work here.</p>
-  <p class="note">Drawn by <span id="status" role="status">Work OS, opening…</span></p>
+  <img class="shot" src="office.png" width="1984" height="1406" alt="Work OS office with desks, agents and their discussions">
+  <p>Work OS is a Linux desktop app written in Blood. It shows your coding agents as staff in a tiny isometric office, so you can see who is typing, who is waiting for you and who is done for the day.</p>
+  <p>The <a href="demo.html">demo</a> runs the real office drawing code in your browser with made-up agents and discussions, and nothing leaves your browser. The desktop app keeps your real projects, sessions and settings.</p>
+  <p class="note">The desks carry the names of <a href="https://vasilvestre.dev/projects">my real projects</a>, but the agents and their discussions in the demo are made up. Work OS is a desktop app, so the browser preview has <a href="https://github.com/vasilvestre/bloodwork/blob/main/web/README.md#limits">limits</a>: use the mouse, because the arrow keys, Tab and Ctrl shortcuts do not work there.</p>
 </main>
 <footer class="colour">
   <p class="wrap">
@@ -108,5 +97,4 @@
     <a href="https://vasilvestre.dev/legal">Legal</a>
   </p>
 </footer>
-<script type="module" src="./host.js"></script>
 </html>

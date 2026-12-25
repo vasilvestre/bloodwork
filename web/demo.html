@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Work OS demo</title>
+<meta name="description" content="Try Work OS in your browser: a tiny isometric office for your coding agents, with made-up agents and discussions.">
+<meta property="og:title" content="Work OS demo">
+<meta property="og:description" content="A tiny isometric office for your coding agents, written in Blood. Try it in your browser.">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/svg+xml" href="bob.svg?v=2">
+<style>
+  /* Shapes and cream come from vasilvestre.dev; only the colours are this page's own. */
+  :root {
+    color-scheme: light dark;
+    --cream: #fffce8;
+    --from: #8f1d2c;
+    --to: #25626e;
+    --bg: #fffce8;
+    --fg: #4a1a20;
+    --head: #641320;
+    --muted: #70474c;
+    --accent: #8f1d2c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --from: #5f131e;
+      --to: #173f47;
+      --bg: #1b0d0f;
+      --fg: #eedcdc;
+      --head: #fffce8;
+      --muted: #c4a4a7;
+      --accent: #ff9ba4;
+    }
+  }
+  * { box-sizing: border-box }
+  html { -webkit-text-size-adjust: 100% }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 1.0625rem/1.6 Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif }
+  .wrap { max-width: 63.75rem; margin: 0 auto; padding: 0 1.25rem }
+  .colour { background: linear-gradient(var(--from), var(--to)); color: var(--cream) }
+  .colour a { color: inherit }
+  :focus-visible { outline: 3px solid currentColor; outline-offset: 3px }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; padding-top: 1rem }
+  .bar a { text-decoration: none }
+  .bar a:hover { text-decoration: underline; text-underline-offset: .35em }
+  .bar .brand { display: flex; align-items: center; gap: .7rem; margin-right: auto; font-weight: 700; line-height: 1.25 }
+  .brand img { width: 2.25rem; height: 2.25rem }
+  .brand small { display: block; font-size: .82rem; font-weight: 400 }
+  .hero { padding-top: 2.25rem; padding-bottom: 2.25rem }
+  h1 { margin: 0 0 .75rem; font-size: clamp(2.1rem, 6vw, 3rem); font-weight: 800; letter-spacing: -.025em; line-height: 1.2 }
+  p.lead { margin: 0 0 1.5rem; max-width: 44rem; font-size: 1.2rem; line-height: 1.5 }
+  .button { display: inline-block; padding: .6rem 1.4rem; border-radius: 1rem 0; background: var(--cream); font-weight: 700; text-decoration: none }
+  .colour .button { color: #8f1d2c }
+  .button:hover { text-decoration: underline; text-underline-offset: .35em }
+  main.wrap { padding-top: 1.75rem }
+  main p { margin: 0 0 1rem }
+  main a { color: var(--accent) }
+  .note { color: var(--muted); font-size: .95rem }
+  #surface { position: relative; margin: 0 0 1rem; overflow: hidden; border-radius: 1.5rem 0;
+    outline: 2px solid var(--head); background: #1b1b1d; font: 15px/1.5 system-ui, sans-serif;
+    user-select: none; touch-action: pan-y; cursor: pointer }
+  canvas, #access, #access-overlay, :is(#access, #access-overlay) button {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  :is(#access, #access-overlay) button { background: none; border: 0; padding: 0; border-radius: 6px; color: white }
+  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; pointer-events: auto; user-select: text;
+    background: transparent; border: 0; padding: 0 10px; font: 13px system-ui; color: #efeff1;
+    border-radius: 6px; min-width: 0; box-sizing: border-box; outline: none }
+  #error { color: var(--accent); overflow-wrap: anywhere }
+  footer { margin-top: 3rem; padding: 1.75rem 0 }
+  footer p { margin: 0 }
+  @media (max-width: 40rem) {
+    .bar { column-gap: .9rem }
+    .bar .brand { flex-basis: 100% }
+  }
+</style>
+<div class="colour">
+  <header class="wrap bar">
+    <a class="brand" href="index.html"><img src="bob.svg?v=2" alt="" width="36" height="36"><span><small>Valentin Silvestre</small>Work OS</span></a>
+    <a href="index.html">Intro</a>
+    <a href="https://vasilvestre.dev/projects">Projects</a>
+    <a href="https://vasilvestre.dev/blog">Blog</a>
+    <a href="https://github.com/vasilvestre/bloodwork">GitHub</a>
+  </header>
+  <div class="wrap hero">
+    <h1>Work OS</h1>
+    <p class="lead">A tiny isometric office for your coding agents. Working ones type, idle ones nap, and the ones that need an answer walk over and wave.</p>
+    <a class="button" href="https://github.com/vasilvestre/bloodwork#install">Install on Linux</a>
+  </div>
+</div>
+<main class="wrap">
+  <p>Click a desk to go there, and again to walk into its office. Click an agent to read its discussion.</p>
+  <div id="surface" data-height="645" role="group" aria-label="Work OS demo">
+    <canvas id="back" aria-hidden="true"></canvas>
+    <canvas id="labels" aria-hidden="true"></canvas>
+    <div id="access"></div>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <p class="note">The desks carry the names of <a href="https://vasilvestre.dev/projects">my real projects</a>, but the agents and their discussions
+    are made up, and nothing leaves your browser. Work OS is a desktop app, so this preview has
+    <a href="https://github.com/vasilvestre/bloodwork/blob/main/web/README.md#limits">limits</a>: use the mouse, because the arrow keys, Tab and Ctrl shortcuts do not work here.</p>
+  <p class="note">Drawn by <span id="status" role="status">Work OS, opening…</span></p>
+</main>
+<footer class="colour">
+  <p class="wrap">
+    Made by <a href="https://github.com/vasilvestre">Valentin Silvestre</a> ·
+    <a href="https://github.com/vasilvestre/bloodwork">Source</a> ·
+    <a href="https://github.com/vasilvestre/bloodwork/releases">Releases</a> ·
+    <a href="https://github.com/vasilvestre/bloodwork/issues">Issues</a> ·
+    <a href="https://vasilvestre.dev/legal">Legal</a>
+  </p>
+</footer>
+<script type="module" src="./host.js"></script>
+</html>

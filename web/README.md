@@ -4,8 +4,23 @@ A static browser demo of Work OS: the real office drawing code (`app.draw_ui` an
 `src/`) runs as WebAssembly behind Blood's reusable `ui.web` browser host, fed by fixture data
 instead of your disk and real agents.
 
-Online at <https://vasilvestre.dev/bloodwork/>: `.github/workflows/pages.yml` rebuilds and publishes
-it on every push to `main`.
+Online at <https://vasilvestre.dev/bloodwork/> (intro) and
+<https://vasilvestre.dev/bloodwork/demo.html> (demo): `.github/workflows/pages.yml` rebuilds and
+publishes it on every push to `main`.
+
+## Files
+
+- `web/index.html`: intro landing page. Headline, short lead, install and demo links, and
+  `web/office.png`. It loads no scripts or WebAssembly.
+- `web/demo.html`: the browser demo itself, with the shared header and a link back to the intro.
+  It loads `host.js` and `surface.wasm`.
+- `web/build.sh`: builds `web/dist` from the worktree. Needs Blood 0.0.22 and the fetched
+  `ui.web` package (`blood pkg fetch` if `.blood/pkgs` is empty).
+- `web/tri2d.js`, `web/render.patch`: triangle painter and patch for `ui.web`'s `render.js`.
+- `web/bob.svg`: shared logo and favicon.
+- `web/office.png`: intro screenshot (copied from `docs/office.png`).
+- `web/dist/`: build output, ignored by git. Holds both pages, the copied JS, `ui.wgsl`,
+  `surface.wasm`, `bob.svg` and `office.png`.
 
 ## Limits
 
@@ -25,8 +40,9 @@ Work OS is a desktop app first. The demo is a preview, not a second target.
 python3 -m http.server -d web/dist 8000
 ```
 
-Then open <http://localhost:8000>. The folder `web/dist` is self-contained: upload it to any
-static host. Every path is relative, so a subfolder works too.
+Then open <http://localhost:8000> for the intro and <http://localhost:8000/demo.html> for the
+demo. The folder `web/dist` is self-contained: upload it to any static host. Every path is
+relative, so a subfolder works too.
 
 ## Rebuild it
 
@@ -35,14 +51,15 @@ web/build.sh
 ```
 
 `web/build.sh` builds the package as a `wasm32-unknown-unknown` cdylib (`web/dist/surface.wasm`),
-then copies `ui.web`'s browser host JS, the `ui` WebGPU shader (`ui.wgsl`) and `web/index.html`
-into `web/dist`. It also copies `web/tri2d.js` and applies `web/render.patch` to the copied
-`render.js`: stock `ui.web` 0.0.22 never reads `frame.tris`, so `web/tri2d.js` adds a Canvas 2D
-painter for the `TriInst` mesh and the patch places it, band by band, between each band's quads
-and text runs (the same order the engine uses). The patch is applied to `web/dist/render.js`
-only, never to `.blood/pkgs`; the build fails if it no longer applies. It needs Blood 0.0.22
-(`~/.blood/bin`) and the fetched `ui.web` package (`blood pkg fetch` if `.blood/pkgs` is empty).
-`web/dist` is ignored by git; the script recreates it from scratch.
+then copies `ui.web`'s browser host JS, the `ui` WebGPU shader (`ui.wgsl`), both pages
+(`web/index.html`, `web/demo.html`), `web/bob.svg` and `web/office.png` into `web/dist`. It also
+copies `web/tri2d.js` and applies `web/render.patch` to the copied `render.js`: stock `ui.web`
+0.0.22 never reads `frame.tris`, so `web/tri2d.js` adds a Canvas 2D painter for the `TriInst`
+mesh and the patch places it, band by band, between each band's quads and text runs (the same
+order the engine uses). The patch is applied to `web/dist/render.js` only, never to `.blood/pkgs`;
+the build fails if it no longer applies. It needs Blood 0.0.22 (`~/.blood/bin`) and the fetched
+`ui.web` package (`blood pkg fetch` if `.blood/pkgs` is empty). `web/dist` is ignored by git; the
+script recreates it from scratch.
 
 ## What is fake
 
@@ -72,7 +89,7 @@ only, never to `.blood/pkgs`; the build fails if it no longer applies. It needs 
 ## How it is wired
 
 - `src/demo.blood` adds `open_surface`/`step_surface`/`edit_surface`/`close_surface` and the
-  `read_surface_*` exports that `pkg/ui/web/js/window.js` expects, over a `ui.web.Surface<Msg>`.
+  `read_surface_*` exports that `pkg/ui/web/js/window.js` expects, over a `ui.WebSurface<Msg>`.
 - `draw_ui` from `src/view.blood` is called unchanged; `demo_on` routes messages through the
   app's own `apply`/`update` for navigation, offices, worlds, settings and the discussion.
 - The desktop entry `app.main` and its runtime are untouched; the package manifest only gains
