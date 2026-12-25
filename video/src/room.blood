@@ -1,0 +1,674 @@
+/// The room: floor, walls, furniture and who is in it. Colours follow the app's own worlds.
+namespace film
+
+@derive(Copy, Eq)
+enum Deco { Office, Tower, School, Heroes, Paper, Castle, Space }
+
+@derive(Copy)
+struct Theme { deco: Deco, floor: u32, cell: u32, wall: u32, nook: u32, rug: u32, edge: u32, desk: u32, sofa: u32, sign: u32, board: u32, ink: u32, air: u32 }
+
+const CELL: f64 = 116.0
+const RU: f64 = 458.0
+const RV: f64 = 232.0
+const WALL: f64 = 84.0
+const LOUNGE: f64 = 348.0
+
+const OFFICE: Theme = Theme { deco: .Office, floor: 0x2C2E3E, cell: 0x3A3D52, wall: 0xF9826C, nook: 0x4C7BE0, rug: 0x3565C4, edge: 0xF2B64B, desk: 0xF0953F, sofa: 0xF08A5D, sign: 0xE4572E, board: 0x1B2145, ink: 0xFFF6E3, air: 0xF9826C }
+const TOWER: Theme = Theme { deco: .Tower, floor: 0x2B2932, cell: 0x45424D, wall: 0x5A5766, nook: 0x5C4330, rug: 0x7C2430, edge: 0xC9973F, desk: 0x8A5A38, sofa: 0x5C7A45, sign: 0x4A4654, board: 0x1A1720, ink: 0xFF9A3D, air: 0xFF7A3D }
+const SCHOOL: Theme = Theme { deco: .School, floor: 0x232B40, cell: 0x323C57, wall: 0x2F62B5, nook: 0x8C4A55, rug: 0x27407F, edge: 0xE0AC2E, desk: 0xA9713F, sofa: 0xD0A52F, sign: 0xE0AC2E, board: 0x16224A, ink: 0xFFF0B8, air: 0x4C8BE8 }
+const HEROES: Theme = Theme { deco: .Heroes, floor: 0x222A3B, cell: 0x323D53, wall: 0x5D7190, nook: 0x3A4C78, rug: 0x27406E, edge: 0xF2B64B, desk: 0xC5CEDC, sofa: 0xB8403A, sign: 0x7F93B0, board: 0x101A33, ink: 0x8FE8FF, air: 0x5CC8FF }
+const PAPER: Theme = Theme { deco: .Paper, floor: 0x37352F, cell: 0x47443C, wall: 0xCDBF99, nook: 0xA3AD92, rug: 0x66758A, edge: 0x9A8660, desk: 0xC2A373, sofa: 0x8A4A3C, sign: 0x5F6B78, board: 0x2B3744, ink: 0xF4F1EA, air: 0xCDBF99 }
+const CASTLE: Theme = Theme { deco: .Castle, floor: 0x2B2433, cell: 0x40364A, wall: 0x7C1C34, nook: 0x4B2A5C, rug: 0x8C1A35, edge: 0xE0A93F, desk: 0x9A5A3C, sofa: 0x7D3A78, sign: 0xB01F3A, board: 0x1D1022, ink: 0xFFE6DF, air: 0xE0263F }
+const SPACE: Theme = Theme { deco: .Space, floor: 0x252933, cell: 0x363B49, wall: 0x626B7D, nook: 0x4A5468, rug: 0x2B3350, edge: 0xF07A3C, desk: 0x8E9AAC, sofa: 0xB5483A, sign: 0x3A4254, board: 0x0C0F1A, ink: 0xFFC83D, air: 0x5CC8FF }
+
+@derive(Copy)
+struct Member { u: f64, v: f64, look: Look, act: Act, m: f64 = 1.0, back: bool = false, alert: f64 = 0.0 }
+
+/// Where the chair of a seat is: two in each of the three desk areas.
+fn seat(i: u64) -> (f64, f64) {
+    ((i / 2u64).to_f64() * CELL + 28.0, (i % 2u64).to_f64() * 46.0 + 36.0)
+}
+
+struct Chunk { depth: f64, svg: str }
+
+fn put(mut list: Vec<Chunk>, depth: f64, move svg: str) { list.push(Chunk { depth, svg }) }
+
+/// Draws the whole room with its back corner at the origin. `lamp` is how much the screens light the place.
+fn room(mut out: str, th: Theme, crew: Vec<Member>, sign: str, t: f64, id: str) {
+    out.push("<defs>")
+    gradient(mut out, "l$id", tint(th.wall, 0.1), shade(th.wall, 0.16))
+    gradient(mut out, "r$id", shade(th.wall, 0.12), shade(th.wall, 0.4))
+    gradient(mut out, "n$id", shade(th.nook, 0.02), shade(th.nook, 0.34))
+    gradient(mut out, "f$id", tint(th.floor, 0.05), shade(th.floor, 0.18))
+    gradient(mut out, "s$id", shade(th.floor, 0.3), shade(th.floor, 0.75))
+    out.push("</defs>")
+    // The floor hangs in the air: a shadow far below, and the light of the room around it.
+    for i in 0..6u64 {
+        let g = i.to_f64() * 11.0
+        flat(mut out, 20.0 - g, 20.0 - g, RU - 20.0 + 2.0 * g, RV - 20.0 + 2.0 * g, -64.0, 0x000000, 0.09)
+    }
+    quad_url(mut out, iso(0.0, RV, 0.0), iso(RU, RV, 0.0), iso(RU, RV, -11.0), iso(0.0, RV, -11.0), "s$id")
+    face_u(mut out, RU, 0.0, RV, -11.0, 11.0, shade(th.floor, 0.62), 1.0)
+    quad_url(mut out, iso(0.0, 0.0, 0.0), iso(RU, 0.0, 0.0), iso(RU, RV, 0.0), iso(0.0, RV, 0.0), "f$id")
+    carpets(mut out, th)
+    // Walls.
+    quad_url(mut out, iso(0.0, RV, WALL), iso(0.0, 0.0, WALL), iso(0.0, 0.0, 0.0), iso(0.0, RV, 0.0), "l$id")
+    quad_url(mut out, iso(0.0, 0.0, WALL), iso(LOUNGE, 0.0, WALL), iso(LOUNGE, 0.0, 0.0), iso(0.0, 0.0, 0.0), "r$id")
+    quad_url(mut out, iso(LOUNGE, 0.0, WALL), iso(RU, 0.0, WALL), iso(RU, 0.0, 0.0), iso(LOUNGE, 0.0, 0.0), "n$id")
+    match th.deco {
+        .Office => office_walls(mut out, t),
+        .Castle => castle_walls(mut out, t),
+        .Space => space_walls(mut out, th, t),
+        .Tower => tower_walls(mut out, th, t),
+        .School => school_walls(mut out, th),
+        .Heroes => heroes_walls(mut out, th, t),
+        .Paper => paper_walls(mut out, th),
+    }
+    flat(mut out, -5.0, -5.0, 5.0, RV + 5.0, WALL, tint(th.wall, 0.42), 1.0)
+    flat(mut out, 0.0, -5.0, LOUNGE, 5.0, WALL, tint(th.wall, 0.26), 1.0)
+    flat(mut out, LOUNGE, -5.0, RU - LOUNGE, 5.0, WALL, tint(th.nook, 0.32), 1.0)
+    // Skirting, and the dark where the walls meet the floor.
+    face_u(mut out, 0.0, 0.0, RV, 0.0, 4.0, shade(th.wall, 0.4), 1.0)
+    face_v(mut out, 0.0, 0.0, LOUNGE, 0.0, 4.0, shade(th.wall, 0.55), 1.0)
+    for i in 0..4u64 {
+        let d = 5.0 + i.to_f64() * 5.0
+        flat(mut out, 0.0, 0.0, d, RV, 0.0, 0x000000, 0.07)
+        flat(mut out, 0.0, 0.0, RU, d, 0.0, 0x000000, 0.07)
+        slab(mut out, true, 0.0, d, 0.0, WALL, 0x000000, 0.035)
+        slab(mut out, false, 0.0, d, 0.0, WALL, 0x000000, 0.045)
+    }
+    // Moonlight, or whatever shines outside, falls in through the first window.
+    let sun = if th.deco == .Castle { 0xC9A8FF } else if th.deco == .Tower { 0xFF7A3D } else { 0x9CC4FF }
+    quad(mut out, iso(6.0, 30.0, 0.0), iso(6.0, 86.0, 0.0), iso(96.0, 128.0, 0.0), iso(96.0, 72.0, 0.0), sun, 0.07)
+    quad(mut out, iso(6.0, 38.0, 0.0), iso(6.0, 78.0, 0.0), iso(80.0, 112.0, 0.0), iso(80.0, 72.0, 0.0), sun, 0.06)
+
+    let list: Vec<Chunk> = []
+    for i in 0..6u64 {
+        // The third desk area keeps a single desk, so that the lounge can breathe.
+        if i == 5u64 { continue }
+        let (u, v) = seat(i)
+        let busy = false
+        let here = false
+        let glare = TEAL
+        for c in crew {
+            if c.u != u || c.v != v || c.act == .Walk { continue }
+            here = true
+            busy = c.act == .Type
+            glare = c.look.shirt
+        }
+        let s = ""
+        desk(mut s, u - 20.0, v - 28.0, th, i, busy, glare, t)
+        put(mut list, u + v - 28.0, move s)
+        if !here {
+            let c = ""
+            chair(mut c, u, v, false)
+            chair(mut c, u, v, true)
+            put(mut list, u + v, move c)
+        }
+    }
+    for c in crew {
+        let s = ""
+        let p = iso(c.u, c.v, 0.0)
+        if c.act == .Type || c.act == .Nap { sitter(mut s, c.u, c.v, c.look, c.act, t) } else { stander(mut s, p.0, p.1, c.look, c.m, c.back, c.act, t) }
+        if c.act == .Nap { snore(mut s, p.0 + 17.0, p.1 - 36.0, t) }
+        alert(mut s, p.0 - c.m * 11.0, p.1 - 42.0, t, c.alert)
+        put(mut list, c.u + c.v, move s)
+    }
+    furnish(mut list, th, t)
+    let order: Vec<u64> = []
+    for i in 0..list.len() { order.push((list[i].depth * 10.0 + 1000.0).to_u64() * 1000u64 + i) }
+    std.slice.sort(mut order)
+    for key in order { out.push(list[key % 1000u64].svg) }
+    if sign != "" { billboard(mut out, th, sign, t) }
+}
+
+const CARPETS: [u32; 6] = [0x7CB7FFu32, 0xB79CFFu32, 0x6FD3A8u32, 0x5FD6DEu32, 0xFF8FA3u32, 0xE8E07Au32]
+
+fn carpets(mut out: str, th: Theme) {
+    for i in 0..3u64 {
+        let u = i.to_f64() * CELL
+        let own = CARPETS[i]
+        flat(mut out, u + 4.0, 4.0, CELL - 8.0, CELL - 8.0, 0.0, mix(th.cell, own, 0.12), 1.0)
+        flat(mut out, u + 8.0, CELL - 10.0, CELL - 16.0, 2.0, 0.0, mix(th.cell, own, 0.5), 1.0)
+        flat(mut out, u + CELL - 10.0, 8.0, 2.0, CELL - 16.0, 0.0, mix(th.cell, own, 0.5), 1.0)
+        let low = CARPETS[i + 3u64]
+        flat(mut out, u + 12.0, CELL + 12.0, CELL - 24.0, CELL - 24.0, 0.0, mix(th.cell, low, 0.5), 1.0)
+        flat(mut out, u + 15.0, CELL + 15.0, CELL - 30.0, CELL - 30.0, 0.0, mix(th.cell, low, 0.24), 1.0)
+    }
+    flat(mut out, LOUNGE + 8.0, 48.0, 94.0, 172.0, 0.0, 0x000000, 0.2)
+    flat(mut out, LOUNGE + 10.0, 46.0, 90.0, 172.0, 0.0, th.edge, 1.0)
+    flat(mut out, LOUNGE + 14.0, 50.0, 82.0, 164.0, 0.0, th.rug, 1.0)
+    flat(mut out, LOUNGE + 18.0, 54.0, 74.0, 156.0, 0.0, tint(th.rug, 0.22), 1.0)
+    flat(mut out, LOUNGE + 20.0, 56.0, 70.0, 152.0, 0.0, th.rug, 1.0)
+}
+
+/// The office's name on the front of the floor, bulbs lit.
+fn billboard(mut out: str, th: Theme, s: str, t: f64) {
+    let w = s.len().to_f64() * 24.0 + 20.0
+    block(mut out, 8.0, RV + 4.0, w, 6.0, -62.0, 52.0, th.sign)
+    face_v(mut out, 12.0, RV + 10.0, w - 8.0, -58.0, 44.0, th.board, 1.0)
+    let hum = 0.94 + 0.06 * wave(t * 7.0)
+    let g = iso(10.0 + w * 0.5, RV + 10.0, -36.0)
+    glow(mut out, g.0, g.1, w * 0.66, 58.0, th.ink, 0.13 * hum)
+    pixels(mut out, s, 20.0, RV + 10.0, -50.0, 4.0, th.ink, hum)
+}
+
+/// Desk, screen with code on it, keyboard, and what people leave around.
+fn desk(mut out: str, u: f64, v: f64, th: Theme, i: u64, busy: bool, glare: u32, t: f64) {
+    let wood = th.desk
+    flat(mut out, u - 3.0, v + 1.0, 50.0, 24.0, 0.0, 0x000000, 0.2)
+    block(mut out, u, v, 4.0, 18.0, 0.0, 17.0, shade(wood, 0.14))
+    block(mut out, u + 28.0, v, 12.0, 18.0, 0.0, 17.0, shade(wood, 0.14))
+    face_v(mut out, u + 30.0, v + 18.0, 8.0, 10.0, 1.2, shade(wood, 0.55), 1.0)
+    face_v(mut out, u + 30.0, v + 18.0, 8.0, 5.0, 1.2, shade(wood, 0.55), 1.0)
+    block(mut out, u - 1.0, v - 1.0, 42.0, 20.0, 17.0, 3.0, wood)
+    face_v(mut out, u - 1.0, v + 19.0, 42.0, 19.2, 0.8, tint(wood, 0.3), 1.0)
+    if busy { flat(mut out, u + 5.0, v + 7.5, 30.0, 11.0, 20.0, tint(glare, 0.4), 0.34) }
+    let black = 0x20222D
+    block(mut out, u + 17.0, v + 4.0, 7.0, 4.0, 20.0, 4.0, black)
+    block(mut out, u + 7.0, v + 4.0, 27.0, 3.0, 24.0, 19.0, black)
+    face_v(mut out, u + 8.5, v + 7.0, 24.0, 25.5, 16.0, if busy { mix(0x0E1730, glare, 0.3) } else { 0x2B2F40 }, 1.0)
+    if busy {
+        // Code scrolls by, and the last line is still being written.
+        let line = t * 1.6 + i.to_f64() * 0.37
+        let done = line.to_u64()
+        for r in 0..5u64 {
+            let id = done + r + i * 5u64
+            let full = 5.0 + dice(id) * 11.0
+            let dent = (id % 3u64).to_f64() * 2.2
+            let w = if r == 4u64 { full * (line - done.to_f64()) } else { full }
+            let z = 39.0 - r.to_f64() * 2.9
+            let ink = [tint(glare, 0.5), WHITE, 0xFFD166, tint(glare, 0.25), 0xFF8FA3][id % 5u64]
+            if w > 0.4 { face_v(mut out, u + 10.4 + dent, v + 7.0, w, z, 1.5, ink, 1.0) }
+            if r == 4u64 && (t * 2.5) % 1.0 < 0.6 { face_v(mut out, u + 11.0 + dent + w, v + 7.0, 1.2, z - 0.3, 2.1, 0xFFFFFF, 1.0) }
+        }
+        let g = iso(u + 21.0, v + 12.0, 32.0)
+        glow(mut out, g.0, g.1, 40.0, 30.0, glare, 0.17)
+    } else {
+        quad(mut out, iso(u + 12.0, v + 7.0, 41.5), iso(u + 17.0, v + 7.0, 41.5), iso(u + 13.0, v + 7.0, 25.5), iso(u + 8.5, v + 7.0, 25.5), 0xFFFFFF, 0.06)
+    }
+    flat(mut out, u + 11.0, v + 10.5, 15.0, 5.0, 20.2, WHITE, 1.0)
+    for r in 0..2u64 { flat(mut out, u + 12.0, v + 11.4 + r.to_f64() * 2.0, 13.0, 1.0, 20.3, 0xB9BFCC, 1.0) }
+    if i % 2u64 == 0u64 {
+        block(mut out, u + 34.0, v + 11.0, 3.5, 3.5, 20.0, 5.0, RED)
+        // Steam.
+        let m = iso(u + 36.0, v + 12.5, 27.0)
+        for k in 0..2u64 {
+            let r = (t * 0.6 + k.to_f64() * 0.5) % 1.0
+            disc(mut out, m.0 + wave(r * 6.0 + k.to_f64()) * 1.4, m.1 - r * 9.0, 1.0 + r, 1.0 + r, 0xFFFFFF, 0.22 * (1.0 - r))
+        }
+    } else {
+        block(mut out, u + 1.0, v + 9.0, 6.0, 7.0, 20.0, 1.6, 0x4C7BE0)
+        block(mut out, u + 1.6, v + 9.6, 5.0, 6.0, 21.6, 1.4, 0xFFD166)
+    }
+}
+
+fn furnish(mut list: Vec<Chunk>, th: Theme, t: f64) {
+    let a = ""
+    let b = ""
+    let c = ""
+    match th.deco {
+        .Office => { ping_pong(mut a, 58.0, 174.0, t); beanbags(mut b, 174.0, 174.0, th, t); easel(mut c, 290.0, 174.0) },
+        .Castle => { coffin(mut a, 58.0, 174.0, t); cauldron(mut b, 174.0, 174.0, t); dripper(mut c, 290.0, 174.0, t) },
+        .Space => { fighter(mut a, 58.0, 174.0, t); cantina(mut b, 174.0, 174.0, t); crates(mut c, 290.0, 174.0, t) },
+        .Tower => { campfire(mut a, 58.0, 174.0, t); hill(mut b, 174.0, 174.0); cauldron(mut c, 290.0, 174.0, t) },
+        .School => { easel(mut a, 58.0, 174.0); cantina(mut b, 174.0, 174.0, t); beanbags(mut c, 290.0, 174.0, th, t) },
+        .Heroes => { cantina(mut a, 58.0, 174.0, t); fighter(mut b, 174.0, 174.0, t); crates(mut c, 290.0, 174.0, t) },
+        .Paper => { parcels(mut a, 58.0, 174.0); easel(mut b, 174.0, 174.0); parcels(mut c, 290.0, 174.0) },
+    }
+    put(mut list, 232.0, move a)
+    put(mut list, 348.0, move b)
+    put(mut list, 464.0, move c)
+    let k = ""
+    kitchen(mut k, th, t)
+    put(mut list, 360.0, move k)
+    let s = ""
+    sofa(mut s, th)
+    put(mut list, 530.0, move s)
+    let m = ""
+    totem(mut m, th, 428.0, 192.0, t)
+    put(mut list, 620.0, move m)
+    let p = ""
+    plant(mut p, th, 334.0, 214.0, t)
+    put(mut list, 548.0, move p)
+    let q = ""
+    plant(mut q, th, 226.0, 14.0, t)
+    put(mut list, 240.0, move q)
+    let d = ""
+    keepsake(mut d, th, 101.0, 26.0, t)
+    put(mut list, 127.0, move d)
+}
+
+fn sofa(mut out: str, th: Theme) {
+    let u = 363.0
+    let c = th.sofa
+    flat(mut out, u - 2.0, 126.0, 34.0, 80.0, 0.0, 0x000000, 0.2)
+    block(mut out, u, 126.0, 24.0, 5.0, 0.0, 17.0, c)
+    block(mut out, u, 131.0, 7.0, 60.0, 0.0, 25.0, c)
+    block(mut out, u + 7.0, 131.0, 16.0, 60.0, 0.0, 7.0, shade(c, 0.2))
+    for i in 0..3u64 { block(mut out, u + 7.0, 131.5 + i.to_f64() * 20.0, 16.0, 19.0, 7.0, 5.0, tint(c, 0.16)) }
+    block(mut out, u + 8.0, 134.0, 5.0, 12.0, 12.0, 9.0, th.edge)
+    block(mut out, u, 191.0, 24.0, 5.0, 0.0, 17.0, c)
+    // Low table with magazines and a cup.
+    flat(mut out, u + 34.0, 142.0, 22.0, 40.0, 0.0, 0x000000, 0.2)
+    block(mut out, u + 36.0, 144.0, 12.0, 30.0, 0.0, 8.0, shade(0xC98645, 0.35))
+    block(mut out, u + 32.0, 140.0, 20.0, 38.0, 8.0, 2.5, 0xE9C08A)
+    flat(mut out, u + 36.0, 145.0, 9.0, 11.0, 10.6, 0xE8495F, 1.0)
+    flat(mut out, u + 38.0, 147.0, 5.0, 3.0, 10.7, WHITE, 1.0)
+    flat(mut out, u + 38.0, 161.0, 9.0, 11.0, 10.6, 0x2BB3A3, 1.0)
+    block(mut out, u + 45.0, 156.0, 3.5, 3.5, 10.5, 4.5, WHITE)
+}
+
+fn plant(mut out: str, th: Theme, u: f64, v: f64, t: f64) {
+    let p = iso(u, v, 0.0)
+    let (x, y) = p
+    disc(mut out, x, y, 12.0, 6.0, 0x000000, 0.28)
+    block(mut out, u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 11.0, if th.deco == .Castle { 0x35303F } else if th.deco == .Space { 0xD3DBE6 } else { WHITE })
+    let a = if th.deco == .Castle { 0x6E1F3C } else if th.deco == .Space { 0x7A5BC8 } else { 0x2F9E62 }
+    let s = wave(t * 1.3 + u) * 0.7
+    for i in 0..5u64 {
+        let w = (i.to_f64() - 2.0) * 5.4
+        let h = 25.0 - std.f64.abs(i.to_f64() - 2.0) * 4.6
+        shape(mut out, "M${n(x - 1.4)} ${n(y - 13.0)}Q${n(x + w * 0.5 - 4.0)} ${n(y - 14.0 - h * 0.7)} ${n(x + w + s)} ${n(y - 13.0 - h)}Q${n(x + w * 0.7 + 4.0)} ${n(y - 13.0 - h * 0.5)} ${n(x + 1.4)} ${n(y - 13.0)}Z", tint(a, if i % 2u64 == 0u64 { 0.0 } else { 0.2 }), 1.0)
+    }
+    if th.deco == .Castle { for i in 0..3u64 { disc(mut out, x + (i.to_f64() - 1.0) * 7.0 + s, y - 34.0 + std.f64.abs(i.to_f64() - 1.0) * 5.0, 3.2, 3.0, 0xE0263F, 1.0) } }
+    if th.deco == .Space { for i in 0..3u64 { disc(mut out, x + (i.to_f64() - 1.0) * 7.0 + s, y - 34.0 + std.f64.abs(i.to_f64() - 1.0) * 5.0, 2.4, 2.4, 0x7FE8FF, 1.0) } }
+}
+
+fn keepsake(mut out: str, th: Theme, u: f64, v: f64, t: f64) {
+    let p = iso(u, v, 0.0)
+    let (x, y) = p
+    disc(mut out, x, y, 9.0, 4.4, 0x000000, 0.26)
+    if th.deco == .Castle {
+        // Pumpkin, lit from inside.
+        glow(mut out, x, y - 7.0, 18.0, 15.0, 0xFF9A3D, 0.3 + 0.06 * wave(t * 9.0))
+        for i in [-1.0f64, 1.0f64, 0.0f64] { disc(mut out, x + i * 4.0, y - 6.0, 5.4, 6.2, if i == 0.0 { 0xF58A2C } else { 0xD9701F }, 1.0) }
+        rect(mut out, x - 1.0, y - 15.0, 2.0, 4.0, 0x4E7A3A, 1.0)
+        cut(mut out, x, y, 1.0, (-4.4, -6.0), (-2.6, -9.0), (-1.0, -6.0), (-1.0, -6.0), 0xFFF0B8)
+        cut(mut out, x, y, 1.0, (4.4, -6.0), (2.6, -9.0), (1.0, -6.0), (1.0, -6.0), 0xFFF0B8)
+        cut(mut out, x, y, 1.0, (-4.0, -4.0), (4.0, -4.0), (2.0, -1.6), (-2.0, -1.6), 0xFFF0B8)
+    } else if th.deco == .Space {
+        // Little astromech.
+        rounded(mut out, x - 6.0, y - 15.0, 12.0, 14.0, 2.0, 0xE8EDF4, 1.0)
+        disc(mut out, x, y - 15.0, 6.0, 6.0, 0xB9C4D6, 1.0)
+        rect(mut out, x - 6.0, y - 15.6, 12.0, 1.8, 0x3F6FD8, 1.0)
+        rect(mut out, x - 3.0, y - 11.0, 6.0, 4.0, 0x3F6FD8, 1.0)
+        disc(mut out, x + 1.6 + wave(t * 1.4) * 1.6, y - 18.0, 1.6, 1.6, EYE, 1.0)
+        disc(mut out, x - 2.6, y - 17.6, 0.9, 0.9, if (t * 3.0) % 1.0 < 0.5 { 0xFF6B4A } else { 0x5CC8FF }, 1.0)
+        rect(mut out, x - 8.0, y - 12.0, 2.4, 12.0, 0xB9C4D6, 1.0)
+        rect(mut out, x + 5.6, y - 12.0, 2.4, 12.0, 0x98A3B8, 1.0)
+    } else {
+        // The rubber duck every bug is explained to.
+        let yellow = 0xFFD43B
+        let nod = wave(t * 1.7) * 0.6
+        disc(mut out, x, y - 5.0, 9.0, 6.0, shade(yellow, 0.18), 1.0)
+        disc(mut out, x - 1.0, y - 6.5, 7.5, 4.5, yellow, 1.0)
+        disc(mut out, x + 3.0, y - 13.0 + nod, 5.0, 5.0, yellow, 1.0)
+        rect(mut out, x + 6.5, y - 13.0 + nod, 5.0, 2.5, 0xF9826C, 1.0)
+        rect(mut out, x + 3.5, y - 15.0 + nod, 1.8, 1.8, EYE, 1.0)
+    }
+}
+
+fn kitchen(mut out: str, th: Theme, t: f64) {
+    let u = LOUNGE
+    if th.deco == .Castle {
+        // Refrigerated, O negative.
+        block(mut out, u + 8.0, 3.0, 26.0, 20.0, 0.0, 64.0, 0xD9D4E2)
+        face_v(mut out, u + 11.0, 23.0, 20.0, 6.0, 54.0, 0x2A3B58, 1.0)
+        for r in 0..4u64 { for c in 0..3u64 {
+            let bu = u + 12.4 + c.to_f64() * 6.2
+            face_v(mut out, bu, 23.0, 4.8, 10.0 + r.to_f64() * 13.0, 8.0, 0xD4213D, 1.0)
+            face_v(mut out, bu + 1.0, 23.0, 2.8, 12.0 + r.to_f64() * 13.0, 3.4, WHITE, 1.0)
+        } }
+        let g = iso(u + 20.0, 23.0, 32.0)
+        glow(mut out, g.0, g.1, 40.0, 46.0, 0xFF5A7A, 0.12)
+        block(mut out, u + 40.0, 3.0, 62.0, 20.0, 0.0, 26.0, 0x5A3346)
+        block(mut out, u + 39.0, 2.0, 64.0, 22.0, 26.0, 3.0, 0xF3E9DC)
+        for i in 0..4u64 {
+            let p = iso(u + 50.0 + i.to_f64() * 13.0, 13.0, 29.0)
+            rect(mut out, p.0 - 0.6, p.1 - 5.0, 1.2, 5.0, 0xE0A93F, 1.0)
+            cut(mut out, p.0, p.1, 1.0, (-3.0, -11.0), (3.0, -11.0), (1.6, -4.6), (-1.6, -4.6), 0xD4213D)
+        }
+        block(mut out, u + 40.0, 0.0, 60.0, 8.0, 50.0, 3.0, 0x7A4630)
+        for i in 0..5u64 {
+            let p = iso(u + 47.0 + i.to_f64() * 11.0, 4.0, 53.0)
+            candle(mut out, p.0, p.1, 6.0 + dice(i) * 4.0, t, i)
+        }
+        return
+    }
+    let door = if th.deco == .Space || th.deco == .Heroes { 0xB9C4D6 } else if th.deco == .Tower { 0x8A5A38 } else if th.deco == .Paper { 0xC9B48A } else { 0x7ED0C2 }
+    if th.deco == .Space {
+        // A tall tank that bubbles, and the ship's bar.
+        let p = iso(u + 20.0, 13.0, 0.0)
+        disc(mut out, p.0, p.1, 15.0, 7.4, 0x3A4254, 1.0)
+        rect(mut out, p.0 - 12.0, p.1 - 58.0, 24.0, 56.0, 0x1F8FB0, 1.0)
+        disc(mut out, p.0, p.1 - 2.0, 12.0, 6.0, 0x1F8FB0, 1.0)
+        rect(mut out, p.0 - 9.0, p.1 - 58.0, 4.0, 56.0, 0xBFF4FF, 0.5)
+        for i in 0..6u64 {
+            let r = (t * 0.35 + dice(i)) % 1.0
+            disc(mut out, p.0 - 5.0 + dice(i + 9u64) * 13.0, p.1 - 4.0 - r * 50.0, 1.6, 1.6, 0xDFFBFF, 0.8)
+        }
+        disc(mut out, p.0, p.1 - 58.0, 14.0, 7.0, 0x98A3B8, 1.0)
+        disc(mut out, p.0, p.1 - 62.0, 14.0, 7.0, 0xC5CEDC, 1.0)
+        glow(mut out, p.0, p.1 - 30.0, 34.0, 50.0, 0x5CE0FF, 0.2)
+    } else {
+        let fridge = if th.deco == .Tower { 0x6B4A30 } else { 0xEEF2F7 }
+        block(mut out, u + 8.0, 3.0, 24.0, 20.0, 0.0, 62.0, fridge)
+        face_v(mut out, u + 8.0, 23.0, 24.0, 38.0, 1.2, 0x8E99AB, 1.0)
+        face_v(mut out, u + 11.0, 23.0, 2.0, 42.0, 10.0, 0x8E99AB, 1.0)
+        face_v(mut out, u + 11.0, 23.0, 2.0, 22.0, 12.0, 0x8E99AB, 1.0)
+        face_v(mut out, u + 18.0, 23.0, 5.0, 48.0, 5.0, 0xFFD166, 1.0)
+        face_v(mut out, u + 24.0, 23.0, 4.0, 44.0, 4.0, 0xFF8FA3, 1.0)
+    }
+    block(mut out, u + 38.0, 0.0, 64.0, 9.0, 54.0, 20.0, door)
+    block(mut out, u + 38.0, 3.0, 64.0, 20.0, 0.0, 26.0, door)
+    for i in 1..3u64 {
+        let a = u + 38.0 + i.to_f64() * 21.3
+        face_v(mut out, a, 9.0, 1.0, 54.0, 20.0, shade(door, 0.5), 1.0)
+        face_v(mut out, a, 23.0, 1.0, 2.0, 22.0, shade(door, 0.5), 1.0)
+    }
+    block(mut out, u + 37.0, 2.0, 66.0, 22.0, 26.0, 3.0, if th.deco == .Space { 0xE8EDF4 } else { 0xE9A35B })
+    block(mut out, u + 46.0, 6.0, 14.0, 11.0, 29.0, 16.0, 0x30323F)
+    face_v(mut out, u + 48.0, 17.0, 10.0, 31.0, 6.0, RED, 1.0)
+    block(mut out, u + 68.0, 12.0, 4.0, 4.0, 29.0, 5.0, WHITE)
+    block(mut out, u + 77.0, 12.0, 4.0, 4.0, 29.0, 5.0, 0xFFD166)
+    let p = iso(u + 70.0, 14.0, 36.0)
+    for k in 0..3u64 {
+        let r = (t * 0.5 + k.to_f64() / 3.0) % 1.0
+        disc(mut out, p.0 + wave(r * 6.0) * 1.6, p.1 - r * 12.0, 1.0 + r * 1.4, 1.0 + r * 1.4, 0xFFFFFF, 0.24 * (1.0 - r))
+    }
+}
+
+/// What stands on the rug: the arcade cabinet, or what the world has instead.
+fn totem(mut out: str, th: Theme, u: f64, v: f64, t: f64) {
+    let p = iso(u, v, 0.0)
+    flat(mut out, u - 11.0, v - 9.0, 26.0, 24.0, 0.0, 0x000000, 0.22)
+    if th.deco == .Castle {
+        // Organ with candles, its keys playing themselves.
+        block(mut out, u - 14.0, v - 12.0, 28.0, 10.0, 0.0, 34.0, 0x5A3324)
+        for i in 0..6u64 { block(mut out, u - 12.0 + i.to_f64() * 4.2, v - 10.0, 3.0, 4.0, 34.0, 12.0 + std.f64.abs(i.to_f64() - 2.5) * 4.0, 0xE0A93F) }
+        block(mut out, u - 14.0, v - 2.0, 28.0, 9.0, 0.0, 17.0, 0x5A3324)
+        for i in 0..8u64 { flat(mut out, u - 12.4 + i.to_f64() * 3.2, v - 0.6, 2.6, 6.0, 17.2, if (t * 5.0).to_u64() % 8u64 == (i * 3u64) % 8u64 { 0xE0263F } else { 0xFBF6F0 }, 1.0) }
+        return
+    }
+    if th.deco == .Space {
+        // Someone's friend, on ice.
+        block(mut out, u - 10.0, v - 5.0, 20.0, 9.0, 0.0, 54.0, 0x3C4354)
+        face_v(mut out, u - 8.0, v + 4.0, 16.0, 3.0, 48.0, 0x5B667C, 1.0)
+        let c = iso(u, v + 4.0, 0.0)
+        disc(mut out, c.0, c.1 - 42.0, 4.4, 5.6, 0x7C889F, 1.0)
+        rounded(mut out, c.0 - 5.0, c.1 - 35.0, 10.0, 24.0, 3.0, 0x748097, 1.0)
+        for s in [-1.0f64, 1.0f64] { limb(mut out, (c.0 + s * 4.0, c.1 - 30.0), (c.0 + s * 5.6, c.1 - 38.0), 2.6, 0x8793AA) }
+        face_u(mut out, u + 10.0, v - 3.0, 5.0, 20.0, 12.0, 0x0E1A2B, 1.0)
+        face_u(mut out, u + 10.0, v - 2.0, 3.0, 24.0, 2.0, if (t * 2.0) % 1.0 < 0.5 { 0xFF6B4A } else { 0x7A2A1A }, 1.0)
+        return
+    }
+    let cab = if th.deco == .Office { 0x7A4FD0 } else { th.sign }
+    glow(mut out, p.0, p.1 - 30.0, 36.0, 44.0, 0xA98BFF, 0.14)
+    block(mut out, u - 9.0, v - 10.0, 18.0, 11.0, 0.0, 50.0, cab)
+    face_v(mut out, u - 7.5, v + 1.0, 15.0, 42.0, 6.5, 0xFFD166, 1.0)
+    face_v(mut out, u - 5.0, v + 1.0, 10.0, 44.0, 2.5, RED, 1.0)
+    face_v(mut out, u - 7.0, v + 1.0, 14.0, 23.0, 17.0, 0x10142E, 1.0)
+    let hop = ((t * 2.0).to_u64() % 4u64).to_f64()
+    for i in 0..3u64 { face_v(mut out, u - 6.0 + i.to_f64() * 3.6 + (if hop < 2.0 { hop } else { 4.0 - hop }) * 0.8, v + 1.0, 2.4, 35.0, 2.4, [0x6FD3A8u32, 0xFF8FA3u32, 0xFFD166u32][i], 1.0) }
+    face_v(mut out, u - 1.0 + wave(t * 1.6) * 4.0, v + 1.0, 3.0, 24.6, 1.8, 0x7CB7FF, 1.0)
+    face_v(mut out, u + 0.2 + wave(t * 1.6) * 4.0, v + 1.0, 0.8, 26.0 + (t * 14.0) % 8.0, 1.6, 0xFFFFFF, 1.0)
+    block(mut out, u - 9.0, v + 1.0, 18.0, 8.0, 0.0, 20.0, cab)
+    flat(mut out, u - 7.5, v + 2.0, 15.0, 6.0, 20.0, 0x30323F, 1.0)
+    block(mut out, u - 5.0, v + 4.0, 2.0, 2.0, 20.0, 5.0, RED)
+    flat(mut out, u + 0.5, v + 3.5, 2.5, 2.5, 20.2, 0xFFD166, 1.0)
+    flat(mut out, u + 4.0, v + 3.5, 2.5, 2.5, 20.2, MINT, 1.0)
+    face_v(mut out, u - 4.0, v + 9.0, 8.0, 5.0, 8.0, 0x30323F, 1.0)
+}
+
+// Pieces of the free areas.
+
+fn ping_pong(mut out: str, u: f64, v: f64, t: f64) {
+    let green = 0x2B9C74
+    flat(mut out, u - 33.0, v - 17.0, 72.0, 40.0, 0.0, 0x000000, 0.22)
+    for i in 0..4u64 { block(mut out, u - 30.0 + (i % 2u64).to_f64() * 56.0, v - 15.0 + (i / 2u64).to_f64() * 26.0, 4.0, 4.0, 0.0, 17.0, 0x30323F) }
+    block(mut out, u - 35.0, v - 19.0, 70.0, 38.0, 17.0, 2.5, WHITE)
+    for i in 0..4u64 { flat(mut out, u - 33.0 + (i % 2u64).to_f64() * 34.0, v - 17.0 + (i / 2u64).to_f64() * 17.5, 32.0, 16.5, 19.5, green, 1.0) }
+    face_u(mut out, u, v - 21.0, 42.0, 19.5, 6.0, 0xC9D2DE, 0.55)
+    flat(mut out, u - 0.5, v - 21.0, 1.5, 42.0, 25.5, WHITE, 1.0)
+    // The ball never stops, although nobody plays.
+    let r = std.f64.abs((t * 0.9) % 2.0 - 1.0)
+    let bu = u - 26.0 + r * 52.0
+    let bv = v - 8.0 + r * 12.0
+    let hop = std.f64.abs(wave(t * 0.9 * 3.14159 * 2.0)) * 13.0
+    let s = iso(bu, bv, 19.6)
+    disc(mut out, s.0, s.1, 1.8, 0.9, 0x000000, 0.35)
+    disc(mut out, s.0, s.1 - 2.0 - hop, 1.9, 1.9, 0xFFFFFF, 1.0)
+    flat(mut out, u - 28.0, v - 7.0, 8.0, 7.0, 20.0, RED, 1.0)
+    flat(mut out, u + 20.0, v + 4.0, 8.0, 7.0, 20.0, 0x24307A, 1.0)
+}
+
+fn beanbag(mut out: str, u: f64, v: f64, ink: u32) {
+    let (x, y) = iso(u, v, 0.0)
+    disc(mut out, x + 1.0, y + 1.0, 17.0, 8.0, 0x000000, 0.25)
+    disc(mut out, x, y - 6.0, 15.0, 9.0, shade(ink, 0.3), 1.0)
+    disc(mut out, x - 1.5, y - 8.0, 13.5, 8.0, shade(ink, 0.12), 1.0)
+    disc(mut out, x - 3.0, y - 15.0, 9.5, 9.0, shade(ink, 0.12), 1.0)
+    disc(mut out, x + 2.0, y - 10.0, 10.0, 5.0, ink, 1.0)
+}
+
+fn beanbags(mut out: str, u: f64, v: f64, th: Theme, t: f64) {
+    let (x, y) = iso(u - 26.0, v - 26.0, 0.0)
+    glow(mut out, x, y + 6.0, 62.0, 32.0, 0xFFD166, 0.2)
+    disc(mut out, x, y, 8.0, 4.0, 0x30323F, 1.0)
+    rect(mut out, x - 1.0, y - 48.0, 2.0, 48.0, 0x30323F, 1.0)
+    glow(mut out, x, y - 46.0, 34.0, 30.0, 0xFFD166, 0.42 + 0.02 * wave(t * 5.0))
+    quad(mut out, (x - 5.0, y - 59.0), (x + 5.0, y - 59.0), (x + 10.0, y - 44.0), (x - 10.0, y - 44.0), 0xFFD98A, 1.0)
+    disc(mut out, x, y - 44.0, 10.0, 3.0, 0xFFF3CF, 1.0)
+    let own = th.deco == .Office
+    beanbag(mut out, u + 14.0, v - 22.0, if own { 0xE8495F } else { tint(th.sofa, 0.1) })
+    beanbag(mut out, u - 22.0, v + 12.0, if own { 0x2BB3A3 } else { th.sofa })
+    beanbag(mut out, u + 20.0, v + 20.0, if own { 0xFFC247 } else { tint(th.sofa, 0.25) })
+}
+
+fn easel(mut out: str, u: f64, v: f64) {
+    let wood = 0xC98645
+    flat(mut out, u - 28.0, v - 22.0, 60.0, 14.0, 0.0, 0x000000, 0.2)
+    block(mut out, u - 24.0, v - 26.0, 3.0, 3.0, 0.0, 16.0, wood)
+    block(mut out, u + 21.0, v - 26.0, 3.0, 3.0, 0.0, 16.0, wood)
+    let f = v - 22.0
+    block(mut out, u - 30.0, f - 3.0, 60.0, 3.0, 15.0, 40.0, 0x8E99AB)
+    face_v(mut out, u - 28.0, f, 56.0, 17.0, 36.0, WHITE, 1.0)
+    face_v(mut out, u - 23.0, f, 12.0, 39.0, 9.0, 0x4C7BE0, 1.0)
+    face_v(mut out, u - 10.0, f, 9.0, 42.5, 2.0, 0x30323F, 1.0)
+    face_v(mut out, u, f, 12.0, 39.0, 9.0, RED, 1.0)
+    for i in 0..4u64 { face_v(mut out, u - 22.0 + i.to_f64() * 6.0, f, 4.0, 21.0, 4.0 + i.to_f64() * 3.0, 0x2BB3A3, 1.0) }
+    for i in 0..3u64 { face_v(mut out, u + 7.0, f, 16.0 - i.to_f64() * 2.0, 31.0 - i.to_f64() * 4.5, 1.8, 0x30323F, 1.0) }
+    for i in 0..3u64 {
+        let (x, y) = iso(u - 20.0 + i.to_f64() * 22.0, v + 14.0 + (i % 2u64).to_f64() * 6.0, 0.0)
+        disc(mut out, x, y, 8.0, 4.0, 0x000000, 0.25)
+        rect(mut out, x - 5.0, y - 11.0, 2.0, 11.0, shade(wood, 0.3), 1.0)
+        rect(mut out, x + 3.0, y - 11.0, 2.0, 11.0, shade(wood, 0.3), 1.0)
+        disc(mut out, x, y - 11.0, 8.0, 4.5, shade(wood, 0.25), 1.0)
+        disc(mut out, x, y - 13.0, 8.0, 4.5, wood, 1.0)
+    }
+}
+
+fn parcels(mut out: str, u: f64, v: f64) {
+    let card = 0xD2A06B
+    flat(mut out, u - 26.0, v - 22.0, 60.0, 52.0, 0.0, 0x000000, 0.22)
+    let list = [(-24.0f64, -22.0f64, 0.0f64, 22.0f64), (2.0f64, -22.0f64, 0.0f64, 22.0f64), (-24.0f64, 4.0f64, 0.0f64, 20.0f64), (4.0f64, 4.0f64, 0.0f64, 18.0f64), (-20.0f64, -20.0f64, 16.0f64, 18.0f64), (4.0f64, -18.0f64, 16.0f64, 16.0f64), (-14.0f64, -14.0f64, 30.0f64, 14.0f64)]
+    for i in 0..7u64 {
+        let b = list[i]
+        let ink = if i % 2u64 == 0u64 { card } else { tint(card, 0.14) }
+        block(mut out, u + b.0, v + b.1, b.3, b.3, b.2, 14.0, ink)
+        flat(mut out, u + b.0 + b.3 * 0.42, v + b.1, 3.0, b.3, b.2 + 14.0, WHITE, 0.8)
+    }
+}
+
+/// An open coffin. Occupied.
+fn coffin(mut out: str, u: f64, v: f64, t: f64) {
+    let wood = 0x7A4630
+    flat(mut out, u - 36.0, v - 14.0, 78.0, 38.0, 0.0, 0x000000, 0.25)
+    block(mut out, u - 36.0, v - 18.0, 72.0, 34.0, 0.0, 14.0, wood)
+    flat(mut out, u - 32.0, v - 14.0, 64.0, 26.0, 14.1, 0x5D2A6E, 1.0)
+    flat(mut out, u - 30.0, v - 12.0, 60.0, 22.0, 14.2, 0x8A4AA0, 1.0)
+    block(mut out, u - 29.0, v - 10.0, 14.0, 18.0, 14.0, 4.0, 0xF3E9DC)
+    let (x, y) = iso(u - 20.0, v - 1.0, 20.0)
+    let breath = wave(t * 1.8) * 0.8
+    head(mut out, x, y - 3.0, Look { shirt: 0x2C2438, hair: 0x1A1522, skin: PALE, style: .Short, costume: .Vampire }, 1.0, false, false, t)
+    block(mut out, u - 13.0, v - 12.0, 43.0, 22.0, 14.0, 4.0 + breath, 0xB01F3A)
+    flat(mut out, u - 13.0, v - 12.0, 5.0, 22.0, 18.2 + breath, 0xF3E9DC, 1.0)
+    // The lid, leaning.
+    let a = iso(u - 34.0, v + 20.0, 0.0)
+    let b = iso(u + 34.0, v + 20.0, 0.0)
+    quad(mut out, (a.0, a.1 - 9.0), (b.0, b.1 - 9.0), (b.0 - 8.0, b.1 + 1.0), (a.0 - 8.0, a.1 + 1.0), shade(wood, 0.3), 1.0)
+    let c = iso(u, v + 20.0, 0.0)
+    rect(mut out, c.0 - 6.0, c.1 - 7.0, 3.0, 8.0, 0xE0A93F, 1.0)
+    rect(mut out, c.0 - 8.4, c.1 - 5.0, 7.8, 2.4, 0xE0A93F, 1.0)
+}
+
+fn cauldron(mut out: str, u: f64, v: f64, t: f64) {
+    let (x, y) = iso(u, v, 0.0)
+    let green = 0x5FE07A
+    glow(mut out, x, y - 10.0, 62.0, 40.0, green, 0.2)
+    disc(mut out, x, y + 2.0, 27.0, 13.0, 0x000000, 0.3)
+    for i in 0..4u64 { limb(mut out, (x - 16.0 + i.to_f64() * 10.0, y + 4.0), (x - 12.0 + i.to_f64() * 8.0, y - 3.0), 5.0, 0x6B4230) }
+    for i in 0..5u64 {
+        let h = 7.0 + std.f64.abs(wave(t * 8.0 + i.to_f64() * 1.7)) * 5.0
+        let fx = x - 14.0 + i.to_f64() * 7.0
+        cut(mut out, fx, y, 1.0, (-3.0, 0.0), (0.0, 0.0 - h), (3.0, 0.0), (0.0, 2.0), 0xFF9A3D)
+    }
+    disc(mut out, x, y - 18.0, 24.0, 18.0, 0x2A2733, 1.0)
+    disc(mut out, x - 9.0, y - 18.0, 5.0, 10.0, 0x474254, 1.0)
+    disc(mut out, x, y - 31.0, 23.0, 9.6, 0x3E3A4A, 1.0)
+    disc(mut out, x, y - 31.0, 19.6, 7.6, 0x2E9C52, 1.0)
+    disc(mut out, x, y - 30.4, 17.0, 6.0, green, 1.0)
+    for i in 0..5u64 {
+        let r = (t * 0.7 + dice(i)) % 1.0
+        let bx = x - 12.0 + dice(i + 20u64) * 24.0
+        disc(mut out, bx, y - 31.0 - r * 26.0, 3.4 * (1.0 - r * 0.6), 3.4 * (1.0 - r * 0.6), tint(green, 0.35), 0.85 * (1.0 - r))
+    }
+    limb(mut out, (x + 6.0, y - 32.0), (x + 17.0 + wave(t * 2.0) * 3.0, y - 54.0), 2.6, 0xA9713F)
+}
+
+/// The donors' armchair, with its bag and its stand.
+fn dripper(mut out: str, u: f64, v: f64, t: f64) {
+    let red = 0xC81F3C
+    flat(mut out, u - 26.0, v - 14.0, 58.0, 34.0, 0.0, 0x000000, 0.24)
+    block(mut out, u - 6.0, v - 12.0, 30.0, 26.0, 0.0, 12.0, shade(red, 0.2))
+    block(mut out, u - 6.0, v - 10.0, 30.0, 22.0, 12.0, 5.0, red)
+    block(mut out, u - 18.0, v - 12.0, 12.0, 26.0, 0.0, 34.0, red)
+    block(mut out, u - 4.0, v + 12.0, 24.0, 5.0, 0.0, 22.0, tint(red, 0.1))
+    block(mut out, u - 16.0, v - 6.0, 8.0, 14.0, 34.0, 4.0, 0xF3E9DC)
+    let (x, y) = iso(u + 6.0, v - 24.0, 0.0)
+    disc(mut out, x, y, 7.0, 3.4, 0x4A3A55, 1.0)
+    rect(mut out, x - 0.9, y - 62.0, 1.8, 62.0, 0xC9D2DE, 1.0)
+    rect(mut out, x - 0.9, y - 62.0, 10.0, 1.8, 0xC9D2DE, 1.0)
+    rounded(mut out, x + 3.0, y - 60.0, 11.0, 15.0, 2.0, 0xD4213D, 1.0)
+    rect(mut out, x + 5.4, y - 56.0, 6.2, 6.0, 0xF3E9DC, 1.0)
+    let e = iso(u + 6.0, v + 14.0, 24.0)
+    stroke(mut out, "M${n(x + 8.5)} ${n(y - 45.0)}C${n(x + 10.0)} ${n(y - 20.0)} ${n(e.0 + 16.0)} ${n(e.1 - 10.0)} ${n(e.0)} ${n(e.1)}", 0xE0263F, 1.4, 1.0)
+    let r = (t * 0.9) % 1.0
+    disc(mut out, x + 8.5, y - 45.0 + r * 14.0, 1.4, 2.0, 0xFF5A70, 1.0 - r)
+}
+
+/// A small fighter on its pad, engines idling.
+fn fighter(mut out: str, u: f64, v: f64, t: f64) {
+    let (x, y) = iso(u, v, 0.0)
+    disc(mut out, x, y, 50.0, 25.0, 0x1A1F30, 1.0)
+    out.push("<ellipse cx=\"${n(x)}\" cy=\"${n(y)}\" rx=\"44\" ry=\"22\" fill=\"none\" stroke=\"#FFC83D\" stroke-width=\"2\"/>")
+    for i in 0..8u64 {
+        let a = i.to_f64() * 0.7854
+        let on = (t * 6.0).to_u64() % 8u64 == i
+        disc(mut out, x + std.f64.cos(a) * 44.0, y + wave(a) * 22.0, 2.2, 1.6, if on { 0xFFF3CF } else { 0xF07A3C }, 1.0)
+    }
+    let z = 12.0 + wave(t * 1.7) * 1.6
+    let c = y - z
+    disc(mut out, x, y + 1.0, 26.0, 11.0, 0x000000, 0.35)
+    glow(mut out, x - 26.0, c + 9.0, 16.0, 11.0, 0x7FE8FF, 0.7)
+    // Swept wings, a long nose pointing down-right.
+    quad(mut out, (x - 14.0, c - 4.0), (x + 12.0, c + 4.0), (x + 4.0, c - 28.0), (x - 6.0, c - 28.0), 0xAEB9C8, 1.0)
+    quad(mut out, (x - 20.0, c + 6.0), (x + 10.0, c + 8.0), (x - 16.0, c + 26.0), (x - 26.0, c + 22.0), 0xC5CEDC, 1.0)
+    quad(mut out, (x - 6.0, c - 28.0), (x + 4.0, c - 28.0), (x + 5.6, c - 22.0), (x - 7.6, c - 22.0), 0xF07A3C, 1.0)
+    quad(mut out, (x - 26.0, c + 22.0), (x - 16.0, c + 26.0), (x - 11.0, c + 22.0), (x - 24.4, c + 17.6), 0xF07A3C, 1.0)
+    quad(mut out, (x - 26.0, c - 1.0), (x - 16.0, c - 9.0), (x + 42.0, c + 17.0), (x - 14.0, c + 12.0), 0xE8EDF4, 1.0)
+    quad(mut out, (x - 26.0, c - 1.0), (x + 42.0, c + 17.0), (x - 14.0, c + 12.0), (x - 26.0, c + 7.0), 0xB9C4D6, 1.0)
+    quad(mut out, (x - 4.0, c - 4.0), (x + 4.0, c - 8.0), (x + 18.0, c + 4.0), (x + 6.0, c + 4.0), 0x2A7FA6, 1.0)
+    quad(mut out, (x - 2.0, c - 4.0), (x + 3.4, c - 6.6), (x + 9.0, c - 2.0), (x + 3.0, c - 1.0), 0x9FEBFF, 1.0)
+    rect(mut out, x - 29.0, c - 1.0, 5.0, 8.0, 0x4B5266, 1.0)
+}
+
+/// Round bar table with drinks nobody should drink.
+fn cantina(mut out: str, u: f64, v: f64, t: f64) {
+    let (x, y) = iso(u, v, 0.0)
+    disc(mut out, x, y + 2.0, 40.0, 20.0, 0x000000, 0.25)
+    for i in 0..5u64 {
+        let a = i.to_f64() * 1.2566 + 0.3
+        let sx = x + std.f64.cos(a) * 42.0
+        let sy = y + wave(a) * 21.0
+        rect(mut out, sx - 1.4, sy - 10.0, 2.8, 10.0, 0x5A6478, 1.0)
+        disc(mut out, sx, sy - 10.0, 7.4, 3.8, 0xB5483A, 1.0)
+        disc(mut out, sx, sy - 11.6, 7.4, 3.8, 0xD9614F, 1.0)
+    }
+    rect(mut out, x - 5.0, y - 18.0, 10.0, 19.0, 0x3A4254, 1.0)
+    disc(mut out, x, y - 17.0, 28.0, 14.0, 0x4B5266, 1.0)
+    disc(mut out, x, y - 20.0, 28.0, 14.0, 0x7C879E, 1.0)
+    disc(mut out, x, y - 20.0, 23.0, 11.0, 0x2A3348, 1.0)
+    // A hologram plays chess against itself.
+    let hum = 0.8 + 0.12 * wave(t * 21.0)
+    glow(mut out, x, y - 34.0, 28.0, 26.0, 0x59DFFF, 0.42 * hum)
+    cut(mut out, x, y - 20.0, 1.0, (-7.0, 0.0), (7.0, 0.0), (15.0, -26.0), (-15.0, -26.0), 0x1F5F7E)
+    let s = wave(t * 1.5)
+    disc(mut out, x, y - 36.0, 9.0, 9.0, 0x59DFFF, 0.75 * hum)
+    out.push("<ellipse cx=\"${n(x)}\" cy=\"${n(y - 36.0)}\" rx=\"${n(9.0 * std.f64.abs(s))}\" ry=\"9\" fill=\"none\" stroke=\"#E6FCFF\" stroke-width=\"1\"/>")
+    out.push("<ellipse cx=\"${n(x)}\" cy=\"${n(y - 36.0)}\" rx=\"15\" ry=\"4\" fill=\"none\" stroke=\"#FFC83D\" stroke-width=\"1.4\"/>")
+    for i in 0..3u64 {
+        let p = [(-17.0f64, -18.0f64), (16.0f64, -21.0f64), (6.0f64, -12.0f64)][i]
+        rect(mut out, x + p.0 - 2.4, y + p.1 - 8.0, 4.8, 8.0, [0x59D98Eu32, 0xFF6B4Au32, 0xB79CFFu32][i], 1.0)
+        rect(mut out, x + p.0 - 2.4, y + p.1 - 8.0, 1.4, 8.0, 0xFFFFFF, 0.5)
+    }
+}
+
+fn crates(mut out: str, u: f64, v: f64, t: f64) {
+    flat(mut out, u - 30.0, v - 22.0, 66.0, 50.0, 0.0, 0x000000, 0.22)
+    let list = [(-28.0f64, -24.0f64, 26.0f64, 24.0f64, 0x5A6478u32), (4.0f64, -22.0f64, 28.0f64, 18.0f64, 0x7C879Eu32), (-22.0f64, 8.0f64, 20.0f64, 14.0f64, 0xB5723Au32)]
+    for i in 0..3u64 {
+        let b = list[i]
+        block(mut out, u + b.0, v + b.1, b.2, 20.0, 0.0, b.3, b.4)
+        face_v(mut out, u + b.0 + 3.0, v + b.1 + 20.0, b.2 - 6.0, 4.0, b.3 - 8.0, shade(b.4, 0.4), 1.0)
+        let on = (t * 1.5 + i.to_f64() * 0.3) % 1.0 < 0.5
+        face_v(mut out, u + b.0 + 5.0, v + b.1 + 20.0, 4.0, b.3 - 8.0, 2.4, if on { 0x59D98E } else { 0x2B6B48 }, 1.0)
+    }
+    block(mut out, u - 24.0, v - 20.0, 18.0, 13.0, 24.0, 12.0, 0xF07A3C)
+    let (x, y) = iso(u + 20.0, v + 18.0, 0.0)
+    disc(mut out, x, y, 9.0, 4.6, 0x30323F, 1.0)
+    rect(mut out, x - 9.0, y - 18.0, 18.0, 18.0, 0xE4572E, 1.0)
+    rect(mut out, x + 3.0, y - 18.0, 6.0, 18.0, 0xB8402A, 1.0)
+    rect(mut out, x - 9.0, y - 12.0, 18.0, 3.0, 0xFFC83D, 1.0)
+    disc(mut out, x, y - 18.0, 9.0, 4.6, 0xF9826C, 1.0)
+}
+
+fn campfire(mut out: str, u: f64, v: f64, t: f64) {
+    let (x, y) = iso(u, v, 0.0)
+    glow(mut out, x, y - 6.0, 70.0, 40.0, 0xFF7A3D, 0.4)
+    for i in 0..9u64 {
+        let a = i.to_f64() * 0.698
+        disc(mut out, x + std.f64.cos(a) * 20.0, y + wave(a) * 10.0, 5.0, 3.6, if i % 2u64 == 0u64 { 0x6E6A78 } else { 0x8A8594 }, 1.0)
+    }
+    for i in 0..3u64 {
+        let h = [26.0f64, 18.0f64, 11.0f64][i] * (1.0 + 0.12 * wave(t * 9.0 + i.to_f64()))
+        let w = [11.0f64, 7.4f64, 4.0f64][i]
+        shape(mut out, "M${n(x - w)} ${n(y)}Q${n(x - w)} ${n(y - h * 0.5)} ${n(x + wave(t * 7.0) * 2.0)} ${n(y - h)}Q${n(x + w)} ${n(y - h * 0.5)} ${n(x + w)} ${n(y)}Z", [0xE4572Eu32, 0xFF9A3Du32, 0xFFF0B8u32][i], 1.0)
+    }
+    block(mut out, u + 20.0, v - 14.0, 10.0, 34.0, 0.0, 7.0, 0x7A4F30)
+    block(mut out, u - 14.0, v + 24.0, 32.0, 9.0, 0.0, 6.0, 0x5C7A45)
+}
+
+/// A green hill with a round door.
+fn hill(mut out: str, u: f64, v: f64) {
+    let (x, y) = iso(u, v, 0.0)
+    disc(mut out, x, y + 4.0, 48.0, 22.0, 0x000000, 0.2)
+    shape(mut out, "M${n(x - 46.0)} ${n(y + 4.0)}Q${n(x - 40.0)} ${n(y - 38.0)} ${n(x)} ${n(y - 40.0)}Q${n(x + 42.0)} ${n(y - 36.0)} ${n(x + 46.0)} ${n(y + 4.0)}Q${n(x)} ${n(y + 30.0)} ${n(x - 46.0)} ${n(y + 4.0)}Z", 0x4E8A3A, 1.0)
+    disc(mut out, x - 8.0, y - 20.0, 26.0, 16.0, 0x65A84C, 1.0)
+    disc(mut out, x - 6.0, y + 2.0, 13.0, 13.0, 0xE9C08A, 1.0)
+    disc(mut out, x - 6.0, y + 2.0, 10.6, 10.6, 0x2F7A3C, 1.0)
+    disc(mut out, x - 2.0, y + 2.0, 1.4, 1.4, 0xFFD166, 1.0)
+    disc(mut out, x + 20.0, y - 4.0, 6.0, 6.0, 0xE9C08A, 1.0)
+    disc(mut out, x + 20.0, y - 4.0, 4.4, 4.4, 0xFFE9A8, 1.0)
+}

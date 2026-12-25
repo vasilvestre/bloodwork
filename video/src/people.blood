@@ -1,0 +1,450 @@
+/// The employees: at a desk, asleep on it, on their feet, and in costume.
+namespace film
+
+@derive(Copy, Eq)
+enum Hair { Short, Long, Bun, Beanie, Cap }
+
+@derive(Copy, Eq)
+enum Costume { Plain, Vampire, Bat, Werewolf, Witch, Ghost, Mummy, Trooper, Monk, Elder, Droid, Pilot, Furry, Wizard, Horns, Visor, Hero }
+
+@derive(Copy, Eq)
+enum Act { Type, Nap, Stand, Wave, Walk }
+
+@derive(Copy)
+struct Look { shirt: u32, hair: u32, skin: u32, style: Hair, hat: u32 = 0xFFD166, glasses: bool = false, phones: bool = false, costume: Costume = .Plain }
+
+const EYE: u32 = 0x20222D
+const PALE: u32 = 0xE9E3F2
+
+/// Rectangle at `dx` from `x`, mirrored when `m` is negative.
+fn side(mut out: str, x: f64, m: f64, dx: f64, y: f64, w: f64, h: f64, ink: u32) {
+    rect(mut out, if m > 0.0 { x + dx } else { x - dx - w }, y, w, h, ink, 1.0)
+}
+
+/// Four points given from (`x`, `y`), mirrored when `m` is negative.
+fn cut(mut out: str, x: f64, y: f64, m: f64, a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64), ink: u32) {
+    quad(mut out, (x + a.0 * m, y + a.1), (x + b.0 * m, y + b.1), (x + c.0 * m, y + c.1), (x + d.0 * m, y + d.1), ink, 1.0)
+}
+
+fn limb(mut out: str, a: (f64, f64), b: (f64, f64), w: f64, ink: u32) {
+    stroke(mut out, "M${n(a.0)} ${n(a.1)}L${n(b.0)} ${n(b.1)}", ink, w, 1.0)
+}
+
+fn skin_of(look: Look) -> u32 {
+    match look.costume {
+        .Vampire => PALE,
+        .Werewolf => 0xA87A5A,
+        .Ghost => 0xF2F0FA,
+        .Mummy => 0xE8DCC0,
+        .Elder => 0x7DBB6A,
+        .Furry => 0xB86F3C,
+        .Droid => 0xD3DBE6,
+        .Trooper => 0xF2F5F9,
+        _ => look.skin,
+    }
+}
+
+/// Eyes at both sides of `x`; from behind only the far one shows, in profile.
+fn eyes(mut out: str, x: f64, y: f64, m: f64, back: bool, awake: bool, t: f64, ink: u32) {
+    // A blink now and then.
+    let shut = !awake || (t * 1.0 + x * 0.013) % 3.1 < 0.12
+    let h = if shut { 0.9 } else { 2.4 }
+    let dy = if shut { 1.0 } else { -0.2 }
+    if back { side(mut out, x, m, 3.7, y + dy, 1.5, h, ink); return }
+    side(mut out, x, m, -1.8, y + dy, if shut { 2.6 } else { 1.7 }, h, ink)
+    side(mut out, x, m, 2.9, y + dy, if shut { 2.6 } else { 1.7 }, h, ink)
+}
+
+/// Head centred on `x`, `y`, looking to the side `m`; `back` shows the nape and a cheek.
+fn head(mut out: str, x: f64, y: f64, look: Look, m: f64, back: bool, awake: bool, t: f64) {
+    let hair = look.hair
+    let skin = skin_of(look)
+    if look.costume == .Plain || look.costume == .Pilot || look.costume == .Wizard || look.costume == .Horns || look.costume == .Visor || look.costume == .Hero {
+        if look.style == .Long && !back { rect(mut out, x - 6.8, y - 3.0, 13.6, 11.5, shade(hair, 0.25), 1.0) }
+        if look.style == .Bun { disc(mut out, x - m * 3.0, y - 8.6, 3.7, 3.5, shade(hair, 0.12), 1.0) }
+        disc(mut out, x, y, 6.0, 6.4, skin, 1.0)
+        if back {
+            disc(mut out, x - m * 1.7, y - 1.2, 5.5, 6.2, hair, 1.0)
+            side(mut out, x, m, -1.0, y - 6.8, 5.0, 3.4, hair)
+            if look.style == .Long { side(mut out, x, m, -7.2, y - 1.0, 9.0, 11.0, hair) }
+            side(mut out, x, m, 1.2, y - 0.4, 1.8, 2.8, shade(skin, 0.12))
+            cut(mut out, x, y, m, (-4.8, -5.4), (-1.2, -6.8), (-1.6, -5.4), (-4.6, -4.0), tint(hair, 0.22))
+        } else {
+            disc(mut out, x, y - 3.4, 6.4, 3.9, hair, 1.0)
+            side(mut out, x, m, -6.4, y - 3.4, 3.0, 5.2, hair)
+            cut(mut out, x, y, m, (-3.6, -6.4), (1.6, -6.8), (1.0, -5.4), (-3.6, -5.0), tint(hair, 0.22))
+            // Cheek and mouth.
+            side(mut out, x, m, 1.0, y + 3.4, if awake { 2.6 } else { 1.6 }, 0.8, shade(skin, 0.42))
+        }
+        eyes(mut out, x, y, m, back, awake, t, EYE)
+        if look.glasses {
+            if back {
+                side(mut out, x, m, 2.8, y - 1.2, 3.4, 0.8, EYE)
+                side(mut out, x, m, 2.8, y + 2.4, 3.4, 0.8, EYE)
+            } else {
+                for i in 0..2u64 {
+                    let dx = -2.8 + i.to_f64() * 4.7
+                    side(mut out, x, m, dx, y - 1.2, 3.8, 0.8, EYE)
+                    side(mut out, x, m, dx, y + 2.4, 3.8, 0.8, EYE)
+                    side(mut out, x, m, dx, y - 1.2, 0.8, 4.4, EYE)
+                    side(mut out, x, m, dx + 3.0, y - 1.2, 0.8, 4.4, EYE)
+                }
+            }
+        }
+        if look.style == .Beanie || look.style == .Cap {
+            disc(mut out, x, y - 4.2, 6.8, 5.2, look.hat, 1.0)
+            if look.style == .Beanie {
+                rect(mut out, x - 6.8, y - 4.4, 13.6, 2.8, shade(look.hat, 0.3), 1.0)
+                disc(mut out, x, y - 9.8, 2.3, 2.3, WHITE, 1.0)
+            } else {
+                side(mut out, x, m, -0.8, y - 8.4, 5.0, 4.6, WHITE)
+                side(mut out, x, m, -3.0, y - 4.0, 13.0, 2.4, shade(look.hat, 0.35))
+            }
+        }
+        if look.phones {
+            stroke(mut out, "M${n(x - m * 5.2)} ${n(y - 3.0)}Q${n(x - m * 3.0)} ${n(y - 9.0)} ${n(x + m * 3.4)} ${n(y - 7.2)}", WHITE, 1.8, 1.0)
+            disc(mut out, x - m * 4.4, y + 0.4, 2.6, 3.2, WHITE, 1.0)
+            disc(mut out, x - m * 4.4, y + 0.4, 1.3, 1.8, RED, 1.0)
+        }
+    }
+    match look.costume {
+        .Vampire => {
+            let black = 0x1F1A28
+            disc(mut out, x, y, 6.0, 6.4, skin, 1.0)
+            if back {
+                disc(mut out, x - m * 1.9, y - 1.4, 5.2, 6.2, black, 1.0)
+                side(mut out, x, m, -1.0, y - 6.8, 5.4, 3.6, black)
+                cut(mut out, x, y, m, (0.6, -0.6), (-1.6, -3.4), (0.4, 2.8), (1.6, 2.6), shade(skin, 0.12))
+            } else {
+                disc(mut out, x, y - 3.6, 6.5, 3.8, black, 1.0)
+                cut(mut out, x, y, m, (-1.6, -1.8), (3.2, -1.8), (0.8, 0.6), (0.8, 0.6), black)
+                side(mut out, x, m, -1.4, y + 3.4, 5.2, 0.8, 0x7A1830)
+                cut(mut out, x, y, m, (-0.9, 3.8), (0.5, 3.8), (-0.2, 6.0), (-0.2, 6.0), 0xFFFFFF)
+                cut(mut out, x, y, m, (2.0, 3.8), (3.4, 3.8), (2.7, 6.0), (2.7, 6.0), 0xFFFFFF)
+            }
+            if back { cut(mut out, x, y, m, (3.0, 3.6), (4.4, 3.6), (3.8, 5.8), (3.8, 5.8), 0xFFFFFF) }
+            eyes(mut out, x, y, m, back, awake, t, if awake { 0xB01F3A } else { EYE })
+            cut(mut out, x, y, m, (-4.0, -5.6), (1.0, -6.6), (1.0, -5.6), (-3.8, -4.6), tint(black, 0.35))
+        },
+        .Bat => {
+            let fur = 0x3A2547
+            for s in [1.0f64, -1.0f64] {
+                cut(mut out, x, y, s, (0.8, -4.6), (5.8, -13.0), (6.8, -2.0), (3.0, -1.6), fur)
+                cut(mut out, x, y, s, (3.0, -5.0), (5.4, -10.4), (5.8, -3.6), (5.0, -3.4), 0xD98AA8)
+            }
+            disc(mut out, x, y, 6.8, 7.0, fur, 1.0)
+            disc(mut out, x + m * (if back { 3.6 } else { 0.8 }), y + 1.2, if back { 2.8 } else { 4.8 }, 4.4, look.skin, 1.0)
+            eyes(mut out, x, y + 0.6, m, back, awake, t, EYE)
+        },
+        .Werewolf => {
+            let fur = 0x8A6248
+            for s in [1.0f64, -1.0f64] {
+                cut(mut out, x, y, s, (1.2, -4.8), (5.8, -11.4), (6.8, -2.0), (3.0, -1.6), fur)
+                cut(mut out, x, y, s, (3.2, -5.0), (5.4, -9.0), (5.8, -3.6), (5.0, -3.4), 0xE2A98C)
+            }
+            disc(mut out, x, y, 6.8, 7.0, fur, 1.0)
+            cut(mut out, x, y, m, (-6.6, 1.0), (-1.0, 3.0), (-3.0, 9.0), (-6.0, 6.0), shade(fur, 0.12))
+            if back {
+                disc(mut out, x + m * 5.4, y + 2.4, 3.2, 2.4, 0xE2C2A0, 1.0)
+                disc(mut out, x + m * 8.0, y + 1.4, 1.2, 1.0, EYE, 1.0)
+            } else {
+                disc(mut out, x + m * 1.4, y + 3.2, 4.0, 2.8, 0xE2C2A0, 1.0)
+                disc(mut out, x + m * 1.8, y + 1.8, 1.5, 1.1, EYE, 1.0)
+            }
+            eyes(mut out, x, y - 0.6, m, back, awake, t, if awake { 0xFFD166 } else { EYE })
+        },
+        .Witch => {
+            disc(mut out, x, y, 6.0, 6.4, look.skin, 1.0)
+            if back { disc(mut out, x - m * 1.7, y - 0.4, 5.6, 6.6, 0xC8553D, 1.0); side(mut out, x, m, -7.0, y, 8.0, 10.0, 0xC8553D) } else { side(mut out, x, m, -6.6, y - 3.0, 3.4, 11.0, 0xC8553D) }
+            eyes(mut out, x, y + 0.6, m, back, awake, t, EYE)
+            disc(mut out, x, y - 3.6, 11.0, 3.0, 0x4B2B6E, 1.0)
+            cut(mut out, x, y, m, (-6.6, -4.4), (-3.6, -13.0), (-8.0, -19.0), (6.4, -4.4), 0x5D378A)
+            cut(mut out, x, y, m, (-6.6, -4.4), (-6.0, -6.8), (4.8, -6.8), (6.4, -4.4), 0xF2B64B)
+        },
+        .Ghost => {
+            disc(mut out, x, y - 0.6, 7.4, 8.0, skin, 1.0)
+            rect(mut out, x - 7.4, y - 0.6, 14.8, 8.4, skin, 1.0)
+            for s in [-1.0f64, 1.0f64] { disc(mut out, x + m * (if back { 3.6 } else { 1.0 }) + s * 2.4, y, 1.3, if awake { 2.0 } else { 0.5 }, 0x34406B, 1.0) }
+            disc(mut out, x + m * (if back { 3.8 } else { 1.0 }), y + 4.0, 1.1, 1.5, 0x34406B, 1.0)
+        },
+        .Mummy => {
+            disc(mut out, x, y, 6.4, 6.8, skin, 1.0)
+            for i in 0..5u64 { cut(mut out, x, y - 5.0 + i.to_f64() * 2.6, 1.0, (-5.6, 0.4), (5.6, -0.8), (5.6, -0.1), (-5.6, 1.1), 0xB9A67E) }
+            side(mut out, x, m, if back { 1.6 } else { -4.0 }, y - 1.2, if back { 4.4 } else { 9.4 }, 3.4, 0x3B3145)
+            eyes(mut out, x, y - 0.4, m, back, awake, t, 0xFFE27A)
+        },
+        .Trooper => {
+            disc(mut out, x, y - 1.0, 7.8, 8.4, skin, 1.0)
+            rect(mut out, x - 7.2, y + 2.5, 14.4, 5.0, shade(skin, 0.12), 1.0)
+            side(mut out, x, m, -2.4, y - 10.2, 3.6, 7.0, 0xF07A3C)
+            if back {
+                cut(mut out, x, y, m, (2.0, -3.0), (7.6, -2.0), (7.2, 2.2), (3.0, 1.4), EYE)
+                side(mut out, x, m, -5.6, y + 0.6, 6.0, 1.4, 0x8E99AB)
+                if awake { side(mut out, x, m, 4.4, y - 1.4, 2.4, 1.2, 0x5CC8FF) }
+            } else {
+                cut(mut out, x, y, m, (-5.8, -3.6), (7.4, -2.6), (7.0, 2.2), (-4.6, 1.8), EYE)
+                if awake { side(mut out, x, m, 1.2, y - 1.8, 4.0, 1.3, 0x5CC8FF) } else { side(mut out, x, m, -2.0, y - 0.2, 6.0, 0.9, 0x3E5A78) }
+                for i in 0..3u64 { side(mut out, x, m, -2.0 + i.to_f64() * 2.6, y + 4.2, 1.4, 2.4, 0x8E99AB) }
+            }
+        },
+        .Monk => {
+            let cloth = 0x9A6B40
+            cut(mut out, x, y, m, (-3.0, -9.0), (-11.0, -7.0), (-7.0, 2.0), (-3.0, 2.0), shade(cloth, 0.2))
+            disc(mut out, x, y - 0.5, 8.2, 8.8, cloth, 1.0)
+            if back {
+                disc(mut out, x + m * 4.0, y + 0.6, 3.0, 5.0, shade(cloth, 0.6), 1.0)
+                disc(mut out, x + m * 4.6, y + 1.0, 2.2, 3.8, look.skin, 1.0)
+            } else {
+                disc(mut out, x + m * 0.8, y + 0.6, 6.0, 6.2, shade(cloth, 0.6), 1.0)
+                disc(mut out, x + m * 1.0, y + 1.4, 5.0, 5.2, look.skin, 1.0)
+            }
+            eyes(mut out, x + m * 0.6, y + 0.8, m, back, awake, t, EYE)
+            side(mut out, x, m, -7.0, y + 6.0, 14.0, 3.0, shade(cloth, 0.28))
+        },
+        .Elder => {
+            cut(mut out, x, y, 1.0, (-3.0, -4.0), (-14.0, -8.0), (-11.0, -1.0), (-6.0, 2.0), skin)
+            cut(mut out, x, y, 1.0, (3.0, -4.0), (14.0, -8.0), (11.0, -1.0), (6.0, 2.0), shade(skin, 0.18))
+            disc(mut out, x, y - 1.0, 7.4, 7.4, skin, 1.0)
+            if !back {
+                for dx in [-2.4f64, 2.8f64] { disc(mut out, x + m * dx, y - 0.4, 2.0, if awake { 2.0 } else { 0.5 }, if awake { INK } else { EYE }, 1.0) }
+                side(mut out, x, m, -0.6, y + 3.8, 3.0, 0.8, shade(skin, 0.5))
+            }
+            if awake || back { eyes(mut out, x, y - 0.6, m, back, awake, t, EYE) }
+            cut(mut out, x, y, m, (-3.0, -7.6), (-1.0, -11.0), (1.6, -11.0), (2.0, -7.6), WHITE)
+        },
+        .Droid => {
+            rect(mut out, x - 5.0, y + 3.0, 10.0, 6.0, 0x5A6478, 1.0)
+            side(mut out, x, m, -4.0, y - 15.0, 1.4, 8.0, 0x8E99AB)
+            disc(mut out, x - m * 3.3, y - 15.0, 2.0, 2.0, if !awake { 0x5A6478 } else if (t * 2.0) % 1.0 < 0.5 { 0xFF6B4A } else { 0xFFC83D }, 1.0)
+            disc(mut out, x, y - 1.0, 8.0, 8.2, skin, 1.0)
+            rect(mut out, x - 7.8, y - 1.0, 15.6, 2.4, look.shirt, 1.0)
+            let ex = x + m * (if back { 5.0 } else { 2.6 })
+            disc(mut out, ex, y - 1.6, if back { 2.8 } else { 3.8 }, 3.8, EYE, 1.0)
+            disc(mut out, ex + m * 0.2, y - 1.8, if back { 1.4 } else { 2.0 }, if awake { 2.0 } else { 0.5 }, 0xFF8A3D, 1.0)
+        },
+        .Pilot => {
+            for s in [-1.0f64, 1.0f64] {
+                disc(mut out, x + s * 6.6, y - 5.4, 4.4, 4.4, shade(hair, 0.2), 1.0)
+                disc(mut out, x + s * 6.6 - 0.8, y - 6.2, 2.6, 2.6, tint(hair, 0.18), 1.0)
+            }
+            rect(mut out, x - 6.2, y - 3.6, if back { 9.0 } else { 12.4 }, 1.8, 0xF07A3C, 1.0)
+        },
+        .Furry => {
+            cut(mut out, x, y, 1.0, (-7.5, -13.0), (-2.0, -8.0), (-6.5, -3.0), (-7.0, -4.0), shade(skin, 0.25))
+            cut(mut out, x, y, 1.0, (7.5, -13.0), (2.0, -8.0), (6.5, -3.0), (7.0, -4.0), shade(skin, 0.35))
+            disc(mut out, x, y - 1.0, 8.2, 9.2, skin, 1.0)
+            cut(mut out, x, y, 1.0, (-8.0, 1.0), (0.0, 1.0), (-2.0, 11.0), (-6.5, 9.0), shade(skin, 0.12))
+            cut(mut out, x, y, 1.0, (0.0, 1.0), (8.0, 1.0), (6.0, 9.0), (1.5, 11.0), shade(skin, 0.24))
+            side(mut out, x, m, -3.0, y - 10.0, 2.0, 5.0, tint(skin, 0.3))
+            if back { side(mut out, x, m, 2.6, y - 2.6, 5.0, 6.0, 0xE8C08E) } else { side(mut out, x, m, -3.4, y - 2.6, 9.6, 7.0, 0xE8C08E) }
+            eyes(mut out, x, y - 1.0, m, back, awake, t, EYE)
+        },
+        .Wizard => {
+            disc(mut out, x, y - 3.4, 11.0, 2.8, shade(look.hat, 0.2), 1.0)
+            cut(mut out, x, y, m, (-6.6, -4.0), (-2.0, -14.0), (-6.0, -19.0), (6.2, -4.0), look.hat)
+            if !back { cut(mut out, x, y, m, (-3.4, 3.0), (5.0, 3.0), (1.6, 14.0), (0.4, 14.0), 0xD6DAE6) }
+        },
+        .Horns => {
+            disc(mut out, x, y - 3.6, 6.8, 5.0, 0x8E99AB, 1.0)
+            rect(mut out, x - 6.8, y - 4.2, 13.6, 2.0, 0xC9973F, 1.0)
+            for s in [-1.0f64, 1.0f64] { cut(mut out, x, y, s, (5.0, -6.0), (11.0, -12.0), (9.0, -4.0), (6.0, -3.0), 0xF3E9DC) }
+        },
+        .Visor => { side(mut out, x, m, if back { 1.0 } else { -4.6 }, y - 1.4, if back { 5.4 } else { 11.0 }, 3.0, 0xE8495F) },
+        .Hero => {
+            disc(mut out, x, y - 3.8, 6.6, 4.8, look.hat, 1.0)
+            for s in [-1.0f64, 1.0f64] { cut(mut out, x, y, s, (5.0, -4.0), (11.0, -13.0), (10.0, -5.0), (6.0, -1.0), WHITE) }
+        },
+        _ => {},
+    }
+}
+
+fn costumed_shirt(look: Look) -> u32 {
+    match look.costume {
+        .Vampire => 0x2C2438,
+        .Trooper => 0xE3E8EF,
+        .Monk => 0x9A6B40,
+        .Elder => 0xD9C7A0,
+        .Furry => 0xB86F3C,
+        .Ghost => 0xF2F0FA,
+        .Mummy => 0xDCCDA8,
+        _ => look.shirt,
+    }
+}
+
+/// Badge of the agent's colour, for those whose costume hides their shirt.
+fn cape(mut out: str, x: f64, y: f64, look: Look, m: f64, back: bool) {
+    if look.costume == .Vampire {
+        let red = 0xD4213D
+        if back {
+            cut(mut out, x, y, m, (-6.6, 1.0), (5.0, 0.0), (7.4, 17.0), (-8.0, 17.0), 0x3A2547)
+            cut(mut out, x, y, m, (-9.0, -7.0), (-1.0, 0.0), (-1.0, 4.0), (-6.4, 3.0), red)
+            cut(mut out, x, y, m, (8.4, -6.0), (4.0, 3.0), (-1.0, 4.0), (1.0, 0.0), shade(red, 0.2))
+        } else {
+            cut(mut out, x, y, 1.0, (-2.4, 0.0), (2.4, 0.0), (1.6, 9.0), (-1.6, 9.0), 0xFBF6F0)
+            cut(mut out, x, y, 1.0, (-10.0, -8.0), (-1.0, 0.0), (-1.0, 4.0), (-6.0, 3.0), red)
+            cut(mut out, x, y, 1.0, (10.0, -8.0), (6.0, 3.0), (1.0, 4.0), (1.0, 0.0), red)
+        }
+    }
+    if look.costume == .Hero { cut(mut out, x, y, m, (-5.0, 0.0), (5.0, 0.0), (6.0, 17.0), (-9.0, 17.0), 0xD4213D) }
+    if look.costume == .Trooper && !back { rect(mut out, x - 3.0, y + 4.0, 6.0, 4.0, 0x3A4254, 1.0) }
+}
+
+fn chair(mut out: str, u: f64, v: f64, over: bool) {
+    let p = iso(u, v, 0.0)
+    if over { block(mut out, u - 6.0, v + 5.0, 12.0, 2.5, 11.0, 12.0, 0x3B3E50); return }
+    disc(mut out, p.0, p.1, 10.0, 5.0, 0x000000, 0.28)
+    rect(mut out, p.0 - 1.0, p.1 - 9.0, 2.0, 9.0, 0x8E99AB, 1.0)
+    block(mut out, u - 6.0, v - 6.0, 12.0, 12.0, 8.0, 3.0, 0x3B3E50)
+}
+
+/// Someone in their chair, from behind: both hands on the keyboard, or the head on the desk.
+fn sitter(mut out: str, u: f64, v: f64, look: Look, act: Act, t: f64) {
+    let p = iso(u, v, 0.0)
+    let (x, y) = p
+    let shirt = costumed_shirt(look)
+    let skin = skin_of(look)
+    chair(mut out, u, v, false)
+    if act == .Nap {
+        let breath = wave(t * 2.1 + u) * 0.6
+        cut(mut out, x, y, 1.0, (-5.5, -20.0), (5.0, -27.0 - breath), (8.0, -11.0), (-6.0, -10.0), shirt)
+        cut(mut out, x, y, 1.0, (4.0, -27.0 - breath), (11.0, -24.0), (8.0, -10.0), (2.0, -9.0), shade(shirt, 0.2))
+        limb(mut out, (x + 3.0, y - 21.0), (x + 15.0, y - 23.0), 4.4, shade(shirt, 0.08))
+        limb(mut out, (x + 15.0, y - 23.0), (x + 19.0, y - 23.5), 3.4, skin)
+        head(mut out, x + 9.0, y - 28.0 - breath, look, 1.0, false, false, t)
+        limb(mut out, (x + 1.0, y - 19.0), (x + 9.0, y - 20.5), 4.2, shirt)
+        chair(mut out, u, v, true)
+        return
+    }
+    let beat = t * 17.0 + u * 0.7 + v
+    let left = clamp01(wave(beat)) * 2.4
+    let right = clamp01(wave(beat + 2.2)) * 2.4
+    let bob = wave(t * 3.0 + u) * 0.35
+    limb(mut out, (x - 2.0, y - 24.0), (x + 9.0, y - 29.0 - left), 3.2, skin)
+    cut(mut out, x, y, 1.0, (-6.4, -26.0 + bob), (-3.0, -29.0 + bob), (5.6, -27.6 + bob), (7.0, -10.0), shirt)
+    cut(mut out, x, y, 1.0, (-6.4, -26.0 + bob), (7.0, -10.5), (1.0, -8.0), (-6.4, -11.0), shirt)
+    cut(mut out, x, y, 1.0, (2.0, -28.4 + bob), (6.4, -26.4 + bob), (7.4, -11.0), (2.4, -8.6), shade(shirt, 0.2))
+    limb(mut out, (x + 5.0, y - 23.4), (x + 10.0, y - 23.4), 3.8, shade(shirt, 0.1))
+    limb(mut out, (x + 10.0, y - 23.4), (x + 17.0, y - 25.0 - right), 3.2, skin)
+    cape(mut out, x, y - 27.0 + bob, look, 1.0, true)
+    head(mut out, x + 0.6, y - 34.0 + bob, look, 1.0, true, true, t)
+    chair(mut out, u, v, true)
+}
+
+/// Someone on their feet at screen point `x`, `y`.
+fn stander(mut out: str, x: f64, y: f64, look: Look, m: f64, back: bool, act: Act, t: f64) {
+    let walking = act == .Walk
+    let swing = if walking { wave(t * 11.0) * 4.6 } else { 0.0 }
+    let hop = if walking { std.f64.abs(wave(t * 11.0)) * 1.4 } else { wave(t * 2.4 + x * 0.05) * 0.35 }
+    let shirt = costumed_shirt(look)
+    let skin = skin_of(look)
+    let pants = if look.costume == .Trooper { 0xE3E8EF } else if look.costume == .Furry { skin } else if look.costume == .Vampire { 0x2C2438 } else { 0x34406B }
+    let step = swing * m
+    let rise = swing * (if back { -0.5 } else { 0.5 })
+    disc(mut out, x, y, 9.0, 4.4, 0x000000, 0.3)
+    if look.costume == .Vampire && !back { cut(mut out, x, y - 27.0, m, (-6.0, 0.0), (6.0, 0.0), (10.0 - swing * 0.4, 23.0), (-10.0 - swing * 0.4, 23.0), 0x8E1A32) }
+    limb(mut out, (x + m * 2.5, y - 13.0), (x + m * 2.5 - step, y - 2.6 - rise), 4.0, shade(pants, 0.3))
+    side(mut out, x - step, m, 0.6, y - 3.0 - rise, 5.2, 2.6, shade(WHITE, 0.15))
+    limb(mut out, (x - m * 2.5, y - 13.0), (x - m * 2.5 + step, y - 2.0 + rise), 4.0, pants)
+    side(mut out, x + step, m, -4.4, y - 2.2 + rise, 5.6, 2.6, WHITE)
+    let top = y - 26.5 - hop
+    let robe = look.costume == .Monk || look.costume == .Elder || look.costume == .Ghost
+    let far = shade(shirt, 0.3)
+    if act == .Wave {
+        let a = wave(t * 9.0) * 4.0
+        limb(mut out, (x + m * 6.0, top + 2.4), (x + m * (10.0 + a * 0.4), top - 6.0), 3.4, far)
+        limb(mut out, (x + m * (10.0 + a * 0.4), top - 6.0), (x + m * (10.5 + a), top - 13.0), 3.2, skin)
+        disc(mut out, x + m * (10.5 + a), top - 14.0, 2.2, 2.2, skin, 1.0)
+    } else {
+        limb(mut out, (x + m * 6.2, top + 2.0), (x + m * 6.8 + step, top + 12.6), 3.2, far)
+        disc(mut out, x + m * 6.8 + step, top + 14.0, 1.7, 1.7, skin, 1.0)
+    }
+    if robe { cut(mut out, x, top, 1.0, (-5.4, 0.0), (5.4, 0.0), (7.4, 23.0), (-7.4, 23.0), shirt); cut(mut out, x, top, m, (1.6, 0.0), (5.4, 0.0), (7.4, 23.0), (2.4, 23.0), shade(shirt, 0.18)) } else {
+        rounded(mut out, x - 5.4, top, 10.8, 15.8, 1.6, shirt, 1.0)
+        side(mut out, x, m, 2.2, top + 0.6, 3.2, 14.6, shade(shirt, 0.18))
+        if look.style == .Cap { rect(mut out, x - 5.4, top + 6.0, 10.8, 3.2, WHITE, 1.0) }
+    }
+    cape(mut out, x, top, look, m, back)
+    limb(mut out, (x - m * 6.2, top + 2.0), (x - m * 6.8 - step, top + 12.6), 3.2, shade(shirt, 0.08))
+    disc(mut out, x - m * 6.8 - step, top + 14.0, 1.7, 1.7, skin, 1.0)
+    head(mut out, x, top - 6.0, look, m, back, true, t)
+    if look.style == .Cap && act == .Stand && !back {
+        // You, with the clipboard.
+        side(mut out, x, m, 3.0, top + 2.6, 8.4, 10.4, 0x8A5A34)
+        side(mut out, x, m, 4.0, top + 4.2, 6.4, 7.8, 0xFFFFFF)
+        for i in 0..3u64 { side(mut out, x, m, 5.0, top + 5.4 + i.to_f64() * 2.2, 4.2, 0.9, 0x8E99AB) }
+    }
+}
+
+/// The white bubble of someone who needs you.
+fn alert(mut out: str, x: f64, y: f64, t: f64, k: f64) {
+    if k <= 0.0 { return }
+    place(mut out, x, y - std.f64.abs(wave(t * 4.0)) * 2.6, k)
+    glow(mut out, 0.0, -8.0, 20.0, 20.0, 0xFFFFFF, 0.25)
+    cut(mut out, 0.0, 0.0, 1.0, (-5.0, -5.0), (1.0, -1.5), (-6.0, 3.4), (-6.0, 3.4), 0xFFFFFF)
+    disc(mut out, 0.0, -8.0, 7.6, 7.6, 0xFFFFFF, 1.0)
+    rect(mut out, -1.4, -13.0, 2.8, 5.8, RED, 1.0)
+    rect(mut out, -1.4, -5.8, 2.8, 2.6, RED, 1.0)
+    close(mut out)
+}
+
+/// Three z that rise and fade.
+fn snore(mut out: str, x: f64, y: f64, t: f64) {
+    for i in 0..3u64 {
+        let u = (t * 0.42 + i.to_f64() / 3.0) % 1.0
+        let k = 0.7 + u * 0.9
+        let zx = x + u * 13.0 + wave(u * 7.0) * 2.0
+        let zy = y - u * 24.0
+        let op = clamp01(u * 5.0) * clamp01((1.0 - u) * 2.5)
+        shape(mut out, "M${n(zx)} ${n(zy)}h${n(5.0 * k)}v${n(1.3 * k)}l-${n(3.2 * k)} ${n(3.2 * k)}h${n(3.2 * k)}v${n(1.3 * k)}h-${n(5.0 * k)}v-${n(1.3 * k)}l${n(3.2 * k)} -${n(3.2 * k)}h-${n(3.2 * k)}Z", 0xFFFFFF, op * 0.95)
+    }
+}
+
+/// The Count, glass in hand.
+fn count_boss(mut out: str, x: f64, y: f64, t: f64) {
+    let red = 0xD4213D
+    let sway = wave(t * 1.6) * 1.0
+    disc(mut out, x, y, 12.0, 5.4, 0x000000, 0.32)
+    cut(mut out, x, y, 1.0, (-6.5, -28.0), (6.5, -28.0), (13.0 + sway, -2.0), (-13.0 + sway, -2.0), 0x3A2547)
+    cut(mut out, x, y, 1.0, (-5.5, -27.0), (5.5, -27.0), (11.0 + sway, -3.4), (-11.0 + sway, -3.4), shade(red, 0.2))
+    stander(mut out, x, y, Look { shirt: 0x2C2438, hair: 0x1A1522, skin: PALE, style: .Short, costume: .Vampire }, 1.0, false, .Stand, t)
+    let gx = x + 13.0
+    let gy = y - 18.0 - clamp01(wave(t * 1.3)) * 4.0
+    limb(mut out, (x + 6.0, y - 24.0), (gx - 1.0, gy - 1.0), 3.2, 0x2C2438)
+    disc(mut out, gx - 1.0, gy - 1.0, 1.8, 1.8, PALE, 1.0)
+    rect(mut out, gx - 0.6, gy - 4.0, 1.2, 4.0, 0xE0A93F, 1.0)
+    cut(mut out, gx, gy, 1.0, (-3.0, -9.0), (3.0, -9.0), (1.6, -3.6), (-1.6, -3.6), red)
+}
+
+/// The Overlord: a cape, a slit of red light and a blade that hums.
+fn overlord(mut out: str, x: f64, y: f64, t: f64) {
+    let sway = wave(t * 1.4) * 1.2
+    let fire = 0xFF5A2A
+    disc(mut out, x, y, 13.0, 6.0, 0x000000, 0.34)
+    cut(mut out, x, y, 1.0, (-8.0, -31.0), (8.0, -31.0), (13.0 + sway, -1.6), (-13.0 + sway, -1.6), 0x14151E)
+    cut(mut out, x, y, 1.0, (-6.4, -28.0), (6.4, -28.0), (11.0 + sway, -2.8), (-11.0 + sway, -2.8), 0x8E2228)
+    rect(mut out, x - 5.4, y - 14.0, 4.6, 13.0, 0x1C1F2B, 1.0)
+    rect(mut out, x + 0.8, y - 14.0, 4.6, 13.0, 0x151822, 1.0)
+    cut(mut out, x, y, 1.0, (-7.0, -30.0), (7.0, -30.0), (5.4, -13.0), (-5.4, -13.0), 0x232736)
+    cut(mut out, x, y, 1.0, (-5.6, -28.0), (-0.7, -26.0), (-0.7, -21.0), (-4.8, -23.0), 0x4B5266)
+    cut(mut out, x, y, 1.0, (0.7, -26.0), (5.6, -28.0), (4.8, -23.0), (0.7, -21.0), 0x3C4254)
+    rect(mut out, x - 5.4, y - 16.6, 10.8, 2.4, 0x98A3B8, 1.0)
+    rect(mut out, x - 1.6, y - 17.0, 3.2, 3.2, fire, 1.0)
+    limb(mut out, (x - 8.0, y - 28.0), (x - 9.4, y - 15.0), 4.2, 0x1C1F2B)
+    let hx = x + 11.0
+    let hy = y - 19.0
+    limb(mut out, (x + 7.4, y - 28.0), (hx, hy), 4.0, 0x232736)
+    let bx = x + 17.0 + wave(t * 1.9) * 1.6
+    limb(mut out, (hx, hy - 3.0), (bx, y - 50.0), 9.0, 0x3A1A1A)
+    limb(mut out, (hx, hy - 3.0), (bx, y - 50.0), 5.0 + wave(t * 40.0) * 0.4, fire)
+    limb(mut out, (hx, hy - 3.0), (bx, y - 50.0), 1.8, 0xFFF3DC)
+    limb(mut out, (hx - 0.6, hy + 3.0), (hx + 0.4, hy - 3.0), 3.0, 0x98A3B8)
+    for s in [-1.0f64, 1.0f64] { cut(mut out, x, y, s, (5.0, -31.0), (13.0, -30.0), (10.0, -24.6), (5.0, -26.0), 0x4B5266) }
+    let top = y - 35.0
+    for s in [-1.0f64, 1.0f64] { cut(mut out, x, top, s, (5.0, -5.0), (12.0, -14.0), (10.0, -4.0), (6.5, 0.0), 0x98A3B8) }
+    disc(mut out, x, top - 2.5, 8.0, 8.4, 0x2C3142, 1.0)
+    cut(mut out, x, top, 1.0, (-7.8, -3.0), (7.8, -3.0), (11.4, 5.0), (-11.4, 5.0), 0x2C3142)
+    cut(mut out, x, top, 1.0, (-6.4, -2.6), (6.4, -2.6), (4.4, 7.0), (-4.4, 7.0), 0x10121A)
+    rect(mut out, x - 5.4, top - 0.6, 10.8, 2.6, 0xFF4A2A, 1.0)
+    rect(mut out, x - 1.4 + wave(t * 2.0) * 3.4, top - 0.6, 2.8, 2.6, 0xFFD0A0, 1.0)
+    side(mut out, x, 1.0, -4.8, top - 8.6, 3.6, 2.2, 0x7C879E)
+}
