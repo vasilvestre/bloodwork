@@ -1,0 +1,163 @@
+--- render.js
++++ render.js
+@@ -2,6 +2,7 @@
+   STRIDE, QUAD, QUAD_KIND, RUN, CLIP, BINDING, FACE, ROLE,
+   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
+ } from './abi.js'
++import { drawTris2d, hasTris2d, maxTriBand2d } from './tri2d.js'
+ 
+ const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+ 
+@@ -553,8 +554,8 @@
+         // canvas (drawImage) before that band's text runs, then the WebGPU canvas is cleared so it
+         // does not double-show behind #labels. This leaves surface.children and the 2-context limit
+         // unchanged; WebGPU<->2D compositing occurs in sRGB matching the 2D text canvas.
+-        const compositeBands = (canvas, view, inkCtx, layerBase, firstArr, countsArr, totalCount, maxQuadBand, runsInfo, runBuckets) => {
+-          const top = Math.max(maxQuadBand, runsInfo.maxBand)
++        const compositeBands = (canvas, view, inkCtx, layerBase, firstArr, countsArr, totalCount, maxQuadBand, runsInfo, runBuckets, wantOverlay) => {
++          const top = Math.max(maxQuadBand, runsInfo.maxBand, maxTriBand2d(frame, wantOverlay))
+           let pendingFirst = -1
+           let pendingCount = 0
+           const submitBand = (first, count) => {
+@@ -583,27 +584,24 @@
+           }
+           for (let b = 0; b <= top; b++) {
+             const qn = countsArr ? countsArr[b] : (b === 0 ? totalCount : 0)
+-            if (hasRunBand(runsInfo, b)) {
+-              if (qn > 0) appendBand(firstArr ? firstArr[b] : layerBase, qn)
+-              flush()
+-              paintRunBand(inkCtx, runBuckets?.[b], scale)
+-            } else if (qn > 0) {
+-              appendBand(firstArr ? firstArr[b] : layerBase, qn)
+-            }
++            if (qn > 0) appendBand(firstArr ? firstArr[b] : layerBase, qn)
++            flush()
++            drawTris2d(inkCtx, frame, w, h, scale, wantOverlay ? 'overlay' : 'base', false, b)
++            if (hasRunBand(runsInfo, b)) paintRunBand(inkCtx, runBuckets?.[b], scale)
+           }
+           flush()
+         }
+-        const compositeLayer = (canvas, view, inkCtx, layerBase, firstArr, counts, totalCount, maxQuadBand, runsInfo, runBuckets) => {
++        const compositeLayer = (canvas, view, inkCtx, layerBase, firstArr, counts, totalCount, maxQuadBand, runsInfo, runBuckets, wantOverlay) => {
+           inkCtx.setTransform(scale, 0, 0, scale, 0, 0)
+           inkCtx.clearRect(0, 0, w, h)
+-          compositeBands(canvas, view, inkCtx, layerBase, firstArr, counts, totalCount, maxQuadBand, runsInfo, runBuckets)
++          compositeBands(canvas, view, inkCtx, layerBase, firstArr, counts, totalCount, maxQuadBand, runsInfo, runBuckets, wantOverlay)
+           passApi.submitPass(view, 0, 0)
+         }
+         const baseRuns = baseInk ? scanRuns(frame.runs, false) : null
+-        const baseInterleave = needsInterleave(part.baseCount, part.baseMaxBand, baseRuns)
++        const baseInterleave = needsInterleave(part.baseCount, part.baseMaxBand, baseRuns) || (!!baseInk && hasTris2d(frame, false))
+         if (overlayGpu) {
+           const ovRuns = overlayInk ? scanRuns(frame.runs, true) : null
+-          const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns)
++          const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns) || (!!overlayInk && hasTris2d(frame, true))
+           const doBase = showShapes && showLabels && baseInterleave
+           const doOv = showShapes && showLabels && ovInterleave
+           if (!doBase && !doOv) {
+@@ -623,7 +621,7 @@
+             const baseView = gpu.getCurrentTexture().createView({ format: target })
+             if (doBase) {
+               const baseRunBuckets = bucketRunsByBand(frame.runs, false, baseRuns)
+-              compositeLayer(back, baseView, baseInk, 0, baseFirst, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets)
++              compositeLayer(back, baseView, baseInk, 0, baseFirst, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets, false)
+             } else {
+               passApi.submitPass(baseView, 0, part.baseCount)
+               if (baseInk) labels(baseInk, frame.runs, w, h, scale, 'base', true)
+@@ -631,7 +629,7 @@
+             if (doOv) {
+               const ovView = overlayGpu.getCurrentTexture().createView({ format: target })
+               const ovRunBuckets = bucketRunsByBand(frame.runs, true, ovRuns)
+-              compositeLayer(overlay, ovView, overlayInk, part.baseCount, ovFirst, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets)
++              compositeLayer(overlay, ovView, overlayInk, part.baseCount, ovFirst, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets, true)
+               overlayDirty = false
+             } else {
+               const hasOv = part.overlayCount > 0
+@@ -647,15 +645,15 @@
+         }
+         const baseView = gpu.getCurrentTexture().createView({ format: target })
+         const ovRuns = baseInk ? scanRuns(frame.runs, true) : null
+-        const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns)
++        const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns) || (!!overlayInk && hasTris2d(frame, true))
+         const crossLayer = crossesLayer(baseRuns, part.overlayCount)
+         if (showShapes && showLabels && baseInk && (baseInterleave || ovInterleave || crossLayer)) {
+           const baseRunBuckets = bucketRunsByBand(frame.runs, false, baseRuns)
+           const ovRunBuckets = bucketRunsByBand(frame.runs, true, ovRuns)
+           baseInk.setTransform(scale, 0, 0, scale, 0, 0)
+           baseInk.clearRect(0, 0, w, h)
+-          compositeBands(back, baseView, baseInk, 0, baseFirst, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets)
+-          compositeBands(back, baseView, baseInk, part.baseCount, ovFirst, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets)
++          compositeBands(back, baseView, baseInk, 0, baseFirst, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets, false)
++          compositeBands(back, baseView, baseInk, part.baseCount, ovFirst, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets, true)
+           passApi.submitPass(baseView, 0, 0)
+         } else {
+           passApi.submitPass(baseView, 0, part.baseCount + part.overlayCount)
+@@ -705,8 +703,8 @@
+       if (!quadBuckets && data) quadBuckets = buildQuadBuckets(data, count, fbClipCount, field, pointerFocus, part)
+       return quadBuckets
+     }
+-    const composite2dLayer = (inkCtx, layerBase, firstArr, qCounts, totalQ, maxQ, runsInfo, runBuckets) => {
+-      const top = Math.max(maxQ, runsInfo.maxBand)
++    const composite2dLayer = (inkCtx, layerBase, firstArr, qCounts, totalQ, maxQ, runsInfo, runBuckets, wantOverlay) => {
++      const top = Math.max(maxQ, runsInfo.maxBand, maxTriBand2d(frame, wantOverlay))
+       const drawOne = data ? createQuadPainter(inkCtx, frame, data, fbClipCount, field, pointerFocus, scale) : null
+       const order = quadBuckets?.order
+       for (let b = 0; b <= top; b++) {
+@@ -718,14 +716,15 @@
+             drawOne(p, data.getUint32(p + QUAD.flags, true))
+           }
+         }
++        drawTris2d(inkCtx, frame, w, h, scale, wantOverlay ? 'overlay' : 'base', false, b)
+         if (hasRunBand(runsInfo, b)) paintRunBand(inkCtx, runBuckets?.[b], scale)
+       }
+     }
+     if (ovCtx) {
+       const baseRuns = baseInk ? scanRuns(frame.runs, false) : null
+       const ovRuns = overlayInk ? scanRuns(frame.runs, true) : null
+-      const baseInterleave = needsInterleave(part.baseCount, part.baseMaxBand, baseRuns)
+-      const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns)
++      const baseInterleave = needsInterleave(part.baseCount, part.baseMaxBand, baseRuns) || (!!baseInk && hasTris2d(frame, false))
++      const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns) || (!!overlayInk && hasTris2d(frame, true))
+       if (showShapes && showLabels && baseInterleave) {
+         if (baseDirty) {
+           ctx.setTransform(scale, 0, 0, scale, 0, 0)
+@@ -736,7 +735,7 @@
+         baseInk.clearRect(0, 0, w, h)
+         const qb = ensureQuadBuckets()
+         const baseRunBuckets = bucketRunsByBand(frame.runs, false, baseRuns)
+-        composite2dLayer(baseInk, 0, qb?.baseFirst ?? null, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets)
++        composite2dLayer(baseInk, 0, qb?.baseFirst ?? null, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets, false)
+       } else {
+         drawQuads2d(ctx, frame, w, h, scale, 'base', true)
+         baseDirty = part.baseCount > 0
+@@ -752,7 +751,7 @@
+         overlayInk.clearRect(0, 0, w, h)
+         const qb = ensureQuadBuckets()
+         const ovRunBuckets = bucketRunsByBand(frame.runs, true, ovRuns)
+-        composite2dLayer(overlayInk, part.baseCount, qb?.ovFirst ?? null, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets)
++        composite2dLayer(overlayInk, part.baseCount, qb?.ovFirst ?? null, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets, true)
+       } else {
+         const hasOv = part.overlayCount > 0
+         if (hasOv || overlayDirty) {
+@@ -765,8 +764,8 @@
+     }
+     const baseRuns = baseInk ? scanRuns(frame.runs, false) : null
+     const ovRuns = baseInk ? scanRuns(frame.runs, true) : null
+-    const baseInterleave = needsInterleave(part.baseCount, part.baseMaxBand, baseRuns)
+-    const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns)
++    const baseInterleave = needsInterleave(part.baseCount, part.baseMaxBand, baseRuns) || (!!baseInk && hasTris2d(frame, false))
++    const ovInterleave = needsInterleave(part.overlayCount, part.ovMaxBand, ovRuns) || (!!overlayInk && hasTris2d(frame, true))
+     const crossLayer = crossesLayer(baseRuns, part.overlayCount)
+     if (!baseInk) {
+       drawQuads2d(ctx, frame, w, h, scale, 'all', true)
+@@ -784,8 +783,8 @@
+       const qb = ensureQuadBuckets()
+       const baseRunBuckets = bucketRunsByBand(frame.runs, false, baseRuns)
+       const ovRunBuckets = bucketRunsByBand(frame.runs, true, ovRuns)
+-      composite2dLayer(baseInk, 0, qb?.baseFirst ?? null, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets)
+-      composite2dLayer(baseInk, part.baseCount, qb?.ovFirst ?? null, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets)
++      composite2dLayer(baseInk, 0, qb?.baseFirst ?? null, part.baseCounts, part.baseCount, part.baseMaxBand, baseRuns, baseRunBuckets, false)
++      composite2dLayer(baseInk, part.baseCount, qb?.ovFirst ?? null, part.ovCounts, part.overlayCount, part.ovMaxBand, ovRuns, ovRunBuckets, true)
+     } else {
+       drawQuads2d(ctx, frame, w, h, scale, 'all', true)
+       baseDirty = (part.baseCount + part.overlayCount) > 0

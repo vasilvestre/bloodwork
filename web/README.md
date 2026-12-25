@@ -1,0 +1,62 @@
+# Work OS web demo
+
+A static browser demo of Work OS: the real office drawing code (`app.draw_ui` and the rest of
+`src/`) runs as WebAssembly behind Blood's reusable `ui.web` browser host, fed by fixture data
+instead of your disk and real agents.
+
+## Serve it locally
+
+```sh
+python3 -m http.server -d web/dist 8000
+```
+
+Then open <http://localhost:8000>. The folder `web/dist` is self-contained: upload it to any
+static host (GitHub Pages, Netlify, S3, …). Nothing is deployed by this repository.
+
+## Rebuild it
+
+```sh
+web/build.sh
+```
+
+`web/build.sh` builds the package as a `wasm32-unknown-unknown` cdylib (`web/dist/surface.wasm`),
+then copies `ui.web`'s browser host JS, the `ui` WebGPU shader (`ui.wgsl`) and `web/index.html`
+into `web/dist`. It also copies `web/tri2d.js` and applies `web/render.patch` to the copied
+`render.js`: stock `ui.web` 0.0.22 never reads `frame.tris`, so `web/tri2d.js` adds a Canvas 2D
+painter for the `TriInst` mesh and the patch places it, band by band, between each band's quads
+and text runs (the same order the engine uses). The patch is applied to `web/dist/render.js`
+only, never to `.blood/pkgs`; the build fails if it no longer applies. It needs Blood 0.0.22
+(`~/.blood/bin`) and the fetched `ui.web` package (`blood pkg fetch` if `.blood/pkgs` is empty).
+`web/dist` is ignored by git; the script recreates it from scratch.
+
+## What is fake
+
+- Projects, offices, agents, sessions (busy/waiting/idle, says/thinks, a pending permission
+  request) and the discussion logs come from `demo_state()` / `demo_talk_for()` in
+  `src/demo.blood`.
+- A reply typed in the discussion stays in the browser and adds one canned agent bubble.
+  Allow once / reject clear the fixture request and show a demo status.
+- No discovery, workers, `$HOME` files, editor launch, music or updater run. Settings and the
+  world picker are local to the page and reset on reload.
+
+## Rendering
+
+- The triangle painter draws the real office, map, furniture and agents from `frame.tris` in
+  both host backends: the Canvas 2D fallback and the WebGPU host path (which composites its
+  quads onto the same 2D canvas as text runs, so the same band-ordered painter runs there too).
+- `web/tri2d.js` decodes each 64-byte `TriInst` (positions, f16x4 premultiplied linear inks,
+  clip slot, overlay bit and draw band), converts the linear inks to sRGB, caches repeated
+  flat colours and batches consecutive same-colour fills. Per-triangle gradients are flattened
+  to the average of the three vertex inks; clip slots are supported (rounded clips included).
+- The host logs the triangle count and 2D draw time when it changes, via
+  `console.log('[work-os web] ...')`; `globalThis.__workOsTriStats` keeps the latest frame's
+  numbers.
+
+## How it is wired
+
+- `src/demo.blood` adds `open_surface`/`step_surface`/`edit_surface`/`close_surface` and the
+  `read_surface_*` exports that `pkg/ui/web/js/window.js` expects, over a `ui.web.Surface<Msg>`.
+- `draw_ui` from `src/view.blood` is called unchanged; `demo_on` routes messages through the
+  app's own `apply`/`update` for navigation, offices, worlds, settings and the discussion.
+- The desktop entry `app.main` and its runtime are untouched; the package manifest only gains
+  the `ui.web` dependency and the FFI export symbol list.
