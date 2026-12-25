@@ -164,6 +164,7 @@ test "worlds every page draws without a project or an office" {
             tap(mut w, mut s, .Down)
             tap(mut w, mut s, .Char { ch: '1' })
             tap(mut w, mut s, .Enter)
+            assert s.projects.is_empty() && s.office.is_empty()
         }
     }
 }

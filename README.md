@@ -10,6 +10,16 @@ Each folder of repositories is its own office, with its own walls, sign and door
 
 ![The plan: every office at once](docs/campus.png)
 
+## Worlds
+
+Same agents, same work, other costumes. `w` opens the picker: Dark Tower, Mutant School, Hero Tower, Paper Company, Blood Castle, Space Opera, and the Multiverse, where every office is a different one and the doors are portals.
+
+![The world picker](docs/worlds.png)
+
+`m` turns on a very quiet 8-bit loop that follows the world you are in. It is off by default. The scores are typed into [src/music.blood](src/music.blood): public-domain themes by Grieg, Bach, Holst and Wagner, and a few originals. It plays through `pw-play`, `paplay` or `aplay`, whichever is there.
+
+The worlds are affectionate parodies, drawn from scratch and not affiliated with anyone.
+
 Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.22, which is pre-alpha itself.
 
 ## Run
@@ -42,6 +52,7 @@ A project keeps its desk while something happens there: a git commit or checkout
 | `Tab` | next agent |
 | `Enter` | open the project in `$EDITOR` (or `code`), or send the reply you typed |
 | `y` / `n` | allow once / reject an opencode permission |
+| `w` / `m` | worlds / music |
 | `t` / `r` / `q` | theme / refresh / quit |
 
 `y` only works for file reads and external folders shown in full. Shell commands and edits must be allowed in the agent's own terminal, because opencode may not report all of what they do.

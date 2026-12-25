@@ -81,6 +81,8 @@ pub struct State {
     pub cursor: u64 = 0
     /// You just changed office and still stand at the door.
     pub entering: bool = false
+    /// Someone walking out after being fired, or in after being hired.
+    pub leaving: Option<Leaving> = Option.None
     pub decisions: Vec<Decision> = []
     pub idle_days: i64 = 7
     pub now: i64 = 0
@@ -267,7 +269,7 @@ fn app_shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window(ui.app.MAIN, "Work OS", w, h)
     sh.every("poll", std.time.millis(POLL_MS), .Poll)
     let waits = s.tick < s.enter_tick || s.tick < s.fire_tick
-    if !s.crew.is_empty() || !s.sessions.is_empty() || s.entering || waits { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
+    if !s.crew.is_empty() || !s.sessions.is_empty() || s.entering || s.leaving is .Some(_) || waits { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
 }
 
 fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Shared<Mutex<Board>>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
@@ -380,6 +382,9 @@ fn update(mut s: State, move msg: Msg) {
         .Tick => {
             s.tick = s.tick + 1u64
             s.entering = false
+            if s.leaving is .Some(l) {
+                if s.tick >= l.since + WALK_TICKS { s.leaving = .None }
+            }
         }
         .Poll => {}
         .Quit => {}

@@ -802,14 +802,86 @@ fn rings_kitchen(mut p: Pen) -> bool {
     true
 }
 
-fn rings_door(mut _p: Pen) -> bool {
-    false
+/// Oak door in a stone arch whose runes glow.
+fn rings_door(mut p: Pen) -> bool {
+    let stone = if p.dark { hex(0x6D6A7Au32) } else { hex(0x77737Fu32) }
+    let oak = hex(0x7E4E2Cu32)
+    let iron = hex(0x23202Bu32)
+    let glow = if p.tick % 6u64 < 3u64 { hex(0xFFA544u32) } else { hex(0xFFB765u32) }
+    p.block(0.0, 97.0, 5.0, 26.0, 0.0, 2.5, shade(stone, 0.1))
+    rings_on_u(mut p, [(97.0, 0.0), (97.0, 50.0), (101.0, 62.0), (110.0, 70.0), (119.0, 62.0), (123.0, 50.0), (123.0, 0.0)], stone)
+    rings_on_u(mut p, [(101.0, 2.5), (101.0, 49.0), (104.0, 57.5), (110.0, 63.0), (116.0, 57.5), (119.0, 49.0), (119.0, 2.5)], iron)
+    rings_on_u(mut p, [(102.0, 2.5), (102.0, 48.6), (104.8, 56.4), (110.0, 61.2), (115.2, 56.4), (118.0, 48.6), (118.0, 2.5)], oak)
+    for i in 0..3u64 { p.face_u(0.0, 105.6 + i.to_f32() * 4.0, 0.9, 2.5, 53.0, shade(oak, 0.4)) }
+    p.face_u(0.0, 102.0, 13.0, 14.0, 3.0, iron)
+    p.face_u(0.0, 102.0, 13.0, 41.0, 3.0, iron)
+    // Barred peephole with firelight behind.
+    p.face_u(0.0, 107.0, 6.0, 47.0, 7.0, iron)
+    p.face_u(0.0, 107.8, 1.8, 47.8, 5.4, glow)
+    p.face_u(0.0, 110.4, 1.8, 47.8, 5.4, glow)
+    p.block(0.0, 103.0, 2.0, 2.4, 28.0, 4.0, hex(0xE0AE4Au32))
+    // Runes on the jambs and the keystone.
+    for i in 0..3u64 {
+        let z = 24.0 + i.to_f32() * 11.0
+        p.face_u(0.0, 98.4, 1.1, z, 5.0, glow)
+        p.face_u(0.0, 120.4, 1.1, z + 1.0, 5.0, glow)
+        p.face_u(0.0, 98.4, 2.0, z + 3.0, 1.1, glow)
+        p.face_u(0.0, 119.6, 2.0, z + 1.0, 1.1, glow)
+    }
+    rings_on_u(mut p, [(107.8, 66.0), (110.0, 68.6), (112.2, 66.0), (110.0, 63.8)], glow)
+    true
 }
 
-fn rings_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Grumpy old sapling in a mossy stone pot.
+fn rings_plant(mut p: Pen, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let stone = hex(0x8B8896u32)
+    let bark = hex(0x80583Au32)
+    let leaf = hex(0x4F8A3Fu32)
+    let sway = (p.tick % 4u64 / 2u64).to_f32() * 0.7
+    p.disc(x, y, 11.0, 5.5, ui.Color.from_rgb(0x000000u32, 0.25))
+    p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 8.0, stone)
+    p.block(u - 6.0, v - 6.0, 12.0, 12.0, 8.0, 2.5, tint(stone, 0.12))
+    p.flat(u - 4.6, v - 4.6, 9.2, 9.2, 10.6, hex(0x5E9A48u32))
+    // Arms, then the trunk with its face.
+    limb(mut p, (x - 3.0, y - 19.0), (x - 9.5, y - 24.0), 2.0, shade(bark, 0.2))
+    limb(mut p, (x + 3.0, y - 20.0), (x + 9.5, y - 26.0), 2.0, shade(bark, 0.3))
+    rings_fan(mut p, [(x - 5.4, y - 9.0), (x - 3.6, y - 15.0), (x - 4.0, y - 28.0), (x + 4.0, y - 28.0), (x + 3.6, y - 15.0), (x + 5.4, y - 9.0)], bark)
+    rings_fan(mut p, [(x + 1.6, y - 28.0), (x + 4.0, y - 28.0), (x + 3.6, y - 15.0), (x + 5.4, y - 9.0), (x + 2.6, y - 9.0)], shade(bark, 0.25))
+    p.disc(x - 9.5 + sway, y - 26.0, 4.2, 3.6, shade(leaf, 0.15))
+    p.disc(x + 9.5 + sway, y - 28.0, 4.2, 3.6, shade(leaf, 0.25))
+    p.disc(x + 4.0 + sway, y - 32.0, 7.4, 6.2, shade(leaf, 0.22))
+    p.disc(x - 4.0 + sway, y - 33.0, 7.4, 6.4, leaf)
+    p.disc(x + sway, y - 37.0, 6.2, 5.0, tint(leaf, 0.18))
+    let ink = hex(0x2E1C14u32)
+    p.quad((x - 3.4, y - 24.6), (x - 0.4, y - 23.2), (x - 0.4, y - 22.0), (x - 3.4, y - 23.4), ink)
+    p.quad((x + 3.4, y - 24.6), (x + 3.4, y - 23.4), (x + 0.4, y - 22.0), (x + 0.4, y - 23.2), ink)
+    p.rect(x - 2.6, y - 22.4, 1.7, 1.9, hex(0xFFD35Au32))
+    p.rect(x + 0.9, y - 22.4, 1.7, 1.9, hex(0xFFD35Au32))
+    p.rect(x - 1.8, y - 17.0, 3.6, 1.2, ink)
+    true
 }
 
-fn rings_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Rough plank table with a feast on it.
+fn rings_lowtable(mut p: Pen, u: f32, v: f32) -> bool {
+    let oak = hex(0xA06A3Cu32)
+    paint_shadow(mut p, u - 8.0, v - 17.0, 20.0, 38.0)
+    p.block(u - 7.0, v - 15.0, 14.0, 5.0, 0.0, 8.0, shade(oak, 0.35))
+    p.block(u - 7.0, v + 10.0, 14.0, 5.0, 0.0, 8.0, shade(oak, 0.35))
+    p.block(u - 10.0, v - 19.0, 20.0, 38.0, 8.0, 2.5, oak)
+    p.flat(u - 3.6, v - 19.0, 0.8, 38.0, 10.5, shade(oak, 0.3))
+    p.flat(u + 3.0, v - 19.0, 0.8, 38.0, 10.5, shade(oak, 0.3))
+    // Cheese, a candle, a mug and bread.
+    p.flat(u - 7.0, v - 17.0, 11.0, 10.0, 10.6, shade(oak, 0.45))
+    p.block(u - 5.6, v - 15.4, 8.0, 6.6, 10.6, 3.6, hex(0xF6C945u32))
+    p.face_v(u - 3.6, v - 8.8, 1.6, 11.8, 1.4, hex(0xB98A20u32))
+    p.face_u(u + 2.4, v - 13.6, 1.6, 11.8, 1.4, hex(0x9A7118u32))
+    p.block(u - 7.0, v - 3.0, 3.0, 3.0, 10.5, 5.0, hex(0xF0E4C8u32))
+    let (x, y) = p.at(u - 5.5, v - 1.5, 15.5)
+    rings_flame(mut p, x, y, 0.45, p.tick)
+    rings_mug(mut p, u + 2.0, v - 3.0, 10.5)
+    p.block(u - 4.0, v + 5.0, 6.0, 10.0, 10.5, 3.6, hex(0xD9964Au32))
+    p.flat(u - 3.0, v + 7.4, 4.0, 1.2, 14.1, hex(0xF3D9A0u32))
+    p.flat(u - 3.0, v + 11.0, 4.0, 1.2, 14.1, hex(0xF3D9A0u32))
+    true
 }

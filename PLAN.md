@@ -64,6 +64,14 @@ The UI runs on `ui.app.Runner` with a `Shell.every("poll", ...)` timer re-declar
 - Activity is the newest of the git reflog, the Claude Code transcripts and the opencode session list. It never goes back when one source fails.
 - Limits: sessions outside the known projects are not shown, and repositories deeper than the survey looks are missed.
 
+## Phase 8: worlds and music
+
+- [x] Six worlds and the plain office; `w` picks one, saved in `~/.config/work-os/world`.
+- [x] Multiverse: one world per office, portals for doors.
+- [x] Quiet generated loops, off by default; `m` toggles, saved in `~/.config/work-os/music`.
+- [x] Replies and permission answers are sent by a worker, so a slow agent never freezes the window.
+- [ ] Watch the animations and hear the loops in a real session for a day.
+
 ## Settled decisions
 
 - Sprites are procedural shapes (no PNG files; `pkg/image` is not needed).

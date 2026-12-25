@@ -1,0 +1,71 @@
+namespace app
+
+fn is_walking(s: State) -> bool {
+    s.leaving is .Some(_)
+}
+
+test "leave a fired project's employee walks out and is gone a few seconds later" {
+    let s = company([])
+    assert !is_walking(s)
+    assert fire(mut s)
+    // The desk is gone at once, whatever is on screen.
+    assert names(s.projects) == "two" && is_walking(s)
+    let .Some(l) = s.leaving.clone() else { assert false; return }
+    assert l.path == "/w/a/one" && !l.hired
+    assert leave_target(s, l) == leave_spot(s, 0u64)
+    update(mut s, .Tick)
+    assert leave_target(s, l) == ENTER_SLOT
+    for _ in 1..WALK_TICKS { update(mut s, .Tick) }
+    assert !is_walking(s)
+}
+
+test "leave a project hired back walks in from the door" {
+    let s = company([])
+    assert hire(mut s, 2u64)
+    let .Some(l) = s.leaving.clone() else { assert false; return }
+    assert l.hired && l.desk == 2u64
+    update(mut s, .Tick)
+    assert leave_target(s, l) == ENTER_SLOT
+    update(mut s, .Tick)
+    assert leave_target(s, l) == leave_spot(s, 2u64)
+}
+
+test "leave nobody walks after the last desk, a refusal or a change of office" {
+    let s = company([])
+    enter_office(mut s, 1u64, 0u64)
+    assert fire(mut s)
+    assert s.office == "/w/a" && !is_walking(s)
+    assert fire(mut s) && is_walking(s)
+    let there = office_state(s, 0u64)
+    assert !is_walking(there)
+    assert hire(mut s, 3u64)
+    // Now in /w/b with its own newcomer; going back drops it.
+    let .Some(l) = s.leaving.clone() else { assert false; return }
+    assert l.office == "/w/b"
+    step_office(mut s, true)
+    assert s.office == "/w/a" && !is_walking(s)
+    let busy = company([agent_at(0u64, "x", false)])
+    assert !fire(mut busy) && !is_walking(busy)
+}
+
+test "leave the walker stays in the room and moves from desk to door" {
+    let s = company([])
+    s.roster = []
+    for i in 0..7u64 { s.roster.push(worker_at("/w/a", "p$i", 0)) }
+    s.projects = []
+    arrange(mut s, [])
+    // Its row of desks disappears with it.
+    s.selected = 6u64
+    assert fire(mut s)
+    let r = room(s.projects.len())
+    let .Some(l) = s.leaving.clone() else { assert false; return }
+    let from = leave_spot(s, 6u64)
+    assert from.0 < r.u && from.1 < r.v
+    let still = crowd_mesh(s, 0u64, you_target(0u64), [], .None).len()
+    for f in [0.0f32, 0.2, 0.5, 0.8, 1.0] {
+        let at = along(route(from, ENTER_SLOT), f)
+        assert at.0 > 0.0 && at.0 < r.u && at.1 > 0.0 && at.1 < r.v
+        assert crowd_mesh(s, 0u64, you_target(0u64), [], .Some(at)).len() > still
+    }
+    assert leaver_look(l.path).seed == agent_look(.Opencode, l.path).seed
+}

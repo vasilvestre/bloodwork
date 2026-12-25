@@ -344,7 +344,8 @@ fn paper_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         side(mut p, x, m, 0.5, y - 4.3, 1.6, 1.7, hex(0xE88A8Au32))
     } else if role == 2u64 {
         // Hair flattened on both sides of a sharp parting.
-        let hair = hex(0x6B4A2Cu32)
+        let hair = shade(look.hair, 0.15)
+        if look.style == .Beanie { p.disc(x, y - 5.6, 6.8, 6.8, hair) }
         if back {
             p.disc(x - m * 0.8, y - 1.2, 6.2, 6.4, hair)
             limb(mut p, (x + m * 2.0, y - 7.0), (x + m * 1.2, y - 1.0), 1.0, look.skin)
@@ -382,11 +383,15 @@ fn paper_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
             p.rect(x + m * 2.6 - 1.4, y + 3.8, 2.8, 2.2, band)
         }
     } else {
-        // Sleep mask, pushed up on the forehead.
+        // Sleep mask, on the forehead until it is needed.
         let mask = hex(0x4F63B8u32)
         p.rect(x - 6.2, y - 5.0, 12.4, 1.6, shade(mask, 0.3))
         if back {
             p.rect(x - 1.8, y - 5.8, 3.6, 3.0, mask)
+        } else if look.asleep {
+            side(mut p, x, m, -3.2, y - 1.6, 9.4, 4.4, mask)
+            side(mut p, x, m, -1.8, y + 0.4, 2.4, 0.9, hex(paper_WHITE))
+            side(mut p, x, m, 2.4, y + 0.4, 2.4, 0.9, hex(paper_WHITE))
         } else {
             side(mut p, x, m, -3.2, y - 6.4, 9.0, 4.0, mask)
             side(mut p, x, m, -1.8, y - 4.8, 2.2, 0.9, hex(paper_WHITE))
@@ -871,14 +876,92 @@ fn paper_kitchen(mut p: Pen) -> bool {
     true
 }
 
-fn paper_door(mut _p: Pen) -> bool {
-    false
+/// Fire door with a push bar.
+fn paper_door(mut p: Pen) -> bool {
+    let steel = if p.dark { hex(0x8B929Au32) } else { hex(0x9DA4ABu32) }
+    let ink = hex(paper_INK)
+    p.face_u(0.0, 98.0, 24.0, 0.0, 58.0, hex(0x5D646Cu32))
+    p.face_u(0.0, 100.5, 19.0, 0.0, 55.5, steel)
+    p.face_u(0.0, 100.5, 19.0, 0.0, 8.0, shade(steel, 0.22))
+    // Wired glass.
+    p.face_u(0.0, 103.0, 6.5, 33.0, 17.0, hex(0x5D646Cu32))
+    p.face_u(0.0, 104.0, 4.5, 34.5, 14.0, hex(0xBFD3D6u32))
+    p.face_u(0.0, 106.0, 0.6, 34.5, 14.0, hex(0x7F9296u32))
+    for i in 0..2u64 { p.face_u(0.0, 104.0, 4.5, 38.5 + i.to_f32() * 4.8, 0.6, hex(0x7F9296u32)) }
+    // Notice nobody reads.
+    p.face_u(0.0, 111.5, 6.0, 36.0, 9.0, hex(0xFAF8F0u32))
+    p.face_u(0.0, 112.5, 4.0, 42.0, 1.4, hex(paper_RED))
+    p.face_u(0.0, 112.5, 4.0, 39.6, 0.8, hex(0xA9A59Au32))
+    p.face_u(0.0, 112.5, 4.0, 37.8, 0.8, hex(0xA9A59Au32))
+    // The bar stands off the door.
+    p.face_u(0.0, 101.5, 17.0, 21.5, 2.0, shade(steel, 0.45))
+    p.block(0.0, 101.5, 2.0, 2.5, 23.0, 5.0, hex(0x5D646Cu32))
+    p.block(0.0, 116.0, 2.0, 2.5, 23.0, 5.0, hex(0x5D646Cu32))
+    p.block(2.0, 101.5, 1.5, 17.0, 24.0, 3.0, hex(0xE05A4Eu32))
+    // Exit sign.
+    p.face_u(0.0, 101.0, 18.0, 61.0, 8.0, hex(0x2B8F52u32))
+    p.face_u(0.0, 107.0, 9.0, 64.3, 1.6, hex(paper_WHITE))
+    p.quad(p.at(0.0, 107.5, 68.0), p.at(0.0, 103.0, 65.1), p.at(0.0, 107.5, 62.2), p.at(0.0, 107.5, 62.2), hex(paper_WHITE))
+    p.flat(2.0, 99.0, 14.0, 22.0, 0.0, shade(ink, 0.1))
+    p.flat(3.5, 100.5, 11.0, 19.0, 0.0, hex(0x6B6258u32))
+    for i in 0..4u64 { p.flat(3.5, 103.0 + i.to_f32() * 4.4, 11.0, 0.9, 0.0, hex(0x857B6Eu32)) }
+    true
 }
 
-fn paper_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Office ficus that nobody waters.
+fn paper_plant(mut p: Pen, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let bark = hex(0x7A5A3Cu32)
+    let leaf = hex(0x6E9A4Au32)
+    let dry = hex(0xC9A640u32)
+    p.disc(x, y, 11.0, 5.5, ui.Color.from_rgb(0x000000u32, 0.25))
+    p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 11.0, hex(0xB9785Au32))
+    p.flat(u - 4.0, v - 4.0, 8.0, 8.0, 11.0, hex(0x4A382Cu32))
+    // Reminder stuck on the pot.
+    p.face_v(u - 3.0, v + 5.0, 6.0, 3.0, 5.0, hex(0xFFE14Au32))
+    p.face_v(u - 2.0, v + 5.0, 4.0, 5.6, 0.8, hex(paper_INK))
+    limb(mut p, (x, y - 11.0), (x + 1.0, y - 34.0), 2.2, bark)
+    limb(mut p, (x + 0.5, y - 22.0), (x - 7.0, y - 30.0), 1.6, bark)
+    limb(mut p, (x + 0.8, y - 25.0), (x + 8.0, y - 31.0), 1.6, shade(bark, 0.2))
+    let leaves: [(f32, f32, f32); 7] = [
+        (-8.0, -30.0, -1.0), (-4.5, -32.0, -1.0), (8.0, -31.0, 1.0), (5.0, -29.0, 1.0), (0.0, -35.0, -1.0), (2.0, -35.0, 1.0), (1.0, -19.0, 1.0)
+    ]
+    for i in 0..7u64 {
+        let (dx, dy, way) = leaves[i]
+        let ink = if i == 3u64 || i == 6u64 { dry } else { shade(leaf, (i % 3u64).to_f32() * 0.12) }
+        let lx = x + dx
+        let ly = y + dy
+        p.quad((lx, ly), (lx + way * 5.0, ly - 1.5), (lx + way * 7.0, ly + 8.0), (lx + way * 1.5, ly + 5.0), ink)
+    }
+    // Fallen leaves.
+    p.flat(u + 7.0, v + 2.0, 4.0, 2.4, 0.0, dry)
+    p.flat(u - 3.0, v + 8.0, 2.4, 4.0, 0.0, shade(dry, 0.2))
+    true
 }
 
-fn paper_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Waiting-room table: old magazines, a coffee ring and a bowl of mints.
+fn paper_lowtable(mut p: Pen, u: f32, v: f32) -> bool {
+    let wood = hex(0xB08A5Au32)
+    paint_shadow(mut p, u - 8.0, v - 17.0, 20.0, 38.0)
+    for i in 0..2u64 {
+        let dv = if i == 0u64 { -17.0 } else { 14.0 }
+        p.block(u - 8.0, v + dv, 3.0, 3.0, 0.0, 8.0, hex(0x5D646Cu32))
+        p.block(u + 5.0, v + dv, 3.0, 3.0, 0.0, 8.0, hex(0x5D646Cu32))
+    }
+    p.block(u - 10.0, v - 19.0, 20.0, 38.0, 8.0, 2.5, wood)
+    // Magazines, the top one crooked.
+    p.block(u - 6.0, v - 15.0, 9.0, 11.0, 10.5, 1.4, hex(0x4F6FA8u32))
+    p.block(u - 5.0, v - 14.0, 9.0, 11.0, 11.9, 1.4, hex(paper_WHITE))
+    p.flat(u - 4.0, v - 13.0, 7.0, 2.6, 13.3, hex(paper_RED))
+    p.flat(u - 4.0, v - 9.0, 7.0, 4.6, 13.3, hex(0xA9A59Au32))
+    let (rx, ry) = p.at(u - 4.0, v + 2.0, 10.5)
+    p.disc(rx, ry, 3.6, 1.8, shade(wood, 0.35))
+    p.disc(rx, ry, 2.7, 1.3, wood)
+    let (bx, by) = p.at(u + 1.0, v + 11.0, 10.5)
+    p.quad((bx - 6.0, by - 4.0), (bx + 6.0, by - 4.0), (bx + 3.4, by + 1.0), (bx - 3.4, by + 1.0), hex(0xC9D6D8u32))
+    p.disc(bx, by - 4.0, 6.0, 2.8, hex(0xE4EEF0u32))
+    for i in 0..3u64 {
+        p.rect(bx - 4.0 + i.to_f32() * 2.9, by - 5.4 + (i % 2u64).to_f32() * 1.2, 2.2, 1.8, if i == 1u64 { hex(0xFFFFFFu32) } else { hex(0x6FBF9Au32) })
+    }
+    true
 }

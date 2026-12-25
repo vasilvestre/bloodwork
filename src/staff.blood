@@ -354,6 +354,9 @@ fn arrange(mut s: State, crew: Vec<Session>) {
         }
         s.office = s.offices[best].path.clone()
     }
+    if s.leaving is .Some(l) {
+        if l.office != s.office { s.leaving = .None }
+    }
     let (projects, sessions) = office_view(s, office_index(s))
     s.projects = projects
     s.sessions = sessions
@@ -448,9 +451,11 @@ fn fire(mut s: State) -> bool {
         s.status = "${p.name} has an agent at work: you cannot fire it now"
         return false
     }
+    let desk = s.selected
     decide(mut s, p.path, false, max_i64(s.now, p.seen))
     let crew = s.crew.clone()
     arrange(mut s, crew)
+    see_off(mut s, p, desk, false)
     drop_focus(mut s)
     s.draft_for = focus_key(s)
     s.status = "${p.name} ${words_of(world_of(s)).fired}. Its files are safe, h hires it back."
@@ -485,6 +490,7 @@ fn hire(mut s: State, index: u64) -> bool {
             if s.offices[o].desks[k] == index {
                 s.page = .Office
                 enter_office(mut s, o, k)
+                see_off(mut s, p, k, true)
                 s.draft_for = focus_key(s)
                 s.status = "${p.name} ${words_of(world_of(s)).hired}"
                 return true

@@ -153,6 +153,7 @@ enum Prop {
     /// The chair of someone still walking to it.
     Seat
     You
+    Leaver
     Plant
     Kitchen
     Item { item: Item }
@@ -194,6 +195,11 @@ fn you_target(sel: u64) -> (f32, f32) {
 
 /// Builds the whole office. `you` and `agents` are the animated floor positions.
 fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> Vec<ui.engine.TriInst> {
+    crowd_mesh(s, sel, you, agents, .None)
+}
+
+/// The office with someone walking in or out at `leaver`.
+fn crowd_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>, leaver: Option<(f32, f32)>) -> Vec<ui.engine.TriInst> {
     let r = room(s.projects.len())
     let p = Pen { r, out: [], world: world_of(s), dark: s.dark, tick: s.tick }
     paint_shell(mut p, wall_color(s))
@@ -218,6 +224,7 @@ fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> 
         if moving && takes_seat(s, i) { props.push(Placed { prop: .Seat, u: to.0, v: to.1 }) }
     }
     if sel != AWAY { props.push(Placed { prop: .You, u: you.0, v: you.1 }) }
+    if leaver is .Some(at) { props.push(Placed { prop: .Leaver, u: at.0, v: at.1 }) }
     props.push(Placed { prop: .Kitchen, u: COLS.to_f32() * CELL + 50.0, v: 10.0 })
     furnish(mut props, r, s.projects.len(), head_counts(s.sessions).2, p.world)
     props.push(Placed { prop: .Plant, u: r.u - 100.0, v: r.v - 12.0 })
@@ -280,6 +287,7 @@ fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> 
                 p.disc(x, y, 13.0, 6.5, accent)
                 paint_boss(mut p, q.u, q.v, if moving { heading(you, to) } else { (0.0, 1.0) }, swing)
             }
+            .Leaver => paint_leaver(mut p, s, (q.u, q.v))
             .Plant => paint_plant(mut p, q.u, q.v)
             .Kitchen => { if !dress_kitchen(mut p) { paint_kitchen(mut p) } }
             .Item { item } => paint_item(mut p, item, q.u, q.v)

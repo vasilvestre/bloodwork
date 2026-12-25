@@ -45,6 +45,8 @@ enum Act {
     Laptop
     Doze
     Clipboard
+    /// Takes a cardboard box away.
+    Carry
 }
 
 /// Screen-space rectangle at `dx` from `x`, mirrored when `m` is negative.
@@ -162,6 +164,7 @@ fn paint_stander(mut p: Pen, u: f32, v: f32, look: Look, face: (f32, f32), swing
     let far = shade(look.shirt, 0.32)
     let step = (swing * m, swing * (if back { -0.5 } else { 0.5 }))
     p.disc(x, y, 8.0, 4.0, ui.Color.from_rgb(0x000000u32, 0.28))
+    if act == .Carry && back { paint_box(mut p, u, v, face) }
     // An impatient foot: the toe lifts on every other beat.
     let tap = if act == .Wave && tick % 2u64 == 0u64 { 1.8 } else { 0.0 }
     limb(mut p, (x + m * 2.5, y - 13.0), (x + m * 2.5 - step.0, y - 2.5 - step.1), 4.0, shade(pants, 0.3))
@@ -169,7 +172,7 @@ fn paint_stander(mut p: Pen, u: f32, v: f32, look: Look, face: (f32, f32), swing
     limb(mut p, (x - m * 2.5, y - 13.0), (x - m * 2.5 + step.0, y - 1.5 + step.1), 4.0, pants)
     side(mut p, x + step.0, m, -4.4, y - 2.0 + step.1 - tap, 5.4, 2.5, shoe)
     let hand_far = (x + m * 6.5 + step.0, y - 13.0 + step.1)
-    let hand_near = (x - m * 6.5 - step.0, y - 13.0 - step.1)
+    let hand_near = if act == .Carry { (x + m * 5.0, y - 17.0) } else { (x - m * 6.5 - step.0, y - 13.0 - step.1) }
     if act == .Stand || act == .Doze || act == .Clipboard && back {
         limb(mut p, (x + m * 6.5, y - 25.5), hand_far, 3.0, far)
         p.rect(hand_far.0 - 1.5, hand_far.1 - 1.0, 3.0, 3.0, look.skin)
@@ -180,6 +183,7 @@ fn paint_stander(mut p: Pen, u: f32, v: f32, look: Look, face: (f32, f32), swing
         p.rect(x - 5.0, y - 20.0, 10.0, 3.0, hex(0xF4F1EAu32))
     }
     dress_body(mut p, x, y - 26.5, look, m, back)
+    if act == .Carry && !back { paint_box(mut p, u, v, face) }
     limb(mut p, (x - m * 6.5, y - 25.5), hand_near, 3.0, shade(look.shirt, 0.08))
     p.rect(hand_near.0 - 1.5, hand_near.1 - 1.0, 3.0, 3.0, look.skin)
     let nod = if act == .Doze { 2.0 } else { 0.0 }

@@ -513,7 +513,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                 let key = npc_key(s.sessions[i].agent, s.sessions[i].id)
                 agents.push(walk_to(mut v, "npc_$key", agent_target(s, i)))
             }
-            let mesh = office_mesh(s, sel, you, agents)
+            let mesh = crowd_mesh(s, sel, you, agents, walk_leaver(s, mut v))
             if sliding || fit.k < 1.0 || fit.dx > 0.0 || fit.dy > 0.0 { mesh = move_mesh(mesh, fit.k, fit.dx + away * stride_w, fit.dy) }
             if sliding {
                 for i in 0..s.offices.len() {

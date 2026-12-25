@@ -309,10 +309,10 @@ fn space_role(look: Look) -> u64 {
     look.seed % 7u64
 }
 
-/// Covers a bun or a pompom that would poke out of a helmet.
-fn space_tuck(mut p: Pen, x: f32, y: f32, look: Look, m: f32, ink: ui.Color) {
-    if look.style == .Bun { p.disc(x - m * 3.0, y - 8.0, 4.4, 4.4, ink) }
-    if look.style == .Beanie { p.disc(x, y - 8.6, 3.6, 3.6, ink) }
+/// Covers a bun, a pompom or long hair that would poke out of a helmet.
+fn space_tuck(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool, ink: ui.Color) {
+    if look.style == .Bun || look.style == .Beanie { p.disc(x, y - 7.6, 8.0, 6.2, ink) }
+    if look.style == .Long && back { side(mut p, x, m, -7.0, y - 1.0, 11.0, 11.4, shade(ink, 0.28)) }
 }
 
 fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
@@ -322,7 +322,7 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         // Hooded monk.
         let cloth = hex(0x9A6B40u32)
         p.quad((x - m * 3.0, y - 9.0), (x - m * 11.0, y - 7.5), (x - m * 7.0, y + 1.0), (x - m * 5.6, y + 1.0), shade(cloth, 0.2))
-        space_tuck(mut p, x, y, look, m, cloth)
+        space_tuck(mut p, x, y, look, m, back, cloth)
         if back {
             p.disc(x, y - 0.5, 8.0, 8.6, cloth)
             p.disc(x - m * 1.8, y + 0.6, 5.4, 6.4, shade(cloth, 0.15))
@@ -337,17 +337,22 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
     } else if role == 1u64 {
         // Trooper: a crested helmet with one slanted visor.
         let shell = hex(0xF2F5F9u32)
-        if !back { side(mut p, x, m, -8.0, y - 10.8, 11.0, 4.0, hex(0xF07A3Cu32)) }
-        space_tuck(mut p, x, y, look, m, shell)
+        let tall = if look.style == .Bun || look.style == .Beanie { 3.4 } else { 0.0 }
+        if !back { side(mut p, x, m, -8.0, y - 10.8 - tall, 11.0, 4.0, hex(0xF07A3Cu32)) }
+        space_tuck(mut p, x, y, look, m, back, shell)
         p.disc(x, y - 1.0, 7.6, 8.2, shell)
         side(mut p, x, m, -7.0, y + 2.5, 14.0, 5.0, shade(shell, 0.12))
         if back {
             side(mut p, x, m, -5.5, y + 0.5, 9.0, 1.6, hex(0x8E99ABu32))
-            side(mut p, x, m, -2.4, y - 9.6, 3.4, 9.0, hex(0xF07A3Cu32))
+            side(mut p, x, m, -2.4, y - 9.6 - tall, 3.4, 9.0 + tall, hex(0xF07A3Cu32))
             side(mut p, x, m, -4.0, y + 4.0, 6.0, 1.4, ink)
         } else {
             p.quad((x - m * 5.5, y - 3.6), (x + m * 7.6, y - 2.0), (x + m * 7.2, y + 2.4), (x - m * 3.5, y + 1.2), ink)
-            side(mut p, x, m, 1.5, y - 1.8, 4.0, 1.3, hex(0x5CC8FFu32))
+            if look.asleep {
+                side(mut p, x, m, 0.0, y - 0.2, 5.6, 1.0, hex(0x3E5A78u32))
+            } else {
+                side(mut p, x, m, 1.5, y - 1.8, 4.0, 1.3, hex(0x5CC8FFu32))
+            }
             side(mut p, x, m, 0.0, y + 4.4, 1.4, 2.4, hex(0x8E99ABu32))
             side(mut p, x, m, 2.4, y + 4.4, 1.4, 2.4, hex(0x8E99ABu32))
             side(mut p, x, m, 4.8, y + 4.4, 1.4, 2.4, hex(0x8E99ABu32))
@@ -361,6 +366,7 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         p.quad((x + 3.0, y - 6.0), (x + 13.0, y - 15.0), (x + 11.0, y - 6.0), (x + 6.0, y + 1.0), shade(green, 0.18))
         p.rect(x - 11.8, y - 9.0, 3.4, 1.8, gold)
         p.rect(x + 8.4, y - 9.0, 3.4, 1.8, gold)
+        space_tuck(mut p, x, y, look, m, back, snow)
         p.disc(x - m * 1.0, y - 11.0, 3.0, 3.4, snow)
         p.rect(x - m * 1.0 - 1.8, y - 9.2, 3.6, 1.6, gold)
         p.disc(x, y - 1.0, 7.4, 7.6, green)
@@ -368,10 +374,15 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         if back {
             side(mut p, x, m, -5.0, y + 1.5, 8.0, 2.8, snow)
         } else {
-            side(mut p, x, m, -2.6, y - 1.4, 3.0, 3.2, hex(0xFFF6E3u32))
-            side(mut p, x, m, 2.4, y - 1.4, 3.0, 3.2, hex(0xFFF6E3u32))
-            side(mut p, x, m, -1.4, y - 0.6, 1.8, 2.4, ink)
-            side(mut p, x, m, 3.4, y - 0.6, 1.8, 2.4, ink)
+            if look.asleep {
+                side(mut p, x, m, -2.6, y + 0.4, 3.0, 1.1, ink)
+                side(mut p, x, m, 2.4, y + 0.4, 3.0, 1.1, ink)
+            } else {
+                side(mut p, x, m, -2.6, y - 1.4, 3.0, 3.2, hex(0xFFF6E3u32))
+                side(mut p, x, m, 2.4, y - 1.4, 3.0, 3.2, hex(0xFFF6E3u32))
+                side(mut p, x, m, -1.4, y - 0.6, 1.8, 2.4, ink)
+                side(mut p, x, m, 3.4, y - 0.6, 1.8, 2.4, ink)
+            }
             side(mut p, x, m, -3.0, y - 3.8, 3.4, 1.4, snow)
             side(mut p, x, m, 2.4, y - 3.8, 3.4, 1.4, snow)
             p.quad((x - 3.0 + m, y + 3.4), (x + 3.4 + m, y + 3.4), (x + 1.0 + m, y + 12.0), (x + 1.0 + m, y + 12.0), snow)
@@ -379,9 +390,9 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
     } else if role == 3u64 {
         // Furry giant with tufted ears and small tusks.
         let fur = hex(0xB86F3Cu32)
+        space_tuck(mut p, x, y, look, m, back, fur)
         p.quad((x - 7.5, y - 14.0), (x - 2.0, y - 9.0), (x - 6.5, y - 4.0), (x - 6.5, y - 4.0), shade(fur, 0.25))
         p.quad((x + 7.5, y - 14.0), (x + 2.0, y - 9.0), (x + 6.5, y - 4.0), (x + 6.5, y - 4.0), shade(fur, 0.35))
-        space_tuck(mut p, x, y, look, m, fur)
         p.disc(x, y - 1.5, 8.2, 9.4, fur)
         p.quad((x - 8.0, y + 1.0), (x, y + 1.0), (x - 2.0, y + 10.0), (x - 6.5, y + 9.0), shade(fur, 0.12))
         p.quad((x, y + 1.0), (x + 8.0, y + 1.0), (x + 6.0, y + 8.5), (x + 1.5, y + 10.0), shade(fur, 0.24))
@@ -393,8 +404,13 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
             side(mut p, x, m, 3.2, y - 2.0, 1.8, 5.0, shade(fur, 0.35))
         } else {
             side(mut p, x, m, -2.5, y - 2.8, 9.0, 7.0, hex(0xE8C08Eu32))
-            side(mut p, x, m, -1.0, y - 1.6, 1.7, 2.4, ink)
-            side(mut p, x, m, 3.4, y - 1.6, 1.7, 2.4, ink)
+            if look.asleep {
+                side(mut p, x, m, -1.6, y - 0.6, 2.6, 1.0, ink)
+                side(mut p, x, m, 3.0, y - 0.6, 2.6, 1.0, ink)
+            } else {
+                side(mut p, x, m, -1.0, y - 1.6, 1.7, 2.4, ink)
+                side(mut p, x, m, 3.4, y - 1.6, 1.7, 2.4, ink)
+            }
             side(mut p, x, m, 0.8, y + 1.0, 2.8, 1.6, hex(0x4A2A1Au32))
             side(mut p, x, m, -0.6, y + 2.6, 1.4, 2.6, hex(0xFFFFFFu32))
             side(mut p, x, m, 3.6, y + 2.6, 1.4, 2.6, hex(0xFFFFFFu32))
@@ -405,8 +421,8 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
         let band = tint(look.shirt, 0.15)
         side(mut p, x, m, -5.0, y + 3.0, 10.0, 6.5, hex(0x5A6478u32))
         side(mut p, x, m, -4.0, y - 15.0, 1.4, 8.0, hex(0x8E99ABu32))
-        p.disc(x - m * 3.3, y - 15.0, 2.0, 2.0, hex(SPACE_LAMPS[p.tick / 4u64 % 2u64]))
-        space_tuck(mut p, x, y, look, m, shell)
+        p.disc(x - m * 3.3, y - 15.0, 2.0, 2.0, if look.asleep { hex(0x5A6478u32) } else { hex(SPACE_LAMPS[p.tick / 4u64 % 2u64]) })
+        space_tuck(mut p, x, y, look, m, back, shell)
         p.disc(x, y - 1.0, 8.0, 8.2, shell)
         side(mut p, x, m, -7.8, y - 1.0, 15.6, 2.4, band)
         side(mut p, x, m, -4.6, y - 7.0, 3.6, 2.2, tint(shell, 0.7))
@@ -415,7 +431,11 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
             side(mut p, x, m, -3.6, y + 4.6, 5.0, 1.2, hex(0x5A6478u32))
         } else {
             p.disc(x + m * 2.6, y - 1.6, 3.7, 3.7, ink)
-            p.disc(x + m * 2.8, y - 1.8, 2.0, 2.0, hex(0xFF8A3Du32))
+            if look.asleep {
+                side(mut p, x, m, 0.2, y - 1.4, 4.8, 1.2, hex(0xA85A2Au32))
+            } else {
+                p.disc(x + m * 2.8, y - 1.8, 2.0, 2.0, hex(0xFF8A3Du32))
+            }
             side(mut p, x, m, -4.2, y + 3.4, 2.0, 2.0, hex(0x5CC8FFu32))
         }
     } else if role == 5u64 {
@@ -438,6 +458,8 @@ fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
             p.disc(bx, y - 7.0, 4.4, 4.4, shade(hair, 0.2))
             p.disc(bx - 0.8, y - 7.8, 2.6, 2.6, tint(hair, 0.18))
         }
+        // A taller crown hides a third bun or a pompom.
+        if look.style == .Bun || look.style == .Beanie { p.disc(x, y - 5.6, 6.6, 6.6, hair) }
         p.disc(x, y - 4.2, 6.2, 4.2, hair)
         side(mut p, x, m, -6.2, y - 3.2, 12.4, 1.8, hex(0xF07A3Cu32))
         if !back { side(mut p, x, m, 3.0, y + 3.6, 3.6, 1.2, ink) }
@@ -884,14 +906,82 @@ fn space_kitchen(mut p: Pen) -> bool {
     true
 }
 
-fn space_door(mut _p: Pen) -> bool {
-    false
+/// Airlock. Its two leaves slide apart a little now and then.
+fn space_door(mut p: Pen) -> bool {
+    let frame = hex(0x3A4254u32)
+    let leaf = if p.dark { hex(0x98A4B6u32) } else { hex(0xB4BFCDu32) }
+    let hazard = hex(0xFFC83Du32)
+    let slide: [f32; 6] = [1.5, 3.0, 4.5, 4.5, 3.0, 1.5]
+    let beat = p.tick % 30u64
+    let gap = if beat >= 24u64 { slide[beat - 24u64] } else { 0.0 }
+    p.face_u(0.0, 98.0, 24.0, 0.0, 60.0, frame)
+    p.face_u(0.0, 99.0, 22.0, 57.0, 1.6, tint(frame, 0.3))
+    // Starlight between the leaves.
+    p.face_u(0.0, 101.0, 18.0, 0.0, 55.0, hex(0x0C0F1Au32))
+    p.face_u(0.0, 109.4, 1.2, 0.0, 55.0, hex(0x5CC8FFu32))
+    let wide = 9.0 - gap
+    for i in 0..2u64 {
+        let v = if i == 0u64 { 101.0 } else { 110.0 + gap }
+        let ink = shade(leaf, if i == 0u64 { 0.1 } else { 0.0 })
+        p.face_u(0.0, v, wide - 0.4, 0.0, 55.0, ink)
+        p.face_u(0.0, v, wide - 0.4, 24.0, 1.4, shade(ink, 0.35))
+        p.face_u(0.0, v, wide - 0.4, 5.0, 4.0, hazard)
+        p.face_u(0.0, v + 1.4, 1.8, 5.0, 4.0, hex(0x20222Du32))
+        // Porthole slit and grip.
+        p.face_u(0.0, v + wide * 0.5 - 1.6, 3.2, 33.0, 14.0, frame)
+        p.face_u(0.0, v + wide * 0.5 - 0.9, 1.8, 34.2, 11.6, hex(0x8FDCFFu32))
+        p.face_u(0.0, if i == 0u64 { v + wide - 2.4 } else { v + 0.8 }, 1.2, 14.0, 7.0, frame)
+    }
+    // Status light: green while it opens.
+    p.face_u(0.0, 101.0, 18.0, 61.5, 7.0, frame)
+    p.face_u(0.0, 103.0, 14.0, 63.6, 2.8, if gap > 0.0 { hex(0x59D98Eu32) } else { hex(0xFF8A3Du32) })
+    p.flat(2.0, 99.0, 14.0, 22.0, 0.0, frame)
+    for i in 0..4u64 { p.flat(3.5, 100.5 + i.to_f32() * 5.2, 11.0, 2.8, 0.0, hazard) }
+    true
 }
 
-fn space_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Glowing bulbs from another planet, in a metal planter.
+fn space_plant(mut p: Pen, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let stem = hex(0x2F8F86u32)
+    p.disc(x, y, 11.0, 5.5, ui.Color.from_rgb(0x000000u32, 0.25))
+    p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 10.0, hex(0xAEB9C8u32))
+    p.face_v(u - 5.0, v + 5.0, 10.0, 6.0, 1.6, hex(0xF07A3Cu32))
+    p.face_u(u + 5.0, v - 5.0, 10.0, 6.0, 1.6, hex(0xC25E2Au32))
+    p.flat(u - 4.0, v - 4.0, 8.0, 8.0, 10.0, hex(0x4A3B5Eu32))
+    limb(mut p, (x, y - 10.0), (x - 1.0, y - 34.0), 2.4, stem)
+    limb(mut p, (x - 1.0, y - 11.0), (x - 8.0, y - 24.0), 2.0, shade(stem, 0.15))
+    limb(mut p, (x + 1.0, y - 11.0), (x + 8.0, y - 27.0), 2.0, shade(stem, 0.25))
+    p.quad((x - 1.0, y - 10.0), (x - 9.0, y - 15.0), (x - 13.0, y - 12.0), (x - 7.0, y - 10.0), hex(0x3DB8A4u32))
+    p.quad((x + 1.0, y - 10.0), (x + 9.0, y - 16.0), (x + 13.0, y - 12.0), (x + 7.0, y - 10.0), hex(0x2F9C8Eu32))
+    let bulbs: [(f32, f32, f32); 3] = [(-8.5, -26.0, 4.2), (8.5, -29.0, 4.6), (-1.0, -36.0, 5.4)]
+    for i in 0..3u64 {
+        let (dx, dy, size) = bulbs[i]
+        let glow = if (p.tick / 3u64 + i) % 3u64 == 0u64 { 0.35 } else { 0.0 }
+        p.disc(x + dx, y + dy, size, size, tint(hex(0xC05CE0u32), glow * 0.5))
+        p.disc(x + dx - size * 0.2, y + dy - size * 0.2, size * 0.5, size * 0.5, tint(hex(0xFF9CF0u32), glow))
+    }
+    true
 }
 
-fn space_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
-    false
+/// Low table with a lit star map in its top.
+fn space_lowtable(mut p: Pen, u: f32, v: f32) -> bool {
+    let metal = hex(0x7C889Bu32)
+    paint_shadow(mut p, u - 8.0, v - 17.0, 20.0, 38.0)
+    p.block(u - 6.0, v - 12.0, 12.0, 24.0, 0.0, 7.0, hex(0x3A4254u32))
+    p.block(u - 10.0, v - 19.0, 20.0, 38.0, 7.0, 3.5, metal)
+    p.face_v(u - 10.0, v + 19.0, 20.0, 8.0, 1.2, hex(0x5CC8FFu32))
+    p.face_u(u + 10.0, v - 19.0, 38.0, 8.0, 1.2, hex(0x3E9ED0u32))
+    p.flat(u - 8.0, v - 17.0, 16.0, 34.0, 10.5, hex(0x10203Cu32))
+    let line = hex(0x2F6C9Cu32)
+    for i in 0..4u64 { p.flat(u - 8.0, v - 11.0 + i.to_f32() * 7.0, 16.0, 0.7, 10.5, line) }
+    for i in 0..2u64 { p.flat(u - 3.0 + i.to_f32() * 5.5, v - 17.0, 0.7, 34.0, 10.5, line) }
+    let stars: [(f32, f32); 5] = [(-6.0, -14.0), (3.0, -8.0), (-5.0, 3.0), (5.0, 8.0), (-3.0, 13.0)]
+    for i in 0..5u64 {
+        let (du, dv) = stars[i]
+        p.flat(u + du, v + dv, 1.8, 1.8, 10.5, hex(SPACE_LAMPS[i]))
+    }
+    // A cup left on the map.
+    p.block(u + 3.0, v - 3.0, 3.5, 3.5, 10.5, 4.5, hex(0xF07A3Cu32))
+    true
 }

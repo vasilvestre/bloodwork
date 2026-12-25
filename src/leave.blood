@@ -1,0 +1,70 @@
+namespace app
+
+// The walk of someone who was just fired, or just hired. Only for the eye.
+
+const WALK_TICKS: u64 = 12
+
+pub struct Leaving {
+    pub path: str
+    pub office: str
+    pub desk: u64
+    pub hired: bool
+    /// The tick it began at.
+    pub since: u64
+}
+
+/// Sends someone from desk `desk` to the door, or the other way, unless you ended up in another office.
+fn see_off(mut s: State, p: Project, desk: u64, hired: bool) {
+    s.leaving = .None
+    if s.projects.is_empty() || p.office != s.office { return }
+    s.leaving = .Some(Leaving { path: p.path.clone(), office: p.office.clone(), desk, hired, since: s.tick })
+}
+
+/// Beside the desk, or on the last corridor when its row went away with it.
+fn leave_spot(s: State, desk: u64) -> (f32, f32) {
+    let (u, v) = spot_uv(desk, SEATS)
+    let last = room(s.projects.len()).v - CELL + CORRIDOR
+    (u, if v > last { last } else { v })
+}
+
+/// Where the walker heads: a spring starts at its first target, so the first tick is spent at the start.
+fn leave_target(s: State, l: Leaving) -> (f32, f32) {
+    // A newcomer lets you through the door first.
+    let wait = if l.hired { 2u64 } else { 1u64 }
+    if (s.tick >= l.since + wait) == l.hired { leave_spot(s, l.desk) } else { ENTER_SLOT }
+}
+
+/// The walker's place on the floor, while there is one to draw.
+fn walk_leaver(s: State, mut v: ui.View<Msg>) -> Option<(f32, f32)> {
+    let .Some(l) = s.leaving else { return Option.None }
+    if l.hired && s.tick == l.since { return Option.None }
+    let to = leave_target(s, l)
+    let at = walk_to(mut v, "leaver_${l.since}_${l.path}", to)
+    if !l.hired && to == ENTER_SLOT && !stride(at, to).0 { return Option.None }
+    Option.Some(at)
+}
+
+fn leaver_look(path: str) -> Look {
+    Look { shirt: hex(0x9AA1ADu32), ..agent_look(.Opencode, path) }
+}
+
+fn paint_leaver(mut p: Pen, s: State, at: (f32, f32)) {
+    let .Some(l) = s.leaving else { return }
+    let to = leave_target(s, l)
+    let (moving, swing) = stride(at, to)
+    let face: (f32, f32) = if moving { heading(at, to) } else { (0.0, 1.0) }
+    paint_stander(mut p, at.0, at.1, leaver_look(l.path), face, swing, if l.hired { .Wave } else { .Carry }, s.tick)
+}
+
+/// Cardboard box held in front, with a plant and a paper sticking out.
+fn paint_box(mut p: Pen, u: f32, v: f32, face: (f32, f32)) {
+    let card = hex(0xC89A5Eu32)
+    let cu = u + face.0 * 11.0
+    let cv = v + face.1 * 11.0
+    let (x, y) = p.at(cu, cv, 24.0)
+    p.block(cu - 6.0, cv - 6.0, 12.0, 12.0, 14.0, 10.0, card)
+    p.flat(cu - 4.5, cv - 4.5, 9.0, 9.0, 24.0, shade(card, 0.55))
+    p.rect(x + 1.0, y - 6.0, 4.0, 6.0, hex(0xF4F1EAu32))
+    p.rect(x - 3.5, y - 6.0, 1.5, 6.0, hex(0x2E8B57u32))
+    p.disc(x - 3.0, y - 7.5, 3.4, 3.0, hex(0x46B36Bu32))
+}
