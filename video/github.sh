@@ -6,4 +6,4 @@ set -euo pipefail
 out=$(realpath "$1")
 cd "$(dirname "$0")"
 ffmpeg -v error -y -i work-os.mp4 -i poster.png -filter_complex "[0][1]overlay=enable='eq(n,0)',format=yuv420p" \
-  -c:v libx264 -preset slow -crf 20 -threads 4 -movflags +faststart "$out"
+  -c:v libx264 -preset slow -crf 28 -threads 8 -movflags +faststart "$out"

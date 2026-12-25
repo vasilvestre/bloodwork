@@ -1,0 +1,246 @@
+/// What scenes share: camera, backdrop, captions, counters, thought clouds and the cast.
+namespace film
+
+/// Room point (0, 0) is at `x`, `y` on screen, drawn `k` times as large.
+@derive(Copy)
+struct Cam { x: f64, y: f64, k: f64 }
+
+/// Puts the room point `p` at a screen point.
+fn aim(p: (f64, f64), x: f64, y: f64, k: f64) -> Cam { Cam { x: x - p.0 * k, y: y - p.1 * k, k } }
+
+fn travel(a: Cam, b: Cam, e: f64) -> Cam {
+    // The scale moves by ratio, so that a long zoom keeps an even pace; the point under the middle follows.
+    let k = a.k * std.f64.exp(std.f64.ln(b.k / a.k) * e)
+    let share = if std.f64.abs(b.k - a.k) < 0.001 { e } else { (k - a.k) / (b.k - a.k) }
+    Cam { x: lerp(a.x, b.x, share), y: lerp(a.y, b.y, share), k }
+}
+
+fn Cam.see(c: Cam, p: (f64, f64)) -> (f64, f64) { (p.0 * c.k + c.x, p.1 * c.k + c.y) }
+
+fn film(mut out: str, c: Cam) { place(mut out, c.x, c.y, c.k) }
+
+/// Middle of a whole room, walls included.
+const MIDDLE: (f64, f64) = (113.0, 130.0)
+
+/// Night around the rooms, with a little of the world's own light and dust in the air.
+fn backdrop(mut out: str, air: u32, x: f64, y: f64, t: f64) {
+    out.push("<defs>")
+    gradient(mut out, "sky", mix(0x171A30, air, 0.05), mix(0x080910, air, 0.03))
+    out.push("</defs><path d=\"M0 0H1920V1080H0Z\" fill=\"url(#sky)\"/>")
+    glow(mut out, x, y, 1150.0, 640.0, mix(air, 0x4C5BC0, 0.45), 0.2)
+    for i in 0..46u64 {
+        let px = (dice(i) * 1920.0 + t * (4.0 + dice(i + 50u64) * 9.0)) % 1920.0
+        let py = 1080.0 - (dice(i + 100u64) * 1080.0 + t * (5.0 + dice(i + 150u64) * 12.0)) % 1080.0
+        let s = 2.0 + (i % 3u64).to_f64() * 1.5
+        rect(mut out, px, py, s, s, mix(air, 0xFFFFFF, 0.6), 0.1 + 0.16 * (1.0 + wave(t * 1.4 + i.to_f64())) * 0.5)
+    }
+}
+
+/// Darkens the edges where the captions are.
+fn vignette(mut out: str, top: f64, bottom: f64) {
+    out.push("<defs>")
+    veil(mut out, "vt", NIGHT, top, 0.0)
+    veil(mut out, "vb", NIGHT, 0.0, bottom)
+    out.push("</defs>")
+    if top > 0.0 { out.push("<path d=\"M0 0H1920V330H0Z\" fill=\"url(#vt)\"/>") }
+    if bottom > 0.0 { out.push("<path d=\"M0 720H1920V1080H0Z\" fill=\"url(#vb)\"/>") }
+}
+
+/// Headline and its line below, from the left margin. Gone at `stop`.
+fn caption(mut out: str, fonts: Fonts, y: f64, t: f64, stop: f64, title: str, sub: str) {
+    if t < 0.0 || t >= stop { return }
+    open(mut out, clamp01((stop - t) / 0.25))
+    rising(mut out, fonts, "serif", 94.0, y, 80.0, INK, t, title)
+    rect(mut out, 96.0, y + 26.0, 72.0 * ease(t, 0.15, 0.5), 6.0, AMBER, 1.0)
+    text(mut out, fonts, "sans", 96.0, y + 80.0, 33.0, 0xC9CEE4, ease(t, 0.3, 0.5), sub)
+    close(mut out)
+}
+
+/// The same on a panel, for close-ups.
+fn plate(mut out: str, fonts: Fonts, y: f64, t: f64, stop: f64, title: str, sub: str, ink: u32) {
+    if t < 0.0 || t >= stop { return }
+    let e = ease(t, 0.0, 0.45)
+    let w = std.num.max(width(fonts, "serif", 58.0, 0.0, title), width(fonts, "sans", 30.0, 0.0, sub)) + 84.0
+    open(mut out, clamp01((stop - t) / 0.2) * clamp01(t / 0.15))
+    let x = 96.0 - (1.0 - e) * 60.0
+    card(mut out, x, y, w, 156.0, PANEL, EDGE)
+    rect(mut out, x + 5.0, y + 5.0, 10.0, 146.0, ink, 1.0)
+    text(mut out, fonts, "serif", x + 44.0, y + 74.0, 58.0, INK, 1.0, title)
+    text(mut out, fonts, "sans", x + 45.0, y + 121.0, 30.0, 0xC9CEE4, 1.0, sub)
+    close(mut out)
+}
+
+/// The counters of the app, right-aligned. `bump` makes the red one jump when it changes.
+fn counters(mut out: str, fonts: Fonts, working: u64, idle: u64, waiting: u64, op: f64, bump: f64) {
+    if op <= 0.0 { return }
+    open(mut out, op)
+    let y = 72.0
+    let right = 1824.0
+    for i in 0..3u64 {
+        let label = if i == 0u64 { "$waiting waiting for you" } else if i == 1u64 { "$idle idle" } else { "$working working" }
+        if i == 0u64 && waiting == 0u64 { continue }
+        let w = width(fonts, "semi", 30.0, 0.0, label) + 108.0
+        let x = right - w
+        if i == 0u64 {
+            let k = 1.0 + bump * 0.12
+            place(mut out, x + w * 0.5, y + 32.0, k)
+            place(mut out, 0.0 - x - w * 0.5, 0.0 - y - 32.0, 1.0)
+            glow(mut out, x + w * 0.5, y + 32.0, w * 0.7, 80.0, RED, 0.3 + bump * 0.4)
+            panel(mut out, x, y, w, 64.0, 0xD63F1E, 0xFFB84D)
+        } else { panel(mut out, x, y, w, 64.0, PANEL, EDGE) }
+        let ix = x + 24.0
+        if i == 0u64 {
+            rounded(mut out, ix, y + 15.0, 32.0, 28.0, 3.0, 0xFFFFFF, 1.0)
+            quad(mut out, (ix + 6.0, y + 42.0), (ix + 18.0, y + 42.0), (ix + 6.0, y + 52.0), (ix + 6.0, y + 52.0), 0xFFFFFF, 1.0)
+            rect(mut out, ix + 13.5, y + 19.0, 5.0, 12.0, RED, 1.0)
+            rect(mut out, ix + 13.5, y + 34.0, 5.0, 5.0, RED, 1.0)
+        } else if i == 1u64 {
+            text(mut out, fonts, "bold", ix, y + 46.0, 28.0, MUTED, 1.0, "z")
+            text(mut out, fonts, "bold", ix + 15.0, y + 38.0, 36.0, INK, 1.0, "z")
+        } else {
+            rect(mut out, ix, y + 15.0, 38.0, 27.0, EDGE, 1.0)
+            rect(mut out, ix + 4.0, y + 19.0, 30.0, 19.0, 0x12152A, 1.0)
+            rect(mut out, ix + 7.0, y + 23.0, 14.0, 4.0, TEAL, 1.0)
+            rect(mut out, ix + 7.0, y + 30.0, 21.0, 4.0, INK, 1.0)
+            rect(mut out, ix + 9.0, y + 46.0, 20.0, 4.0, EDGE, 1.0)
+        }
+        text(mut out, fonts, "semi", x + 78.0, y + 43.0, 30.0, 0xFFFFFF, 1.0, label)
+        if i == 0u64 { close(mut out); close(mut out) }
+        right = x - 16.0
+    }
+    close(mut out)
+}
+
+// Thought clouds
+
+const PIXEL: f64 = 5.0
+
+/// Runs of squares that the circles cover, as path data.
+fn puff_rows(puffs: Vec<(f64, f64, f64)>, inset: f64, core: (f64, f64)) -> str {
+    let d = ""
+    let cols = (core.0 / PIXEL).to_u64() + 26u64
+    let rows = (core.1 / PIXEL).to_u64() + 26u64
+    let x0 = 0.0 - cols.to_f64() * PIXEL / 2.0
+    let y0 = 0.0 - rows.to_f64() * PIXEL / 2.0
+    for j in 0..rows {
+        let y = y0 + (j.to_f64() + 0.5) * PIXEL
+        let start: Option<u64> = .None
+        for i in 0..cols + 1u64 {
+            let x = x0 + (i.to_f64() + 0.5) * PIXEL
+            let inside = i < cols && std.f64.abs(x) < core.0 / 2.0 && std.f64.abs(y) < core.1 / 2.0
+            if i < cols && !inside {
+                for q in puffs {
+                    let r = q.2 - inset
+                    let dx = x - q.0
+                    let dy = y - q.1
+                    if dx * dx + dy * dy < r * r { inside = true; break }
+                }
+            }
+            if inside {
+                if start is .None { start = .Some(i) }
+            } else if start is .Some(s) {
+                d.push("M${n(x0 + s.to_f64() * PIXEL)} ${n(y0 + j.to_f64() * PIXEL)}h${n((i - s).to_f64() * PIXEL)}v5.4h-${n((i - s).to_f64() * PIXEL)}Z")
+                start = .None
+            }
+        }
+    }
+    d
+}
+
+/// What someone whose head is at `at` thinks, between `start` and `stop`. `lean` is the side the cloud goes to.
+fn thought(mut out: str, fonts: Fonts, at: (f64, f64), lines: Vec<str>, t: f64, start: f64, stop: f64, lean: f64, dream: bool) {
+    if t < start || t >= stop { return }
+    let size = 49.0
+    let step = 62.0
+    let w = 0.0
+    for l in lines { w = std.num.max(w, width(fonts, "semi", size, 0.0, l)) }
+    let h = lines.len().to_f64() * step
+    let core = (w + 26.0, h + 8.0)
+    let cx = std.num.min(std.num.max(at.0 + lean * (w * 0.36 + 30.0), core.0 / 2.0 + 90.0), 1830.0 - core.0 / 2.0)
+    let cy = std.num.max(at.1 - 150.0 - h / 2.0, h / 2.0 + 80.0) + wave(t * 1.9) * 4.0
+    let paper = if dream { 0xEFEAFF } else { 0xFFFFFF }
+    let edge = if dream { 0x6B5BB8 } else { 0x34406B }
+    let gone = clamp01((t - (stop - 0.16)) / 0.16)
+    // First the trail, then the cloud.
+    for i in 0..2u64 {
+        let k = spring(t, start + i.to_f64() * 0.07, 0.22) * (1.0 - gone)
+        let r = (11.0 + i.to_f64() * 7.0) * k
+        let px = at.0 + lean * (20.0 + i.to_f64() * 18.0)
+        let py = at.1 - 26.0 - i.to_f64() * 32.0
+        if r > 4.0 { disc(mut out, px, py, r, r, edge, 1.0); disc(mut out, px, py, r - 4.0, r - 4.0, paper, 1.0) }
+    }
+    let k = spring(t, start + 0.14, 0.34) * (1.0 - gone * gone)
+    if t < start + 0.14 || k <= 0.02 { return }
+    let puffs: Vec<(f64, f64, f64)> = []
+    let count = (core.0 / 74.0).to_u64() + 1u64
+    let sizes: [f64; 5] = [36.0f64, 49.0f64, 41.0f64, 52.0f64, 39.0f64]
+    for i in 0..count + 1u64 {
+        let x = core.0 * (i.to_f64() / count.to_f64() - 0.5)
+        let corner = i == 0u64 || i == count
+        let boil = wave(t * 2.6 + i.to_f64() * 1.7) * 2.2
+        puffs.push((x, 10.0 - core.1 / 2.0, (if corner { 33.0 } else { sizes[i % 5u64] }) + boil))
+        puffs.push((x, core.1 / 2.0 - 10.0, (if corner { 31.0 } else { sizes[(i + 3u64) % 5u64] }) - boil))
+    }
+    for s in [-1.0f64, 1.0f64] { puffs.push((s * core.0 / 2.0, 0.0, 39.0)) }
+    // It grows out of the last puff.
+    let ax = at.0 + lean * 38.0
+    let ay = at.1 - 62.0
+    place(mut out, lerp(ax, cx, k), lerp(ay, cy, k), k)
+    let whole = puff_rows(puffs, 0.0, core)
+    place(mut out, 9.0, 12.0, 1.0)
+    shape(mut out, whole, 0x000000, 0.28)
+    close(mut out)
+    shape(mut out, whole, edge, 1.0)
+    shape(mut out, puff_rows(puffs, 5.4, core), paper, 1.0)
+    for i in 0..lines.len() {
+        text_mid(mut out, fonts, "semi", 0.0, step * (i.to_f64() + 0.5) - h / 2.0 + size * 0.35, size, if dream { 0x3E3378 } else { 0x20222D }, 1.0, lines[i])
+    }
+    close(mut out)
+}
+
+/// Where the head of someone sitting there is, in the room.
+fn head_at(i: u64, asleep: bool) -> (f64, f64) {
+    let (u, v) = seat(i)
+    let p = iso(u, v, 0.0)
+    if asleep { (p.0 + 9.0, p.1 - 36.0) } else { (p.0 + 1.0, p.1 - 42.0) }
+}
+
+// The cast
+
+const ADA: Look = Look { shirt: TEAL, hair: 0x8A5A34, skin: 0xF6C9A8, style: .Bun, glasses: true }
+const LIN: Look = Look { shirt: PURPLE, hair: 0x1F2230, skin: 0xEBB48C, style: .Long }
+const RED_HEAD: Look = Look { shirt: TEAL, hair: 0xC8553D, skin: 0xFFDCC2, style: .Short, phones: true, glasses: true }
+const SLEEPER: Look = Look { shirt: PURPLE, hair: 0xD9A441, skin: 0xC98B62, style: .Beanie, hat: 0x6FD3A8 }
+const SAM: Look = Look { shirt: TEAL, hair: 0x3B2A20, skin: 0x8D5A3B, style: .Short }
+const YOU: Look = Look { shirt: AMBER, hair: 0x3B2A20, skin: 0xF6C9A8, style: .Cap, hat: RED }
+
+fn at_desk(i: u64, look: Look, act: Act) -> Member {
+    let (u, v) = seat(i)
+    Member { u, v, look, act }
+}
+
+fn you() -> Member { Member { u: 206.0, v: 68.0, look: YOU, act: .Stand, m: -1.0 } }
+
+/// Someone on the way along `path`, `f` of it done.
+fn walker(look: Look, path: Vec<(f64, f64)>, f: f64) -> Member {
+    let total = 0.0
+    for i in 1..path.len() { total += std.f64.abs(path[i].0 - path[i - 1u64].0) + std.f64.abs(path[i].1 - path[i - 1u64].1) }
+    let left = total * clamp01(f)
+    for i in 1..path.len() {
+        let a = path[i - 1u64]
+        let b = path[i]
+        let len = std.f64.abs(b.0 - a.0) + std.f64.abs(b.1 - a.1)
+        if left <= len {
+            let k = if len > 0.0 { left / len } else { 0.0 }
+            let du = b.0 - a.0
+            let dv = b.1 - a.1
+            return Member { u: lerp(a.0, b.0, k), v: lerp(a.1, b.1, k), look, act: .Walk, m: if du - dv > 0.0 { 1.0 } else { -1.0 }, back: du + dv < 0.0 }
+        }
+        left -= len
+    }
+    let end = path[path.len() - 1u64]
+    Member { u: end.0, v: end.1, look, act: .Walk }
+}
+
+/// From the desk of the second project to the rug.
+fn way_to_rug() -> Vec<(f64, f64)> { [(144.0f64, 36.0f64), (144.0f64, 50.0f64), (226.0f64, 50.0f64), (226.0f64, 109.0f64), (340.0f64, 109.0f64), (340.0f64, 74.0f64), (398.0f64, 74.0f64)] }

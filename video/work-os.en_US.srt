@@ -1,48 +1,62 @@
 1
-00:00:00,500 --> 00:00:04,000
+00:00:00,300 --> 00:00:03,500
 Work OS.
 Don't sweat on your work, blood.
 
 2
-00:00:04,400 --> 00:00:09,000
+00:00:03,800 --> 00:00:07,300
 A tiny isometric office
 for your coding agents.
 
 3
-00:00:09,400 --> 00:00:16,000
+00:00:07,600 --> 00:00:13,000
 Every opencode or Claude Code session is an employee.
 Working ones type, idle ones nap, waiting ones wave.
 
 4
-00:00:16,400 --> 00:00:21,800
+00:00:13,400 --> 00:00:17,600
 One floor holds every office of repositories,
 joined by corridors.
 
 5
-00:00:22,200 --> 00:00:29,800
+00:00:18,000 --> 00:00:24,400
 Answer in place: reply, allow or reject,
 read the discussion, paste files.
 
 6
-00:00:30,200 --> 00:00:36,800
-Worlds, and a quiet 8-bit loop.
-Write your own world in a text file.
-
-7
-00:00:37,200 --> 00:00:40,800
+00:00:24,800 --> 00:00:36,200
 Now and then an agent has something on its mind.
 A little cloud shows it, even in its sleep.
 
+7
+00:00:36,600 --> 00:00:39,200
+Press w to pick another world.
+
 8
-00:00:41,200 --> 00:00:44,800
-Desktop notifications show the whole message.
+00:00:39,500 --> 00:00:44,800
+Blood Castle: same agents, same work,
+other costumes.
 
 9
-00:00:45,200 --> 00:00:48,800
-Install with one command.
-It updates itself when a new version is ready.
+00:00:45,100 --> 00:00:50,000
+Space Opera: a long time ago,
+in a repo far away...
 
 10
-00:00:49,200 --> 00:00:52,800
+00:00:50,300 --> 00:00:53,600
+Write your own world in a text file.
+There is a quiet 8-bit loop too, off by default.
+
+11
+00:00:53,900 --> 00:00:57,400
+Desktop notifications show the whole message.
+
+12
+00:00:57,700 --> 00:01:00,900
+Install with one command.
+It tells you when an update is ready.
+
+13
+00:01:01,300 --> 00:01:04,700
 Written in Blood 🩸 So is this video.
 github.com/vasilvestre/bloodwork

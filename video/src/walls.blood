@@ -1,0 +1,431 @@
+/// What hangs on the two back walls in each world.
+namespace film
+
+/// Framed picture.
+fn frame_on(mut out: str, left: bool, a: f64, w: f64, z: f64, h: f64, ink: u32) {
+    slab(mut out, left, a + 1.0, w, z - 2.0, h, 0x000000, 0.2)
+    slab(mut out, left, a, w, z, h, WHITE, 1.0)
+    slab(mut out, left, a + 2.5, w - 5.0, z + 2.5, h - 5.0, ink, 1.0)
+}
+
+/// Window over a city at night, a few lights going on and off.
+fn skyline(mut out: str, left: bool, a: f64, w: f64, t: f64) {
+    frame_on(mut out, left, a, w, 35.0, 40.0, 0x1D2A55)
+    slab(mut out, left, a + 2.5, w - 5.0, 37.5, 12.0, 0x2E3F7C, 0.6)
+    orb(mut out, left, a + w * 0.78, 67.0, 3.6, 3.6, 0xFFF1C9, 1.0)
+    let count = ((w - 5.0) / 11.0).to_u64()
+    for i in 0..count {
+        let ta = a + 2.5 + i.to_f64() * (w - 5.0) / count.to_f64()
+        let h = 9.0 + dice(i + 3u64) * 16.0
+        slab(mut out, left, ta, (w - 5.0) / count.to_f64(), 37.5, h, if i % 2u64 == 0u64 { 0x33427B } else { 0x2A376B }, 1.0)
+        for k in 0..3u64 {
+            if h < 5.0 + k.to_f64() * 6.0 { continue }
+            let on = dice(i * 7u64 + k + (t * 0.5 + dice(i + k) * 2.0).to_u64()) > 0.4
+            slab(mut out, left, ta + 2.0 + (k % 2u64).to_f64() * 4.0, 2.0, 39.5 + k.to_f64() * 5.6, 2.0, if on { 0xFFD166 } else { 0x46568F }, 1.0)
+        }
+    }
+    slab(mut out, left, a + w * 0.5 - 1.2, 2.4, 35.0, 40.0, WHITE, 1.0)
+    patch(mut out, left, (a + 6.0, 72.5), (a + 16.0, 72.5), (a + 8.0, 37.5), (a + 2.5, 37.5), 0xFFFFFF, 0.08)
+    if left { block(mut out, 0.0, a - 2.0, 5.0, w + 4.0, 32.0, 3.0, WHITE) } else { block(mut out, a - 2.0, 0.0, w + 4.0, 5.0, 32.0, 3.0, WHITE) }
+}
+
+fn clock(mut out: str, a: f64, t: f64) {
+    slab(mut out, false, a - 9.0, 18.0, 54.0, 18.0, 0x30323F, 1.0)
+    slab(mut out, false, a - 7.0, 14.0, 56.0, 14.0, WHITE, 1.0)
+    let w = t * 1.2
+    wall_line(mut out, false, (a, 63.0), (a, 68.4), 0x30323F, 1.6, 1.0)
+    wall_line(mut out, false, (a, 63.0), (a + wave(w) * 5.4, 63.0 + std.f64.cos(w) * 5.4), RED, 1.2, 1.0)
+}
+
+fn kanban(mut out: str, a: f64, t: f64) {
+    slab(mut out, false, a + 1.0, 74.0, 33.0, 43.0, 0x000000, 0.2)
+    slab(mut out, false, a, 74.0, 35.0, 43.0, 0x8A5A34, 1.0)
+    slab(mut out, false, a + 2.0, 70.0, 37.0, 39.0, WHITE, 1.0)
+    let inks = [0xFFD166u32, 0x7CB7FFu32, 0xFF8FA3u32, 0xFF8FA3u32, 0x6FD3A8u32, 0xFFD166u32, 0x7CB7FFu32]
+    for i in 0..7u64 {
+        slab(mut out, false, a + 6.0 + (i % 3u64).to_f64() * 23.0, 15.0, 63.0 - (i / 3u64).to_f64() * 11.5, 8.5, inks[i], 1.0)
+        slab(mut out, false, a + 8.0 + (i % 3u64).to_f64() * 23.0, 9.0, 67.4 - (i / 3u64).to_f64() * 11.5, 1.2, 0x30323F, 0.5)
+    }
+    // One ticket goes from left to right, and back.
+    let r = glide((t * 0.25) % 2.0, 0.2, 0.7) - glide((t * 0.25) % 2.0, 1.2, 0.7)
+    slab(mut out, false, a + 29.0 + r * 23.0, 15.0, 40.0, 8.5, 0x6FD3A8, 1.0)
+}
+
+fn shelves(mut out: str, a: f64) {
+    let books = [0x4C7BE0u32, 0xFFD166u32, 0xF4F1EAu32, 0x2BB3A3u32, 0xE4572Eu32, 0x6D5BD0u32, 0x6FD3A8u32]
+    for k in 0..2u64 {
+        let z = 36.0 + k.to_f64() * 21.0
+        block(mut out, a, 0.0, 64.0, 9.0, z, 3.0, 0xA9713F)
+        for i in 0..7u64 { block(mut out, a + 3.0 + k.to_f64() * 12.0 + i.to_f64() * 6.5, 1.0, 5.0, 6.0, z + 3.0, 10.0 + ((i * 5u64 + k) % 4u64).to_f64() * 1.5, books[(i + k * 3u64) % 7u64]) }
+    }
+}
+
+fn office_walls(mut out: str, t: f64) {
+    skyline(mut out, true, 22.0, 74.0, t)
+    frame_on(mut out, true, 132.0, 25.0, 38.0, 34.0, 0x6D5BD0)
+    slab(mut out, true, 139.0, 11.0, 50.0, 11.0, 0xFFD166, 1.0)
+    frame_on(mut out, true, 161.5, 25.0, 38.0, 34.0, 0x2BB3A3)
+    slab(mut out, true, 167.5, 13.0, 47.0, 5.0, WHITE, 1.0)
+    slab(mut out, true, 167.5, 13.0, 57.0, 5.0, WHITE, 1.0)
+    frame_on(mut out, true, 191.0, 25.0, 38.0, 34.0, 0x24307A)
+    for b in [(196.0f64, 6.0f64, 55.0f64, 9.0f64), (205.0f64, 6.0f64, 55.0f64, 9.0f64), (199.0f64, 9.0f64, 51.0f64, 10.0f64), (202.0f64, 3.0f64, 47.0f64, 5.0f64)] { slab(mut out, true, b.0, b.1, b.2, b.3, 0xFF8FA3, 1.0) }
+    kanban(mut out, 20.0, t)
+    clock(mut out, 112.0, t)
+    shelves(mut out, 142.0)
+    // The television runs a space shooter.
+    block(mut out, 256.0, 0.0, 68.0, 4.0, 35.0, 41.0, 0x15161E)
+    face_v(mut out, 259.0, 4.0, 62.0, 38.0, 35.0, 0x24307A, 1.0)
+    let hop = wave(t * 1.4) * 5.0
+    for i in 0..8u64 { face_v(mut out, 267.0 + (i % 4u64).to_f64() * 12.0 + hop, 4.0, 7.0, 64.0 - (i / 4u64).to_f64() * 8.0, 5.0, if i < 4u64 { 0xFF8FA3 } else { 0x6FD3A8 }, 1.0) }
+    let ship = wave(t * 0.9) * 16.0
+    face_v(mut out, 285.0 + ship, 4.0, 10.0, 41.0, 4.0, 0xFFD166, 1.0)
+    face_v(mut out, 289.0 + ship, 4.0, 2.0, 46.0 + (t * 22.0) % 16.0, 4.0, WHITE, 1.0)
+    let g = iso(290.0, 6.0, 55.0)
+    glow(mut out, g.0, g.1, 56.0, 46.0, 0x6F8BFF, 0.13)
+}
+
+// Castle
+
+fn candle(mut out: str, x: f64, y: f64, h: f64, t: f64, i: u64) {
+    rect(mut out, x - 1.4, y - h, 2.8, h, 0xF3E9DC, 1.0)
+    let lean = wave(t * 7.0 + i.to_f64() * 2.1) * 0.9
+    glow(mut out, x, y - h - 3.0, 12.0, 12.0, 0xFFB84D, 0.5)
+    quad(mut out, (x - 1.8, y - h - 2.0), (x + lean, y - h - 7.4), (x + 1.8, y - h - 2.0), (x, y - h), 0xFF9A3D, 1.0)
+    quad(mut out, (x - 0.8, y - h - 1.8), (x + lean * 0.5, y - h - 4.6), (x + 0.8, y - h - 1.8), (x, y - h - 0.4), 0xFFF0B8, 1.0)
+}
+
+fn sconce(mut out: str, left: bool, a: f64, z: f64, t: f64) {
+    let (x, y) = on_wall(left, a, z)
+    rect(mut out, x - 1.2, y - 2.0, 2.4, 11.0, 0xA87A28, 1.0)
+    rect(mut out, x - 8.0, y, 16.0, 1.8, 0xE0A93F, 1.0)
+    for i in 0..3u64 {
+        let cy = y - if i == 1u64 { 3.4 } else { 1.0 }
+        rect(mut out, x - 9.2 + i.to_f64() * 7.0, cy, 4.4, 1.6, 0xE0A93F, 1.0)
+        candle(mut out, x - 7.0 + i.to_f64() * 7.0, cy, 6.0, t, i + a.to_u64())
+    }
+}
+
+fn bat(mut out: str, x: f64, y: f64, k: f64, t: f64, ink: u32) {
+    let up = wave(t * 14.0) * 3.0
+    for s in [k, 0.0 - k] {
+        quad(mut out, (x, y - 1.2 * k), (x + 4.2 * s, y + (up - 1.0) * k), (x + 3.6 * s, y + 1.6 * k), (x, y + 1.4 * k), ink, 1.0)
+        quad(mut out, (x + 4.2 * s, y + (up - 1.0) * k), (x + 8.4 * s, y + (up * 1.4 + 1.0) * k), (x + 6.0 * s, y + 2.2 * k), (x + 3.4 * s, y + 1.4 * k), ink, 1.0)
+        quad(mut out, (x, y - 1.5 * k), (x + 1.5 * s, y - 4.0 * k), (x + 1.8 * s, y - 1.0 * k), (x, y), ink, 1.0)
+    }
+    disc(mut out, x, y, 2.0 * k, 2.6 * k, ink, 1.0)
+    disc(mut out, x - 0.8 * k, y - 0.6 * k, 0.5 * k, 0.5 * k, 0xFFD166, 1.0)
+    disc(mut out, x + 0.8 * k, y - 0.6 * k, 0.5 * k, 0.5 * k, 0xFFD166, 1.0)
+}
+
+/// Bricks out of line, and the red trim that drips.
+fn masonry(mut out: str, left: bool, start: f64, stop: f64, drip: bool) {
+    let cols = ((stop - start) / 14.0).to_u64()
+    for r in 0..6u64 {
+        for i in 0..cols {
+            let pick = (i * 7u64 + r * 5u64 + i * r) % 6u64
+            if pick > 1u64 { continue }
+            let a = start + i.to_f64() * 14.0 + if r % 2u64 == 0u64 { 0.0 } else { 6.0 }
+            let w = std.num.min(12.5, stop - a)
+            slab(mut out, left, a, w, 7.0 + r.to_f64() * 11.5, 6.5, if pick == 0u64 { 0x14060E } else { 0xFFC9C0 }, if pick == 0u64 { 0.22 } else { 0.09 })
+        }
+    }
+    if !drip { return }
+    slab(mut out, left, start, stop - start, 79.0, 5.0, 0xE0263F, 1.0)
+    for i in 0..((stop - start) / 8.0).to_u64() {
+        let a = start + 1.5 + i.to_f64() * 8.0
+        let h = 2.5 + dice(i * 3u64 + 1u64) * 10.0
+        patch(mut out, left, (a - 1.4, 79.5), (a + 6.4, 79.5), (a + 4.6, 79.0 - h * 0.6), (a + 0.4, 79.0 - h * 0.6), 0xE0263F, 1.0)
+        patch(mut out, left, (a + 0.4, 79.2 - h * 0.6), (a + 4.6, 79.2 - h * 0.6), (a + 3.4, 77.5 - h), (a + 1.6, 77.5 - h), 0xE0263F, 1.0)
+    }
+}
+
+/// Full moon between two stained-glass lancets.
+fn moon_window(mut out: str, left: bool, a: f64, t: f64) {
+    arch(mut out, left, a, 20.5, 34.0, 23.0, 17.0, 0x8C8296)
+    arch(mut out, left, a, 18.0, 36.5, 20.5, 14.5, 0x1B1D4A)
+    let (gx, gy) = on_wall(left, a, 57.0)
+    glow(mut out, gx, gy, 30.0, 30.0, 0xC9A8FF, 0.3)
+    orb(mut out, left, a, 57.0, 10.0, 10.0, 0xFFF1C9, 1.0)
+    orb(mut out, left, a + 3.6, 59.5, 2.0, 2.0, 0xE8D3A0, 1.0)
+    orb(mut out, left, a - 3.0, 53.5, 1.5, 1.5, 0xE8D3A0, 1.0)
+    patch(mut out, left, (a - 18.0, 36.5), (a - 18.0, 45.0), (a - 4.0, 40.0), (a + 4.0, 36.5), 0x2E2A5C, 1.0)
+    patch(mut out, left, (a - 2.0, 36.5), (a + 8.0, 42.0), (a + 18.0, 47.0), (a + 18.0, 36.5), 0x2E2A5C, 1.0)
+    let r = (t * 0.22 + a * 0.01) % 1.0
+    let (bx, by) = on_wall(left, a - 13.0 + r * 26.0, 54.0 + wave(r * 9.0) * 4.0)
+    bat(mut out, bx, by, 0.8, t, 0x120E22)
+    slab(mut out, left, a - 0.7, 1.4, 36.5, 34.0, 0x8C8296, 1.0)
+    slab(mut out, left, a - 20.5, 41.0, 33.0, 3.5, 0xA9A0B4, 1.0)
+    let panes = [0xD4213Du32, 0x7A4FD0u32, 0xF2B64Bu32, 0x2BA38Fu32, 0x3F6FD8u32]
+    for s in [-1.0f64, 1.0f64] {
+        let c = a + s * 30.5
+        arch(mut out, left, c, 8.0, 37.0, 21.0, 13.0, 0x8C8296)
+        arch(mut out, left, c, 6.2, 39.0, 19.0, 10.5, 0x20162B)
+        for i in 0..8u64 { slab(mut out, left, c - 5.4 + (i % 2u64).to_f64() * 5.7, 5.1, 39.8 + (i / 2u64).to_f64() * 5.6, 4.8, panes[(i * 2u64 + i / 2u64) % 5u64], 1.0) }
+    }
+}
+
+/// An ancestor whose eyes follow you.
+fn portrait(mut out: str, left: bool, a: f64, i: u64, t: f64) {
+    let z = 55.0
+    slab(mut out, left, a - 11.0, 24.0, 38.0, 32.0, 0x000000, 0.25)
+    slab(mut out, left, a - 12.0, 24.0, z - 16.0, 32.0, 0xA87A28, 1.0)
+    slab(mut out, left, a - 11.0, 22.0, z - 15.0, 30.0, 0xE0A93F, 1.0)
+    slab(mut out, left, a - 9.0, 18.0, z - 13.0, 26.0, [0x2F4A45u32, 0x4B2B52u32, 0x2E3B66u32][i % 3u64], 1.0)
+    let cat = i % 3u64 == 2u64
+    let face = if cat { 0x5A5068 } else { PALE }
+    patch(mut out, left, (a - 8.0, z - 13.0), (a - 5.0, z - 5.0), (a + 5.0, z - 5.0), (a + 8.0, z - 13.0), [0x1B1524u32, 0x7A1830u32, 0x3A2547u32][i % 3u64], 1.0)
+    if i % 3u64 == 1u64 { orb(mut out, left, a, z + 5.0, 7.0, 7.0, 0xB9B4C6, 1.0) }
+    if cat { for s in [-1.0f64, 1.0f64] { patch(mut out, left, (a + 1.0 * s, z + 5.0), (a + 5.4 * s, z + 11.0), (a + 5.6 * s, z + 2.0), (a + 1.0 * s, z + 2.0), face, 1.0) } }
+    orb(mut out, left, a, z + 1.0, 5.8, 5.8, face, 1.0)
+    if i % 3u64 == 0u64 { patch(mut out, left, (a - 5.8, z + 3.0), (a - 4.0, z + 8.0), (a + 4.0, z + 8.0), (a + 5.8, z + 3.0), 0x1B1524, 1.0) }
+    let look = wave(t * 1.1 + i.to_f64()) * 0.9
+    for s in [-2.4f64, 2.4f64] {
+        slab(mut out, left, a + s - 1.6, 3.2, z, 2.4, if cat { 0xFFD166 } else { 0xFFFFFF }, 1.0)
+        slab(mut out, left, a + s - 0.7 + look, 1.4, z, 2.4, 0x1B1524, 1.0)
+    }
+    slab(mut out, left, a - 2.2, 4.4, z - 2.4, 0.9, 0x9C2B45, 1.0)
+}
+
+/// The lab's results, all ticked but one.
+fn blood_test(mut out: str, a: f64) {
+    slab(mut out, false, a, 78.0, 33.0, 44.0, 0x7A4630, 1.0)
+    slab(mut out, false, a + 2.0, 74.0, 35.0, 40.0, 0xF6EBDD, 1.0)
+    slab(mut out, false, a + 2.0, 74.0, 62.0, 13.0, 0xD4213D, 1.0)
+    pixels(mut out, "BLOOD TEST", a + 5.4, 0.0, 64.4, 1.14, 0xFFF6E3, 1.0)
+    for i in 0..5u64 {
+        let b = a + 7.0 + i.to_f64() * 13.6
+        let bad = i == 3u64
+        slab(mut out, false, b, 6.0, 38.0, 14.0, 0xC9D6E6, 1.0)
+        slab(mut out, false, b + 1.0, 4.0, 39.0, 5.0 + dice(i) * 6.0, if bad { 0x3DBB75 } else { 0xD4213D }, 1.0)
+        slab(mut out, false, b - 0.6, 7.2, 51.0, 2.0, 0x4A3A55, 1.0)
+        if bad { slab(mut out, false, b + 2.0, 2.0, 57.0, 3.6, 0xE8871E, 1.0); slab(mut out, false, b + 2.0, 2.0, 54.4, 1.7, 0xE8871E, 1.0) } else {
+            wall_line(mut out, false, (b + 1.0, 57.6), (b + 2.6, 55.6), 0x2B9C5A, 1.6, 1.0)
+            wall_line(mut out, false, (b + 2.6, 55.6), (b + 6.0, 60.0), 0x2B9C5A, 1.6, 1.0)
+        }
+    }
+}
+
+fn castle_walls(mut out: str, t: f64) {
+    masonry(mut out, true, 0.0, RV, true)
+    masonry(mut out, false, 0.0, LOUNGE, true)
+    masonry(mut out, false, LOUNGE, RU, true)
+    moon_window(mut out, true, 58.0, t)
+    portrait(mut out, true, 128.0, 0u64, t)
+    sconce(mut out, true, 160.0, 52.0, t)
+    portrait(mut out, true, 192.0, 1u64, t)
+    blood_test(mut out, 16.0)
+    sconce(mut out, false, 113.0, 52.0, t)
+    moon_window(mut out, false, 176.0, t)
+    sconce(mut out, false, 238.0, 52.0, t)
+    portrait(mut out, false, 272.0, 2u64, t)
+    portrait(mut out, false, 312.0, 0u64, t)
+}
+
+// Space
+
+/// Window on the void: stars, a planet, and a courier that passes.
+fn viewport(mut out: str, left: bool, a: f64, w: f64, ringed: bool, t: f64) {
+    let z = 36.0
+    let h = 38.0
+    slab(mut out, left, a - 4.0, w + 8.0, z - 4.0, h + 8.0, 0x343B4A, 1.0)
+    slab(mut out, left, a - 2.5, w + 5.0, z - 2.5, h + 5.0, 0x717A8C, 1.0)
+    slab(mut out, left, a, w, z, h, 0x0A0E22, 1.0)
+    orb(mut out, left, a + w * 0.34, z + h * 0.45, w * 0.24, h * 0.36, 0x1D2350, 1.0)
+    for i in 0..22u64 {
+        let size = if wave(t * 2.0 + i.to_f64() * 1.9) > 0.6 { 2.0 } else { 1.2 }
+        slab(mut out, left, a + 2.0 + dice(i + if ringed { 40u64 } else { 0u64 }) * (w - 6.0), size, z + 2.0 + dice(i + 77u64) * (h - 6.0), size, if i % 4u64 == 0u64 { 0xFFD9A0 } else { 0xDCE6FF }, 1.0)
+    }
+    if ringed {
+        let pa = a + w * 0.62
+        let pz = z + h * 0.52
+        orb(mut out, left, pa, pz, 24.0, 5.6, 0xA98A6A, 1.0)
+        orb(mut out, left, pa, pz, 18.0, 3.6, 0x0A0E22, 1.0)
+        orb(mut out, left, pa, pz, 13.0, 13.0, 0xC9683E, 1.0)
+        orb(mut out, left, pa - 2.0, pz + 2.0, 10.0, 10.0, 0xE8935A, 1.0)
+        slab(mut out, left, pa - 10.0, 18.0, pz + 4.0, 2.0, 0xF6C08A, 1.0)
+        patch(mut out, left, (pa - 23.0, pz), (pa, pz - 3.6), (pa, pz - 5.8), (pa - 24.0, pz - 1.0), 0xEBCF9E, 1.0)
+        patch(mut out, left, (pa + 23.0, pz), (pa, pz - 3.6), (pa, pz - 5.8), (pa + 24.0, pz - 1.0), 0xEBCF9E, 1.0)
+    } else {
+        orb(mut out, left, a + w * 0.3, z + h * 0.66, 7.5, 7.5, 0x5C6FA8, 1.0)
+        orb(mut out, left, a + w * 0.3 - 1.5, z + h * 0.66 + 1.5, 5.4, 5.4, 0x8EA4DE, 1.0)
+    }
+    let r = (t * 0.2 + a * 0.013) % 1.0
+    let sa = a + 2.0 + r * (w - 18.0)
+    let sz = z + h - 11.0 - r * 6.0
+    slab(mut out, left, sa + 2.0, 8.0, sz, 2.6, 0xC5CEDC, 1.0)
+    slab(mut out, left, sa + 10.0, 3.0, sz + 0.6, 1.4, 0xC5CEDC, 1.0)
+    slab(mut out, left, sa + 3.0, 3.0, sz + 2.6, 2.0, 0xF07A3C, 1.0)
+    slab(mut out, left, sa, 2.0, sz + 0.5, 1.6, 0x7FE8FF, 1.0)
+    for i in 1..3u64 { slab(mut out, left, a + w * i.to_f64() / 3.0 - 0.8, 1.6, z, h, 0x343B4A, 1.0) }
+}
+
+fn console(mut out: str, left: bool, a: f64, w: f64, t: f64) {
+    slab(mut out, left, a, w, 35.0, 39.0, 0x3C4354, 1.0)
+    slab(mut out, left, a, w, 72.6, 1.4, 0x717A8C, 1.0)
+    slab(mut out, left, a + 3.0, w * 0.5, 53.0, 18.0, 0x0E1A2B, 1.0)
+    for i in 0..5u64 { slab(mut out, left, a + 5.0 + i.to_f64() * (w * 0.5 - 4.0) / 5.0, 3.4, 55.0, 3.0 + (1.0 + wave(t * 4.0 + i.to_f64() * 1.4)) * 5.0, if i % 2u64 == 0u64 { 0x5CC8FF } else { 0xFFC83D }, 1.0) }
+    let lamps = [0xFF6B4Au32, 0xFFC83Du32, 0x59D98Eu32, 0x5CC8FFu32, 0xF4F1EAu32]
+    for i in 0..9u64 {
+        let on = dice(i + (t * 2.0 + dice(i)).to_u64() * 9u64) > 0.35
+        let c = lamps[i % 5u64]
+        slab(mut out, left, a + w * 0.5 + 6.0 + (i % 3u64).to_f64() * (w * 0.5 - 8.0) / 3.0, 4.0, 54.0 + (i / 3u64).to_f64() * 6.0, 3.6, if on { c } else { shade(c, 0.65) }, 1.0)
+    }
+    for i in 0..4u64 {
+        let s = a + 6.0 + i.to_f64() * (w - 10.0) / 4.0
+        slab(mut out, left, s, 1.4, 38.0, 11.0, 0x1C2030, 1.0)
+        slab(mut out, left, s - 1.6, 4.6, 39.0 + (1.0 + wave(t * 0.8 + i.to_f64() * 2.0)) * 3.6, 2.6, WHITE, 1.0)
+    }
+}
+
+/// Turning hologram of a round station.
+fn blueprint(mut out: str, a: f64, t: f64) {
+    slab(mut out, false, a, 82.0, 33.0, 43.0, 0x2A3040, 1.0)
+    slab(mut out, false, a + 2.5, 77.0, 35.5, 38.0, 0x08182B, 1.0)
+    for i in 0..6u64 { slab(mut out, false, a + 8.0 + i.to_f64() * 12.6, 0.7, 35.5, 38.0, 0x12324B, 1.0) }
+    for i in 0..3u64 { slab(mut out, false, a + 2.5, 77.0, 44.0 + i.to_f64() * 10.0, 0.7, 0x12324B, 1.0) }
+    let c = a + 28.0
+    let (gx, gy) = iso(c, 0.0, 54.0)
+    glow(mut out, gx, gy, 40.0, 36.0, 0x59DFFF, 0.3)
+    orb(mut out, false, c, 54.5, 15.0, 15.0, 0x59DFFF, 0.9)
+    orb(mut out, false, c, 54.5, 13.4, 13.4, 0x0C2A42, 1.0)
+    orb(mut out, false, c, 54.5, 13.4 * std.f64.abs(wave(t * 0.9)), 13.4, 0x2A7FA6, 0.8)
+    orb(mut out, false, c + 4.0, 60.0, 4.0, 4.0, 0x59DFFF, 0.9)
+    slab(mut out, false, c - 14.0, 28.0, 53.6, 1.6, 0xFFC83D, 1.0)
+    for i in 0..5u64 {
+        let full = 9.0 + dice(i + 5u64) * 14.0
+        slab(mut out, false, a + 52.0, full * clamp01((t * 0.6 + dice(i)) % 1.6), 66.0 - i.to_f64() * 5.5, 1.8, if i == 0u64 { 0xFFC83D } else { 0x59DFFF }, 1.0)
+    }
+}
+
+fn space_walls(mut out: str, th: Theme, t: f64) {
+    let seam = shade(th.wall, 0.4)
+    for left in [true, false] {
+        let len = if left { RV } else { LOUNGE }
+        slab(mut out, left, 0.0, len, 4.0, 20.0, shade(th.wall, if left { 0.28 } else { 0.42 }), 1.0)
+        slab(mut out, left, 0.0, len, 24.0, 1.6, 0xF07A3C, 1.0)
+        slab(mut out, left, 0.0, len, 79.5, 1.2, seam, 1.0)
+        for i in 0..(len / CELL).to_u64() {
+            let a = i.to_f64() * CELL + 6.0
+            slab(mut out, left, a - 1.5, 6.0, 0.0, WALL, seam, 1.0)
+            slab(mut out, left, a, 3.0, 8.0, 70.0, 0xCFF3FF, 1.0)
+            let (gx, gy) = on_wall(left, a + 1.5, 42.0)
+            glow(mut out, gx, gy, 16.0, 46.0, 0xCFF3FF, 0.3)
+        }
+    }
+    viewport(mut out, true, 24.0, 72.0, false, t)
+    console(mut out, true, 134.0, 48.0, t)
+    slab(mut out, true, 190.0, 24.0, 42.0, 26.0, seam, 1.0)
+    for i in 0..4u64 { slab(mut out, true, 192.0, 20.0, 45.0 + i.to_f64() * 5.6, 3.0, shade(seam, 0.45), 1.0) }
+    console(mut out, false, 20.0, 54.0, t + 3.0)
+    orb(mut out, false, 95.0, 55.0, 14.0, 14.0, shade(seam, 0.3), 1.0)
+    orb(mut out, false, 95.0, 55.0, 11.4, 11.4, 0x0E1A2B, 1.0)
+    orb(mut out, false, 95.0, 55.0, 9.0, 9.0, 0x59D98E, 0.35)
+    wall_line(mut out, false, (95.0, 55.0), (95.0 + wave(t * 2.0) * 8.0, 55.0 + std.f64.cos(t * 2.0) * 8.0), 0x9DFFC4, 1.8, 1.0)
+    viewport(mut out, false, 136.0, 86.0, true, t)
+    blueprint(mut out, 252.0, t)
+}
+
+// The other worlds only show up in the picker, so they are drawn with fewer strokes.
+
+fn tower_walls(mut out: str, th: Theme, t: f64) {
+    masonry(mut out, true, 0.0, RV, false)
+    masonry(mut out, false, 0.0, LOUNGE, false)
+    for left in [true, false] { for i in 0..((if left { RV } else { RU }) / 18.0).to_u64() { slab(mut out, left, i.to_f64() * 18.0, 10.0, WALL, 7.0, tint(th.wall, 0.12), 1.0) } }
+    arch(mut out, true, 58.0, 32.0, 34.0, 20.0, 18.0, 0x3A3542)
+    arch(mut out, true, 58.0, 28.0, 37.0, 17.0, 15.0, 0x5A1420)
+    patch(mut out, true, (38.0, 37.0), (55.0, 58.0), (61.0, 58.0), (78.0, 37.0), 0x1C1218, 1.0)
+    patch(mut out, true, (56.0, 58.0), (54.0, 66.0), (62.0, 66.0), (60.0, 58.0), 0xFF7A3D, 1.0)
+    for i in 0..2u64 {
+        let a = 138.0 + i.to_f64() * 48.0
+        patch(mut out, true, (a - 8.0, 72.0), (a + 8.0, 72.0), (a + 8.0, 42.0), (a, 36.0), if i == 0u64 { 0xA02838 } else { 0x2F7A4C }, 1.0)
+        patch(mut out, true, (a - 8.0, 72.0), (a, 72.0), (a, 36.0), (a - 8.0, 42.0), if i == 0u64 { 0xA02838 } else { 0x2F7A4C }, 1.0)
+        orb(mut out, true, a, 57.0, 4.4, 4.4, 0xFFD166, 1.0)
+    }
+    slab(mut out, false, 18.0, 70.0, 36.0, 40.0, 0xE6D2A0, 1.0)
+    for i in 0..5u64 { patch(mut out, false, (24.0 + i.to_f64() * 11.0, 56.0), (29.0 + i.to_f64() * 11.0, 68.0), (31.0 + i.to_f64() * 11.0, 68.0), (36.0 + i.to_f64() * 11.0, 56.0), 0x8A6A3A, 1.0) }
+    wall_line(mut out, false, (26.0, 42.0), (76.0, 50.0), 0xD4213D, 2.0, 1.0)
+    for a in [112.0f64, 236.0f64] {
+        let (x, y) = on_wall(false, a, 50.0)
+        rect(mut out, x - 1.6, y - 4.0, 3.2, 14.0, 0x6B4A30, 1.0)
+        glow(mut out, x, y - 10.0, 34.0, 34.0, 0xFF9A3D, 0.5)
+        candle(mut out, x, y - 2.0, 2.0, t, a.to_u64())
+    }
+    orb(mut out, false, 176.0, 55.0, 16.0, 16.0, 0xC9973F, 1.0)
+    orb(mut out, false, 176.0, 55.0, 13.0, 13.0, 0x2A5A7E, 1.0)
+    orb(mut out, false, 176.0, 55.0, 4.0, 4.0, 0xFFD166, 1.0)
+    slab(mut out, false, 262.0, 60.0, 40.0, 3.0, 0x6B4A30, 1.0)
+    for i in 0..4u64 { slab(mut out, false, 268.0 + i.to_f64() * 13.0, 3.0, 36.0, 34.0, 0xC9D2DE, 1.0) }
+}
+
+fn school_walls(mut out: str, th: Theme) {
+    for left in [true, false] {
+        let len = if left { RV } else { LOUNGE }
+        slab(mut out, left, 0.0, len, 4.0, 24.0, shade(th.wall, 0.3), 1.0)
+        slab(mut out, left, 0.0, len, 28.0, 2.0, 0xE0AC2E, 1.0)
+    }
+    for a in [40.0f64, 76.0f64] {
+        arch(mut out, true, a, 14.0, 34.0, 24.0, 14.0, WHITE)
+        arch(mut out, true, a, 11.0, 37.0, 21.0, 11.5, 0x1D2A55)
+        orb(mut out, true, a + 3.0, 62.0, 3.0, 3.0, 0xFFF1C9, 1.0)
+        slab(mut out, true, a - 0.8, 1.6, 37.0, 30.0, WHITE, 1.0)
+    }
+    frame_on(mut out, true, 134.0, 40.0, 38.0, 34.0, 0xE6D2A0)
+    for i in 0..5u64 { orb(mut out, true, 142.0 + i.to_f64() * 6.0, 48.0 + dice(i) * 16.0, 2.4, 2.4, [0xD4213Du32, 0x3F6FD8u32, 0x2BA38Fu32][i % 3u64], 1.0) }
+    for i in 0..3u64 { patch(mut out, true, (182.0 + i.to_f64() * 13.0, 70.0), (194.0 + i.to_f64() * 13.0, 70.0), (188.0 + i.to_f64() * 13.0, 56.0), (188.0 + i.to_f64() * 13.0, 56.0), [0xD4213Du32, 0xFFD166u32, WHITE][i], 1.0) }
+    slab(mut out, false, 20.0, 72.0, 36.0, 40.0, 0xE0AC2E, 1.0)
+    slab(mut out, false, 23.0, 66.0, 39.0, 34.0, 0x7CC4F5, 1.0)
+    for i in 0..6u64 { orb(mut out, false, 30.0 + i.to_f64() * 10.0, 49.0, 4.0, 4.0, [0xF6C9A8u32, 0x8D5A3Bu32, 0xFFDCC2u32][i % 3u64], 1.0); slab(mut out, false, 26.0 + i.to_f64() * 10.0, 8.0, 39.0, 7.0, [0xD4213Du32, 0xFFD166u32, 0x6D5BD0u32][i % 3u64], 1.0) }
+    orb(mut out, false, 176.0, 54.0, 26.0, 26.0, 0x8E99AB, 1.0)
+    orb(mut out, false, 176.0, 54.0, 23.0, 23.0, 0x10294A, 1.0)
+    for i in 0..9u64 { orb(mut out, false, 160.0 + dice(i) * 32.0, 42.0 + dice(i + 30u64) * 24.0, 4.4, 3.4, 0x3FB8C8, 1.0) }
+    for a in [262.0f64, 290.0f64, 318.0f64] {
+        arch(mut out, false, a, 11.0, 36.0, 22.0, 13.0, WHITE)
+        arch(mut out, false, a, 8.4, 38.6, 19.4, 11.0, 0x1D2A55)
+    }
+}
+
+fn heroes_walls(mut out: str, th: Theme, t: f64) {
+    skyline(mut out, true, 14.0, 92.0, t)
+    skyline(mut out, true, 122.0, 92.0, t + 2.0)
+    for i in 0..3u64 {
+        let a = 18.0 + i.to_f64() * 34.0
+        slab(mut out, false, a, 30.0, 42.0, 30.0, 0x0E1A2B, 1.0)
+        for k in 0..4u64 { slab(mut out, false, a + 4.0 + k.to_f64() * 6.0, 4.0, 45.0, 6.0 + dice(k + i * 5u64) * 16.0, [0x5CC8FFu32, 0xF2B64Bu32, 0x59D98Eu32][i], 1.0) }
+    }
+    for i in 0..5u64 { orb(mut out, false, 146.0 + i.to_f64() * 20.0, 60.0 - (i % 2u64).to_f64() * 14.0, 8.0, 8.0, [0xD4213Du32, 0x3F6FD8u32, 0xF2B64Bu32, 0x2BA38Fu32, 0x7A4FD0u32][i], 1.0); orb(mut out, false, 146.0 + i.to_f64() * 20.0, 60.0 - (i % 2u64).to_f64() * 14.0, 4.0, 4.0, WHITE, 1.0) }
+    for i in 0..3u64 {
+        let a = 262.0 + i.to_f64() * 28.0
+        slab(mut out, false, a, 20.0, 6.0, 64.0, 0x16324A, 1.0)
+        slab(mut out, false, a + 6.0, 8.0, 14.0, 30.0, [0xD4213Du32, 0xC5CEDCu32, 0xC9812Fu32][i], 1.0)
+        orb(mut out, false, a + 10.0, 50.0, 5.0, 6.0, [0xF2B64Bu32, 0x5CC8FFu32, 0xE8A04Au32][i], 1.0)
+        let (x, y) = on_wall(false, a + 10.0, 40.0)
+        glow(mut out, x, y, 18.0, 40.0, 0x5CC8FF, 0.25)
+    }
+    slab(mut out, false, 0.0, LOUNGE, 79.0, 1.6, th.edge, 1.0)
+}
+
+fn paper_walls(mut out: str, th: Theme) {
+    for left in [true, false] {
+        let len = if left { RV } else { LOUNGE }
+        slab(mut out, left, 0.0, len, 4.0, 26.0, if left { 0x9A7B52 } else { 0x7C6240 }, 1.0)
+        for i in 0..(len / 14.0).to_u64() { slab(mut out, left, i.to_f64() * 14.0, 1.2, 4.0, 26.0, 0x5E4A30, 0.6) }
+    }
+    for b in [(true, 20.0f64), (false, 142.0f64)] {
+        frame_on(mut out, b.0, b.1, 72.0, 36.0, 38.0, 0x2B3040)
+        for i in 0..8u64 { slab(mut out, b.0, b.1 + 2.5, 67.0, 40.0 + i.to_f64() * 4.2, 2.6, WHITE, 1.0) }
+    }
+    frame_on(mut out, true, 136.0, 28.0, 38.0, 34.0, 0x2A2F3F)
+    patch(mut out, true, (139.0, 41.0), (150.0, 62.0), (152.0, 62.0), (161.0, 41.0), 0xE8935A, 1.0)
+    frame_on(mut out, true, 172.0, 28.0, 38.0, 34.0, 0x3E9BC0)
+    orb(mut out, true, 186.0, 54.0, 7.0, 8.0, 0xE9A35B, 1.0)
+    frame_on(mut out, false, 18.0, 74.0, 36.0, 40.0, 0xFFFFFF)
+    // Sales, as they are.
+    let z = [70.0f64, 66.0f64, 67.0f64, 58.0f64, 54.0f64, 47.0f64, 42.0f64]
+    for i in 0..6u64 { wall_line(mut out, false, (28.0 + i.to_f64() * 9.0, z[i]), (37.0 + i.to_f64() * 9.0, z[i + 1u64]), 0xD4213D, 2.4, 1.0) }
+    clock(mut out, 114.0, 1.0)
+    frame_on(mut out, false, 256.0, 30.0, 40.0, 32.0, 0x2B7A5A)
+    frame_on(mut out, false, 296.0, 30.0, 40.0, 26.0, 0xF6EBDD)
+    slab(mut out, false, 301.0, 20.0, 54.0, 2.0, 0x5E4A30, 1.0)
+    slab(mut out, false, 301.0, 14.0, 49.0, 2.0, 0x5E4A30, 1.0)
+    slab(mut out, false, 0.0, LOUNGE, 79.0, 1.4, shade(th.wall, 0.3), 1.0)
+}

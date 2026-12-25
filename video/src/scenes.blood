@@ -1,0 +1,649 @@
+/// The scenes, in order. Each gets the seconds since it started.
+namespace film
+
+// Title, tour and map: one long camera move.
+
+fn office_scene(mut out: str, fonts: Fonts, t: f64) {
+    let hero = aim(MIDDLE, 1672.0 - t * 6.0, 600.0, 2.2 + t * 0.012)
+    let wide = aim(MIDDLE, 1040.0, 650.0, 1.86 + clamp01((t - 4.0) / 4.0) * 0.05)
+    let typing = aim((-26.0, 12.0), 1080.0, 520.0, 5.0)
+    let asleep = aim((226.0, 118.0), 1000.0, 540.0, 5.0)
+    let rug = aim((300.0, 205.0), 1010.0, 520.0, 3.5)
+    let floor = aim((226.0, 404.0), 960.0, 566.0, 0.985 + clamp01((t - 14.0) / 4.0) * 0.03)
+    let cam = travel(hero, wide, glide(t, T_INTRO - 0.35, 1.3))
+    cam = travel(cam, typing, glide(t, T_STATES - 0.4, 1.0))
+    cam = travel(cam, asleep, glide(t, 9.2, 0.9))
+    cam = travel(cam, rug, glide(t, 10.9, 0.9))
+    cam = travel(cam, floor, glide(t, T_MAP - 0.2, 1.5))
+    backdrop(mut out, 0x7A83F0, 1100.0, 560.0, t)
+
+    let left = 10.2
+    let there = 12.0
+    let crew: Vec<Member> = [at_desk(0, ADA, .Type), at_desk(1, LIN, .Type), at_desk(4, SLEEPER, .Nap), you()]
+    crew.push(if t < left { at_desk(2, RED_HEAD, .Type) } else if t < there { walker(RED_HEAD, way_to_rug(), (t - left) / (there - left)) } else { Member { u: 398.0, v: 74.0, look: RED_HEAD, act: .Wave, m: -1.0, alert: spring(t, there + 0.05, 0.35) } })
+    let far = glide(t, T_MAP - 0.2, 1.0)
+    film(mut out, cam)
+    room(mut out, OFFICE, crew, "STUDIO", t, "a")
+    if t > T_MAP - 0.2 { other_offices(mut out, t) }
+    close(mut out)
+
+    // Title.
+    let gone = clamp01((T_INTRO + 0.05 - t) / 0.45)
+    if gone > 0.0 {
+        open(mut out, gone)
+        out.push("<defs><linearGradient id=\"side\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#0B0D16\" stop-opacity=\"0.85\"/><stop offset=\"0.62\" stop-color=\"#0B0D16\" stop-opacity=\"0.6\"/><stop offset=\"1\" stop-color=\"#0B0D16\" stop-opacity=\"0\"/></linearGradient></defs><path d=\"M0 0H1060V1080H0Z\" fill=\"url(#side)\"/>")
+        text(mut out, fonts, "serif", 90.0, 452.0, 200.0, AMBER, 1.0, "Work OS")
+        rect(mut out, 98.0, 500.0, 96.0 + 24.0 * wave(t * 0.8), 8.0, RED, 1.0)
+        text(mut out, fonts, "serif", 96.0, 606.0, 72.0, INK, 1.0, "Don't sweat on your work,")
+        text(mut out, fonts, "serif", 96.0, 690.0, 72.0, AMBER, 1.0, "blood.")
+        drop(mut out, 96.0 + width(fonts, "serif", 72.0, 0.0, "blood.") + 34.0, 675.0 + std.f64.abs(wave(t * 2.0)) * 5.0, 13.0, BLOOD)
+        text(mut out, fonts, "sans", 98.0, 776.0, 33.0, 0xC9CEE4, 1.0, "A tiny isometric office for your coding agents")
+        close(mut out)
+    }
+    caption(mut out, fonts, 150.0, t - T_INTRO - 0.5, T_STATES - T_INTRO - 0.7, "A desk per project", "Every session is an employee")
+    plate(mut out, fonts, 852.0, t - 7.7, 1.75, "Working ones type.", "opencode and Claude Code sessions", TEAL)
+    plate(mut out, fonts, 852.0, t - 9.6, 1.55, "Idle ones nap.", "Do not wake them. They earned it.", PURPLE)
+    plate(mut out, fonts, 852.0, t - 11.3, 1.9, "Waiting ones walk over and wave.", "They need an answer from you.", RED)
+    let m = t - T_MAP - 0.8
+    if m > 0.0 { rising(mut out, fonts, "serif", 94.0, 852.0, 80.0, INK, m, "One floor,") }
+    caption(mut out, fonts, 936.0, m - 0.15, T_ANSWER - T_MAP, "every office.", "One per folder, joined by corridors")
+    let hud = ease(t, T_INTRO + 0.6, 0.5)
+    if t < T_MAP + 0.7 { counters(mut out, fonts, if t < left { 3u64 } else { if t < there { 3u64 } else { 2u64 } }, 1, if t < there { 0u64 } else { 1u64 }, hud * (1.0 - far), 1.0 - ease(t, there, 0.7) * 1.0) } else { counters(mut out, fonts, 9, 4, 2, ease(t, T_MAP + 0.8, 0.5), 0.0) }
+    if t > T_MAP + 0.7 {
+        office_tab(mut out, fonts, cam, 0.0, 0.0, "studio", 3, 1, t - T_MAP - 0.8)
+        office_tab(mut out, fonts, cam, GAP_U, 0.0, "platform", 3, 1, t - T_MAP - 0.95)
+        office_tab(mut out, fonts, cam, 0.0, GAP_V, "oss", 3, 0, t - T_MAP - 1.1)
+        office_tab(mut out, fonts, cam, GAP_U, GAP_V, "clients", 2, 0, t - T_MAP - 1.25)
+    }
+}
+
+/// From one office to the next, floor included.
+const GAP_U: f64 = 648.0
+const GAP_V: f64 = 422.0
+
+fn hallway(mut out: str, u: f64, v: f64, w: f64, d: f64) {
+    flat(mut out, u, v, w, d, -60.0, 0x000000, 0.25)
+    block(mut out, u, v, w, d, -11.0, 11.0, 0x343750)
+    if w > d {
+        flat(mut out, u, v + d / 2.0 - 2.0, w, 4.0, 0.1, 0xD9A03F, 0.8)
+        flat(mut out, u, v + 3.0, w, 2.0, 0.1, 0x5A5F80, 1.0)
+        flat(mut out, u, v + d - 5.0, w, 2.0, 0.1, 0x5A5F80, 1.0)
+    } else {
+        flat(mut out, u + w / 2.0 - 2.0, v, 4.0, d, 0.1, 0xD9A03F, 0.8)
+        flat(mut out, u + 3.0, v, 2.0, d, 0.1, 0x5A5F80, 1.0)
+        flat(mut out, u + w - 5.0, v, 2.0, d, 0.1, 0x5A5F80, 1.0)
+    }
+}
+
+fn passer(mut out: str, look: Look, path: Vec<(f64, f64)>, f: f64, t: f64) {
+    let m = walker(look, path, f)
+    let p = iso(m.u, m.v, 0.0)
+    stander(mut out, p.0, p.1, look, m.m, m.back, .Walk, t)
+}
+
+fn other_offices(mut out: str, t: f64) {
+    let s = t - T_MAP
+    let looks = [ADA, LIN, SAM, SLEEPER]
+    let b: Vec<Member> = [at_desk(0, SAM, .Type), at_desk(1, SLEEPER, .Type), at_desk(2, LIN, .Nap), at_desk(4, ADA, .Type), Member { u: 398.0, v: 74.0, look: Look { style: .Long, ..SAM }, act: .Wave, m: -1.0, alert: 1.0 }]
+    let c: Vec<Member> = [at_desk(0, LIN, .Type), at_desk(2, SAM, .Type), at_desk(3, RED_HEAD, .Nap), at_desk(4, SLEEPER, .Type)]
+    let d: Vec<Member> = [at_desk(1, ADA, .Type), at_desk(2, SLEEPER, .Nap)]
+    hallway(mut out, RU, 92.0, GAP_U - RU, 44.0)
+    passer(mut out, looks[1], [(420.0, 114.0), (620.0, 114.0)], s * 0.3, t)
+    room_at(mut out, GAP_U, 0.0, Theme { wall: 0x3FAF9F, ..OFFICE }, b, "PLATFORM", t + 1.7, "b")
+    hallway(mut out, 290.0, RV, 44.0, GAP_V - RV)
+    passer(mut out, looks[2], [(312.0, 220.0), (312.0, 400.0)], s * 0.28 - 0.1, t + 0.4)
+    room_at(mut out, 0.0, GAP_V, Theme { wall: 0x8B7BE8, ..OFFICE }, c, "OSS", t + 3.1, "c")
+    hallway(mut out, GAP_U + 290.0, RV, 44.0, GAP_V - RV)
+    passer(mut out, looks[0], [(GAP_U + 312.0, 330.0), (GAP_U + 312.0, 118.0), (GAP_U + 226.0, 118.0)], s * 0.26, t + 0.2)
+    hallway(mut out, RU, GAP_V + 92.0, GAP_U - RU, 44.0)
+    passer(mut out, looks[3], [(430.0, GAP_V + 114.0), (620.0, GAP_V + 114.0)], s * 0.3 - 0.25, t + 0.7)
+    room_at(mut out, GAP_U, GAP_V, Theme { wall: 0xE3A33F, ..OFFICE }, d, "CLIENTS", t + 4.6, "d")
+}
+
+fn room_at(mut out: str, u: f64, v: f64, th: Theme, crew: Vec<Member>, sign: str, t: f64, id: str) {
+    let p = iso(u, v, 0.0)
+    place(mut out, p.0, p.1, 1.0)
+    room(mut out, th, crew, sign, t, id)
+    close(mut out)
+}
+
+fn office_tab(mut out: str, fonts: Fonts, cam: Cam, u: f64, v: f64, name: str, count: u64, waiting: u64, t: f64) {
+    if t <= 0.0 { return }
+    let p = cam.see(iso(u, v, WALL))
+    let nw = width(fonts, "semi", 31.0, 0.0, name)
+    let w = nw + 74.0 + if waiting > 0u64 { 52.0 } else { 0.0 }
+    let k = spring(t, 0.0, 0.4)
+    place(mut out, p.0, p.1 - 6.0, k)
+    let x = 0.0 - w / 2.0
+    panel(mut out, x, -30.0, w, 60.0, PANEL, EDGE)
+    text(mut out, fonts, "semi", x + 22.0, 11.0, 31.0, INK, 1.0, name)
+    text(mut out, fonts, "semi", x + 34.0 + nw, 11.0, 31.0, AMBER, 1.0, "$count")
+    if waiting > 0u64 {
+        rounded(mut out, x + w - 58.0, -19.0, 38.0, 38.0, 6.0, 0xFFFFFF, 1.0)
+        rounded(mut out, x + w - 55.0, -16.0, 32.0, 32.0, 4.0, 0xD63F1E, 1.0)
+        text_mid(mut out, fonts, "semi", x + w - 39.0, 9.0, 25.0, 0xFFFFFF, 1.0, "$waiting")
+    }
+    close(mut out)
+}
+
+// Answer in place
+
+fn chip(mut out: str, fonts: Fonts, x: f64, y: f64, label: str, ink: u32) -> f64 {
+    let w = width(fonts, "semi", 25.0, 0.0, label) + 28.0
+    rounded(mut out, x, y, w, 40.0, 4.0, ink, 1.0)
+    text(mut out, fonts, "semi", x + 14.0, y + 29.0, 25.0, 0x15161E, 1.0, label)
+    w
+}
+
+/// Someone's face in a frame.
+fn face(mut out: str, x: f64, y: f64, s: f64, look: Look, bg: u32, t: f64) {
+    panel(mut out, x, y, s, s, bg, EDGE)
+    place(mut out, x + s * 0.5, y + s * 0.5, s / 26.0)
+    rect(mut out, -7.0, 7.0, 14.0, 5.2, costumed_shirt(look), 1.0)
+    rect(mut out, 1.6, 7.0, 5.4, 5.2, shade(costumed_shirt(look), 0.18), 1.0)
+    head(mut out, 0.0, 1.4, look, 1.0, false, true, t)
+    close(mut out)
+}
+
+/// A pasted screenshot, with its name.
+fn picture(mut out: str, fonts: Fonts, x: f64, y: f64, k: f64) {
+    if k <= 0.0 { return }
+    place(mut out, x + 110.0, y + 36.0, k)
+    panel(mut out, -110.0, -36.0, 254.0, 72.0, 0x2E3352, AMBER)
+    rect(mut out, -98.0, -24.0, 60.0, 48.0, 0x7CC4F5, 1.0)
+    quad(mut out, (-98.0, 24.0), (-78.0, -6.0), (-62.0, 12.0), (-54.0, 24.0), 0x2F9E62, 1.0)
+    quad(mut out, (-70.0, 24.0), (-54.0, 2.0), (-38.0, 24.0), (-38.0, 24.0), 0x57D08B, 1.0)
+    disc(mut out, -50.0, -13.0, 5.0, 5.0, 0xFFF1C9, 1.0)
+    text(mut out, fonts, "sans", -24.0, 9.0, 26.0, INK, 1.0, "mockup.png")
+    close(mut out)
+}
+
+fn answer_scene(mut out: str, fonts: Fonts, s: f64) {
+    let t = s + T_ANSWER
+    let sent = 2.45
+    backdrop(mut out, 0x7A83F0, 500.0, 400.0, t)
+    let cam = travel(aim((316.0, 206.0), 480.0, 400.0, 4.2), aim((316.0, 206.0), 480.0, 400.0, 4.5), glide(s, 0.0, 6.8))
+    let crew: Vec<Member> = [at_desk(4, SLEEPER, .Nap)]
+    // Answered, so back to the desk.
+    let calls = s < sent || s > 3.4 && s < 4.5
+    let bubble = if s < 3.4 { 1.0 - ease(s, sent, 0.25) } else { spring(s, 3.4, 0.3) * (1.0 - ease(s, 4.5, 0.2)) }
+    crew.push(if s < 4.85 { Member { u: 398.0, v: 74.0, look: RED_HEAD, act: if calls { .Wave } else { .Stand }, m: 1.0, alert: bubble } } else { walker(RED_HEAD, [(398.0, 74.0), (340.0, 74.0), (340.0, 109.0), (226.0, 109.0), (226.0, 50.0), (144.0, 50.0)], (s - 4.85) / 2.2) })
+    film(mut out, cam)
+    room(mut out, OFFICE, crew, "", t, "a")
+    close(mut out)
+    out.push("<defs><linearGradient id=\"dim\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0.3\" stop-color=\"#0B0D16\" stop-opacity=\"0.05\"/><stop offset=\"0.62\" stop-color=\"#0B0D16\" stop-opacity=\"0.8\"/></linearGradient></defs><path d=\"M0 0H1920V1080H0Z\" fill=\"url(#dim)\"/>")
+    vignette(mut out, 0.0, 0.6)
+    plate(mut out, fonts, 72.0, s - 0.15, 6.6, "Answer in place.", "No hunting for the right terminal.", AMBER)
+
+    // The discussion, on the right.
+    let e = ease(s, 0.3, 0.6)
+    let x = 920.0 + (1.0 - e) * 1000.0
+    card(mut out, x, 72.0, 904.0, 690.0, 0x1A1D30, EDGE)
+    rect(mut out, x + 5.0, 77.0, 894.0, 72.0, PANEL, 1.0)
+    text(mut out, fonts, "semi", x + 34.0, 124.0, 31.0, INK, 1.0, "Pick a database")
+    text(mut out, fonts, "sans", x + 870.0 - width(fonts, "sans", 26.0, 0.0, "web-shop, main"), 122.0, 26.0, MUTED, 1.0, "web-shop, main")
+    says(mut out, fonts, x, 178.0, s - 0.7, false, "Postgres or SQLite for the prototype?")
+    says(mut out, fonts, x, 268.0, s - sent - 0.1, true, "Postgres, keep it simple.")
+    says(mut out, fonts, x, 358.0, s - 3.0, false, "Creating the schema.")
+    let asks = s - 3.4
+    let yes = 4.45
+    if asks > 0.0 {
+        let k = spring(asks, 0.0, 0.35)
+        let ok = ease(s, yes, 0.25)
+        place(mut out, x + 452.0, 526.0, k)
+        panel(mut out, -418.0, -78.0, 836.0, 156.0, mix(0x2E2716, 0x17332B, ok), mix(AMBER, MINT, ok))
+        text(mut out, fonts, "semi", -388.0, -26.0, 29.0, mix(AMBER, MINT, ok), 1.0, if s < yes + 0.05 { "opencode asks to read a file" } else { "Allowed once" })
+        text(mut out, fonts, "mono", -388.0, 32.0, 27.0, INK, 1.0, "../shared/config.json")
+        open(mut out, 1.0 - ease(s, yes + 0.2, 0.3))
+        keycap(mut out, fonts, 116.0, -44.0, 72.0, "y", during(s, yes - 0.1, yes + 0.6, 0.1))
+        text(mut out, fonts, "sans", 204.0, 2.0, 27.0, INK, 1.0, "yes")
+        keycap(mut out, fonts, 272.0, -44.0, 72.0, "n", 0.0)
+        text(mut out, fonts, "sans", 360.0, 2.0, 27.0, MUTED, 1.0, "no")
+        close(mut out)
+        let tick = spring(s, yes + 0.35, 0.35)
+        if s > yes + 0.35 {
+            disc(mut out, 356.0, 0.0, 34.0 * tick, 34.0 * tick, MINT, 1.0)
+            stroke(mut out, "M${n(356.0 - 14.0 * tick)} 1L${n(356.0 - 4.0 * tick)} ${n(12.0 * tick)}L${n(356.0 + 15.0 * tick)} ${n(-11.0 * tick)}", 0x17332B, 7.0, 1.0)
+        }
+        close(mut out)
+    }
+    let use_it = s - 6.0
+    if use_it > 0.0 {
+        says(mut out, fonts, x, 640.0, use_it, true, "Build this one.")
+        picture(mut out, fonts, x + 330.0, 638.0, spring(use_it, 0.05, 0.3))
+    }
+
+    // The panel below, with the reply box.
+    let f = ease(s, 0.05, 0.55)
+    let y = 800.0 + (1.0 - f) * 300.0
+    card(mut out, 96.0, y, 1728.0, 216.0, PANEL, EDGE)
+    face(mut out, 122.0, y + 26.0, 164.0, RED_HEAD, 0x1B5F5A, t)
+    let cw = chip(mut out, fonts, 316.0, y + 32.0, "opencode", TEAL)
+    text(mut out, fonts, "semi", 336.0 + cw, y + 64.0, 34.0, INK, 1.0, "Pick a database")
+    text(mut out, fonts, "sans", 316.0, y + 126.0, 32.0, INK, 1.0, if s < sent { "asks: Postgres or SQLite for the prototype?" } else if s < 3.4 || s > yes { "Working on it" } else { "asks permission to read a file" })
+    text(mut out, fonts, "sans", 316.0, y + 178.0, 26.0, MUTED, 1.0, "Enter sends, Ctrl+V pastes text, screenshots or files")
+    let bx = 1130.0
+    let focus = s > 0.9
+    panel(mut out, bx, y + 26.0, 668.0, 164.0, 0x12141F, if focus { AMBER } else { EDGE })
+    let line = if s < sent { typed("Postgres, keep it simple.", s - 1.1, 22.0) } else if s < 5.2 || s > 6.0 { "" } else { typed("Build this one.", s - 5.3, 28.0) }
+    if line.is_empty() && !(s > 1.0 && s < sent) && !(s > 4.8 && s < 6.0) { text(mut out, fonts, "sans", bx + 30.0, y + 76.0, 30.0, 0x7A819E, 1.0, "Reply to opencode...") }
+    text(mut out, fonts, "sans", bx + 30.0, y + 76.0, 30.0, INK, 1.0, line)
+    if focus && (t * 2.4) % 1.0 < 0.55 { rect(mut out, bx + 32.0 + width(fonts, "sans", 30.0, 0.0, line), y + 49.0, 3.0, 35.0, AMBER, 1.0) }
+    if s < 6.0 { picture(mut out, fonts, bx + 24.0, y + 102.0, spring(s, 4.95, 0.3)) }
+    let enter = std.num.max(during(s, sent - 0.15, sent + 0.2, 0.1), during(s, 5.85, 6.2, 0.1))
+    keycap(mut out, fonts, bx + 534.0, y + 108.0, 58.0, "Enter", enter)
+}
+
+/// One message of the discussion: theirs on the left, yours on the right.
+fn says(mut out: str, fonts: Fonts, x: f64, y: f64, t: f64, mine: bool, words: str) {
+    if t <= 0.0 { return }
+    let e = ease(t, 0.0, 0.35)
+    let w = width(fonts, "sans", 30.0, 0.0, words) + 52.0
+    let left = if mine { x + 870.0 - w } else { x + 34.0 }
+    open(mut out, clamp01(t / 0.12))
+    rounded(mut out, left, y + (1.0 - e) * 26.0, w, 70.0, 12.0, if mine { AMBER } else { 0x2E3352 }, 1.0)
+    text(mut out, fonts, "sans", left + 26.0, y + (1.0 - e) * 26.0 + 46.0, 30.0, if mine { 0x20222D } else { INK }, 1.0, words)
+    close(mut out)
+}
+
+// Thoughts
+
+fn thoughts_scene(mut out: str, fonts: Fonts, s: f64) {
+    let t = s + T_THOUGHTS
+    let a = aim((-24.0, -4.0), 960.0, 610.0, 5.1)
+    let b = aim((92.0, 54.0), 960.0, 610.0, 5.1)
+    let c = aim((238.0, 112.0), 960.0, 640.0, 5.8)
+    let cam = travel(travel(a, b, glide(s, 3.75, 0.8)), c, glide(s, 7.05, 0.9))
+    let push = 1.0 + wave(s * 0.5) * 0.012
+    cam = travel(cam, aim(((960.0 - cam.x) / cam.k, (600.0 - cam.y) / cam.k), 960.0, 600.0, cam.k * push), 1.0)
+    backdrop(mut out, 0x7A83F0, 960.0, 500.0, t)
+    film(mut out, cam)
+    room(mut out, OFFICE, [at_desk(0, ADA, .Type), at_desk(1, LIN, .Type), at_desk(2, RED_HEAD, .Type), at_desk(3, SAM, .Type), at_desk(4, SLEEPER, .Nap)], "", t, "a")
+    close(mut out)
+    // Lights down for the dreams.
+    rect(mut out, 0.0, 0.0, W, H, 0x1B1450, 0.34 * glide(s, 7.05, 0.9))
+    vignette(mut out, 0.25, 0.5)
+    let one = cam.see(head_at(0, false))
+    let two = cam.see(head_at(1, false))
+    let three = cam.see(head_at(2, false))
+    let four = cam.see(head_at(3, false))
+    let five = cam.see(head_at(4, true))
+    thought(mut out, fonts, one, ["We should rebuild", "this in Rust..."], t, T_THOUGHTS + 0.35, T_THOUGHTS + 2.2, 1.0, false)
+    thought(mut out, fonts, two, ["It's always DNS."], t, T_THOUGHTS + 2.3, T_THOUGHTS + 3.85, -1.0, false)
+    thought(mut out, fonts, three, ["This regex made sense", "an hour ago."], t, T_THOUGHTS + 4.0, T_THOUGHTS + 5.75, 1.0, false)
+    thought(mut out, fonts, four, ["Tests pass.", "Suspicious."], t, T_THOUGHTS + 5.85, T_THOUGHTS + 7.2, -1.0, false)
+    thought(mut out, fonts, five, ["A world without", "merge conflicts..."], t, T_THOUGHTS + 7.6, T_THOUGHTS + 9.05, 1.0, true)
+    thought(mut out, fonts, five, ["Vim... how do I", "get out..."], t, T_THOUGHTS + 9.15, T_THOUGHTS + 10.45, -1.0, true)
+    thought(mut out, fonts, five, ["sleep(8 * 60 * 60)"], t, T_THOUGHTS + 10.55, T_WORLDS, 1.0, true)
+    plate(mut out, fonts, 852.0, s - 0.1, 7.0, "What's on their mind?", "Little clouds, at their desks...", TEAL)
+    plate(mut out, fonts, 852.0, s - 7.3, 4.4, "And in their sleep.", "Built-in jokes. Your projects stay out of it.", PURPLE)
+}
+
+// Worlds
+
+fn dressed(look: Look, costume: Costume) -> Look { Look { costume, ..look } }
+
+fn castle_crew() -> Vec<Member> {
+    [at_desk(0, dressed(SAM, .Vampire), .Type), at_desk(1, dressed(ADA, .Werewolf), .Type), at_desk(2, dressed(LIN, .Bat), .Nap), at_desk(3, dressed(RED_HEAD, .Witch), .Type), at_desk(4, dressed(SLEEPER, .Ghost), .Type), Member { u: 398.0, v: 78.0, look: dressed(SAM, .Mummy), act: .Wave, m: -1.0, alert: 1.0 }]
+}
+
+fn space_crew() -> Vec<Member> {
+    [at_desk(0, dressed(ADA, .Trooper), .Type), at_desk(1, dressed(SAM, .Elder), .Type), at_desk(2, dressed(LIN, .Furry), .Nap), at_desk(3, dressed(Look { style: .Short, ..ADA }, .Pilot), .Type), at_desk(4, dressed(SLEEPER, .Droid), .Type), Member { u: 398.0, v: 78.0, look: dressed(SAM, .Monk), act: .Wave, m: -1.0, alert: 1.0 }]
+}
+
+/// Squares that close over the picture from corner to corner, then open again.
+fn wipe(mut out: str, t: f64, at: f64, ink: u32) {
+    let u = (t - at) / 0.34
+    if u <= -1.0 || u >= 1.0 { return }
+    let size = 80.0
+    let d = ""
+    for r in 0..14u64 {
+        for c in 0..24u64 {
+            let lag = (r + c).to_f64() / 36.0
+            let k = if u < 0.0 { clamp01((1.0 + u) * 2.0 - lag) } else { 1.0 - clamp01(u * 2.0 - lag) }
+            if k <= 0.0 { continue }
+            let g = size * k + 1.0
+            d.push("M${n(c.to_f64() * size + (size - g) / 2.0)} ${n(r.to_f64() * size + (size - g) / 2.0)}h${n(g)}v${n(g)}h-${n(g)}Z")
+        }
+    }
+    shape(mut out, d, ink, 1.0)
+}
+
+fn worlds_scene(mut out: str, fonts: Fonts, s: f64) {
+    let castle = 3.0
+    let space = 8.6
+    if s < castle { picker(mut out, fonts, s) } else if s < space {
+        one_world(mut out, fonts, s - castle, CASTLE, castle_crew(), "Blood Castle", "Same agents, same work, other costumes.", ["I want to suck your blood...", "after this build."], ["Blood type?", "Strongly typed."], ["The sun... argh...", "light mode..."])
+    } else {
+        one_world(mut out, fonts, s - space, SPACE, space_crew(), "Space Opera", "A long time ago, in a repo far away...", ["These are not the bugs", "you're looking for."], ["May the source", "be with you."], ["I am your fork..."])
+    }
+    // w opens the picker, the number picks.
+    let k = during(s, space - 1.0, space + 0.02, 0.12)
+    if k > 0.0 {
+        open(mut out, k)
+        card(mut out, 1500.0, 850.0, 324.0, 160.0, PANEL, EDGE)
+        keycap(mut out, fonts, 1538.0, 880.0, 92.0, "w", during(s, space - 0.75, space - 0.45, 0.08))
+        keycap(mut out, fonts, 1690.0, 880.0, 92.0, "7", during(s, space - 0.4, space, 0.08))
+        close(mut out)
+    }
+    wipe(mut out, s, castle, 0xB01F3A)
+    wipe(mut out, s, space, 0x0C1020)
+}
+
+fn one_world(mut out: str, fonts: Fonts, s: f64, th: Theme, crew: Vec<Member>, name: str, sub: str, first: Vec<str>, second: Vec<str>, dream: Vec<str>) {
+    let t = s + 40.0
+    let wide = aim(MIDDLE, 960.0, 560.0, 1.92 + s * 0.03)
+    let desks = aim((-26.0, 4.0), 960.0, 640.0, 4.9)
+    let nap = aim((112.0, 52.0), 960.0, 640.0, 5.2)
+    let cam = travel(travel(wide, desks, glide(s, 0.95, 0.9)), nap, glide(s, 4.0, 0.7))
+    backdrop(mut out, th.air, 960.0, 560.0, t)
+    film(mut out, cam)
+    room(mut out, th, crew, "STUDIO", t, "a")
+    let p = iso(208.0, 74.0, 0.0)
+    if th.deco == .Castle { count_boss(mut out, p.0, p.1, t) } else { overlord(mut out, p.0, p.1, t) }
+    close(mut out)
+    rect(mut out, 0.0, 0.0, W, H, 0x1B1450, 0.26 * glide(s, 4.0, 0.7))
+    vignette(mut out, 0.2, 0.5)
+    thought(mut out, fonts, cam.see(head_at(0, false)), first, s, 1.35, 3.0, 1.0, false)
+    thought(mut out, fonts, cam.see(head_at(1, false)), second, s, 3.05, 4.25, -1.0, false)
+    thought(mut out, fonts, cam.see(head_at(2, true)), dream, s, 4.35, 5.6, 1.0, true)
+    plate(mut out, fonts, 852.0, s - 0.1, 9.0, name, sub, th.edge)
+}
+
+const WORLD_NAMES: [str; 8] = ["Office", "Dark Tower", "Mutant School", "Hero Tower", "Paper Company", "Blood Castle", "Space Opera", "Multiverse"]
+const WORLD_BOSSES: [str; 8] = ["You", "The Eye", "The Telepath", "The Tower's AI", "Regional Manager", "The Count", "The Overlord", "You"]
+
+fn world_crew(i: u64) -> Vec<Member> {
+    match i {
+        1 => [at_desk(0, dressed(Look { hat: 0x5B6FA8, ..SAM }, .Wizard), .Type), at_desk(2, dressed(RED_HEAD, .Horns), .Type)],
+        2 => [at_desk(0, dressed(LIN, .Visor), .Type), at_desk(2, dressed(SAM, .Furry), .Type)],
+        3 => [at_desk(0, dressed(SAM, .Hero), .Type), at_desk(2, dressed(ADA, .Droid), .Type)],
+        5 => castle_crew(),
+        6 => space_crew(),
+        _ => [at_desk(0, ADA, .Type), at_desk(1, LIN, .Type), at_desk(2, RED_HEAD, .Type), you()],
+    }
+}
+
+fn picker(mut out: str, fonts: Fonts, s: f64) {
+    let t = s + T_WORLDS
+    backdrop(mut out, 0x7C6BE8, 960.0, 560.0, t)
+    rising(mut out, fonts, "serif", 94.0, 126.0, 80.0, INK, s - 0.1, "Pick a world")
+    text(mut out, fonts, "sans", 560.0, 122.0, 33.0, 0xC9CEE4, ease(s, 0.35, 0.4), "Same agents, same work, other costumes.")
+    let hit = 2.05
+    // The cursor strolls over to number 6.
+    let on = if s < 0.9 { 0u64 } else if s < 1.2 { 1u64 } else if s < 1.5 { 2u64 } else { 5u64 }
+    let themes = [OFFICE, TOWER, SCHOOL, HEROES, PAPER, CASTLE, SPACE, OFFICE]
+    for i in 0..8u64 {
+        let e = ease(s, 0.1 + i.to_f64() * 0.05, 0.45)
+        if e <= 0.0 { continue }
+        let x = 96.0 + (i % 4u64).to_f64() * 438.0
+        let y = 186.0 + (i / 4u64).to_f64() * 418.0 + (1.0 - e) * 60.0
+        let lit = i == on
+        let k = if lit && s >= hit { 1.0 + 0.03 * spring(s, hit, 0.3) } else { 1.0 }
+        open(mut out, clamp01(e * 1.3))
+        place(mut out, x + 207.0, y + 199.0, k)
+        if lit { glow(mut out, 0.0, 0.0, 330.0, 310.0, AMBER, 0.32) }
+        panel(mut out, -207.0, -199.0, 414.0, 398.0, if lit { 0x323757 } else { PANEL }, if lit { AMBER } else { EDGE })
+        text(mut out, fonts, "semi", -184.0, -152.0, 32.0, if lit { AMBER } else { MUTED }, 1.0, "${i + 1u64}")
+        if i == 7u64 {
+            for q in 0..4u64 {
+                place(mut out, -106.0 + (q % 2u64).to_f64() * 196.0 - 113.0 * 0.265, -88.0 + (q / 2u64).to_f64() * 118.0 - 130.0 * 0.265, 0.265)
+                room(mut out, [TOWER, HEROES, CASTLE, SPACE][q], [], "", t, "m$q")
+                close(mut out)
+            }
+        } else {
+            place(mut out, 0.0 - 113.0 * 0.53, -46.0 - 130.0 * 0.53, 0.53)
+            room(mut out, themes[i], world_crew(i), "STUDIO", t + i.to_f64(), "w$i")
+            close(mut out)
+        }
+        boss_face(mut out, i, -186.0, 98.0, t)
+        text(mut out, fonts, "semi", -90.0, 131.0, 31.0, INK, 1.0, WORLD_NAMES[i])
+        text(mut out, fonts, "sans", -90.0, 168.0, 25.0, MUTED, 1.0, WORLD_BOSSES[i])
+        close(mut out)
+        close(mut out)
+    }
+    let key = ease(s, 1.35, 0.3)
+    if key > 0.0 {
+        open(mut out, key)
+        keycap(mut out, fonts, 1732.0, 66.0, 84.0, "6", during(s, hit - 0.08, hit + 0.5, 0.08))
+        text(mut out, fonts, "sans", 1712.0 - width(fonts, "sans", 30.0, 0.0, "1 to 8 puts one on"), 122.0, 30.0, 0xC9CEE4, 1.0, "1 to 8 puts one on")
+        close(mut out)
+    }
+}
+
+fn boss_face(mut out: str, i: u64, x: f64, y: f64, t: f64) {
+    match i {
+        1 => {
+            // The Eye, awake as always.
+            panel(mut out, x, y, 80.0, 80.0, 0x3A2A38, EDGE)
+            glow(mut out, x + 40.0, y + 40.0, 36.0, 34.0, 0xFF7A3D, 0.9)
+            disc(mut out, x + 40.0, y + 40.0, 30.0, 18.0, 0xE4572E, 1.0)
+            disc(mut out, x + 40.0, y + 40.0, 22.0, 14.0, 0xFFB84D, 1.0)
+            disc(mut out, x + 40.0 + wave(t * 1.6) * 6.0, y + 40.0, 4.0, 13.0, 0x15101A, 1.0)
+        },
+        2 => face(mut out, x, y, 80.0, dressed(Look { shirt: 0x8E2A4C, ..LIN }, .Visor), 0x2A3A66, t),
+        3 => face(mut out, x, y, 80.0, dressed(Look { shirt: AMBER, ..ADA }, .Droid), 0x1E4A6A, t),
+        4 => face(mut out, x, y, 80.0, Look { shirt: 0x8E99AB, hair: 0x6B4230, skin: 0xF6C9A8, style: .Short }, 0x4A4A3A, t),
+        5 => face(mut out, x, y, 80.0, dressed(SAM, .Vampire), 0x5A1428, t),
+        6 => {
+            panel(mut out, x, y, 80.0, 80.0, 0x2A3350, EDGE)
+            place(mut out, x + 38.0, y + 71.0, 1.18)
+            overlord(mut out, 0.0, 0.0, t)
+            close(mut out)
+        },
+        _ => face(mut out, x, y, 80.0, YOU, 0x2F3B66, t),
+    }
+}
+
+// Your own world, and the music
+
+fn own_scene(mut out: str, fonts: Fonts, s: f64) {
+    let t = s + T_OWN
+    let lines = ["base=Space Opera", "name=Neon Arcade", "floor=#1A1033", "wall=#5B2A9D", "rug=#FF2E88", "rug_edge=#3DF5E7", "fired=is out of coins"]
+    let inks: [u32; 7] = [0, 0, 0x1A1033, 0x5B2A9D, 0xFF2E88, 0x3DF5E7, 0]
+    let at: [f64; 7] = [0.35, 0.6, 0.85, 1.1, 1.35, 1.6, 1.9]
+    let th = SPACE
+    let on = ease(s, at[2] + 0.2, 0.3)
+    th.floor = mix(th.floor, 0x1A1033, on)
+    th.cell = mix(th.cell, 0x2A1B52, on)
+    let on = ease(s, at[3] + 0.2, 0.3)
+    th.wall = mix(th.wall, 0x5B2A9D, on)
+    th.nook = mix(th.nook, 0x1F7A8C, on)
+    th.air = mix(th.air, 0xC13DFF, on)
+    th.rug = mix(th.rug, 0xFF2E88, ease(s, at[4] + 0.2, 0.3))
+    let on = ease(s, at[5] + 0.2, 0.3)
+    th.edge = mix(th.edge, 0x3DF5E7, on)
+    th.desk = mix(th.desk, 0x8A4FFF, on)
+    th.sofa = mix(th.sofa, 0xFF7AC6, on)
+    th.sign = mix(th.sign, 0xFF2E88, on)
+    th.ink = mix(th.ink, 0x3DF5E7, on)
+    backdrop(mut out, th.air, 1380.0, 560.0, t)
+    film(mut out, aim(MIDDLE, 1390.0, 560.0, 1.32 + s * 0.012))
+    room(mut out, th, space_crew(), "STUDIO", t, "a")
+    close(mut out)
+    caption(mut out, fonts, 150.0, s - 0.05, 9.0, "Or write your own.", "A world is a text file: colours, words, base.")
+    let e = ease(s, 0.1, 0.5)
+    let x = 96.0 - (1.0 - e) * 200.0
+    open(mut out, clamp01(e * 1.4))
+    card(mut out, x, 292.0, 690.0, 476.0, 0x12141F, EDGE)
+    rect(mut out, x + 5.0, 297.0, 680.0, 58.0, PANEL, 1.0)
+    text(mut out, fonts, "mono", x + 30.0, 335.0, 24.0, MUTED, 1.0, "~/.config/work-os/worlds/neon.world")
+    for i in 0..7u64 {
+        let line = lines[i]
+        let done = typed(line, s - at[i], 74.0)
+        if done.is_empty() { continue }
+        let y = 408.0 + i.to_f64() * 54.0
+        let key = line.split("=")[0].len() + 1u64
+        let cut = std.num.min(done.len(), key)
+        text(mut out, fonts, "mono", x + 34.0, y, 30.0, AMBER, 1.0, done[0..cut])
+        let kw = width(fonts, "mono", 30.0, 0.0, line[0..key])
+        if done.len() > key { text(mut out, fonts, "mono", x + 34.0 + kw, y, 30.0, INK, 1.0, done[key..done.len()]) }
+        if inks[i] != 0u32 && done.len() == line.len() { panel(mut out, x + 606.0, y - 32.0, 46.0, 42.0, inks[i], INK) }
+        if done.len() < line.len() || i == 6u64 && (t * 2.4) % 1.0 < 0.55 { rect(mut out, x + 37.0 + width(fonts, "mono", 30.0, 0.0, done), y - 27.0, 3.0, 35.0, AMBER, 1.0) }
+    }
+    close(mut out)
+    // Music.
+    let m = ease(s, 0.5, 0.5)
+    open(mut out, m)
+    let y = 806.0 + (1.0 - m) * 60.0
+    card(mut out, 96.0, y, 690.0, 176.0, PANEL, EDGE)
+    keycap(mut out, fonts, 126.0, y + 42.0, 82.0, "m", during(s, 1.7, 2.1, 0.1))
+    let loud = 0.12 + 0.88 * ease(s, 1.9, 0.4)
+    text(mut out, fonts, "semi", 240.0, y + 78.0, 33.0, INK, 1.0, "A quiet 8-bit loop")
+    text(mut out, fonts, "sans", 240.0, y + 122.0, 27.0, MUTED, 1.0, "Off until you press it.")
+    for i in 0..8u64 {
+        let h = (std.f64.abs(wave(t * 6.0 + i.to_f64() * 1.3)) * 5.0 + 1.0) * loud + 0.6
+        for r in 0..h.to_u64() + 1u64 { rect(mut out, 634.0 + i.to_f64() * 15.0, y + 126.0 - r.to_f64() * 14.0, 11.0, 10.0, mix(MINT, 0xFF2E88, r.to_f64() / 6.0), 1.0) }
+    }
+    close(mut out)
+}
+
+// Notifications
+
+/// Lines no wider than `limit`.
+fn wrapped(fonts: Fonts, font: str, size: f64, limit: f64, s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in s.split(" ") {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && width(fonts, font, size, 0.0, next) > limit { out.push(line); line = word.clone() } else { line = next }
+    }
+    out.push(line)
+    out
+}
+
+const LONG_MESSAGE: str = "Pick a database: The schema is ready, but I need one decision first. Postgres matches production and gives us real migrations, though it needs a container. SQLite is a single file that starts right away, and we port it later. Which one for the prototype?"
+
+fn notify_scene(mut out: str, fonts: Fonts, s: f64) {
+    let t = s + T_NOTIFY
+    backdrop(mut out, 0x7A83F0, 500.0, 700.0, t)
+    film(mut out, aim(MIDDLE, 560.0, 780.0, 1.7 + s * 0.02))
+    room(mut out, OFFICE, [at_desk(0, ADA, .Type), at_desk(1, LIN, .Type), at_desk(4, SLEEPER, .Nap), Member { u: 398.0, v: 74.0, look: RED_HEAD, act: .Wave, m: 1.0, alert: 1.0 }, you()], "STUDIO", t, "a")
+    close(mut out)
+    rect(mut out, 0.0, 0.0, W, H, NIGHT, 0.6)
+    vignette(mut out, 0.9, 0.0)
+    caption(mut out, fonts, 160.0, s - 0.05, 9.0, "They tap your shoulder.", "Desktop notifications, once per question")
+    // Under the first line, on its own so that it stays readable.
+    text(mut out, fonts, "semi", 96.0, 312.0, 33.0, INK, ease(s, 0.5, 0.4), "The whole message shows,")
+    text(mut out, fonts, "semi", 96.0, 358.0, 33.0, INK, ease(s, 0.6, 0.4), "not the first 200 characters.")
+
+    let e = spring(s, 0.35, 0.5)
+    let x = 1000.0 + (1.0 - e) * 980.0
+    let lines = wrapped(fonts, "sans", 31.0, 636.0, LONG_MESSAGE)
+    let grow = ease(s, 0.95, 0.6)
+    let h = 154.0 + 46.0 * lerp(5.0, lines.len().to_f64(), grow)
+    card(mut out, x, 96.0, 824.0, h, PANEL, EDGE)
+    face(mut out, x + 28.0, 124.0, 96.0, RED_HEAD, 0x1B5F5A, t)
+    text(mut out, fonts, "sans", x + 148.0, 150.0, 25.0, MUTED, 1.0, "Work OS")
+    text(mut out, fonts, "sans", x + 794.0 - width(fonts, "sans", 25.0, 0.0, "now"), 150.0, 25.0, MUTED, 1.0, "now")
+    text(mut out, fonts, "semi", x + 148.0, 194.0, 35.0, INK, 1.0, "opencode needs you")
+    let seen = 0u64
+    for i in 0..lines.len() {
+        let y = 252.0 + i.to_f64() * 46.0
+        let late = seen + lines[i].len() > 200u64
+        // The part that used to be cut lights up.
+        let op = if i < 5u64 { 1.0 } else { ease(s, 1.05 + (i - 5u64).to_f64() * 0.12, 0.35) }
+        if late && seen < 200u64 {
+            let k = 200u64 - seen
+            text(mut out, fonts, "sans", x + 148.0, y, 31.0, 0xDDE0EE, op, lines[i][0..k])
+            let kw = width(fonts, "sans", 31.0, 0.0, lines[i][0..k])
+            rect(mut out, x + 147.0 + kw, y - 30.0, 3.0, 40.0, AMBER, op)
+            text(mut out, fonts, "sans", x + 153.0 + kw, y, 31.0, 0xFFD98A, op, lines[i][k..lines[i].len()])
+        } else { text(mut out, fonts, "sans", x + 148.0, y, 31.0, if late { 0xFFD98A } else { 0xDDE0EE }, op, lines[i]) }
+        seen += lines[i].len() + 1u64
+    }
+    let e2 = spring(s, 1.75, 0.5)
+    if s > 1.75 {
+        let x = 1000.0 + (1.0 - e2) * 980.0
+        let y = 96.0 + h + 30.0
+        card(mut out, x, y, 824.0, 204.0, PANEL, EDGE)
+        face(mut out, x + 28.0, y + 28.0, 96.0, LIN, 0x4A3A78, t)
+        text(mut out, fonts, "sans", x + 148.0, y + 54.0, 25.0, MUTED, 1.0, "Work OS")
+        text(mut out, fonts, "sans", x + 794.0 - width(fonts, "sans", 25.0, 0.0, "now"), y + 54.0, 25.0, MUTED, 1.0, "now")
+        text(mut out, fonts, "semi", x + 148.0, y + 98.0, 35.0, INK, 1.0, "Claude needs you")
+        text(mut out, fonts, "sans", x + 148.0, y + 154.0, 31.0, 0xDDE0EE, 1.0, "Fix the flaky test: It passed once. Ship it?")
+    }
+}
+
+// Install
+
+fn install_scene(mut out: str, fonts: Fonts, s: f64) {
+    let t = s + T_INSTALL
+    backdrop(mut out, 0x5CC8FF, 960.0, 500.0, t)
+    caption(mut out, fonts, 160.0, s - 0.05, 9.0, "One command.", "Linux x86_64. Early prototype, real naps.")
+    let e = ease(s, 0.1, 0.5)
+    let y = 300.0 + (1.0 - e) * 80.0
+    open(mut out, clamp01(e * 1.4))
+    card(mut out, 96.0, y, 1728.0, 356.0, 0x0E1020, EDGE)
+    rect(mut out, 101.0, y + 5.0, 1718.0, 56.0, PANEL, 1.0)
+    for i in 0..3u64 { disc(mut out, 134.0 + i.to_f64() * 34.0, y + 33.0, 9.0, 9.0, [0xE4572Eu32, 0xF59E0Bu32, 0x6FD3A8u32][i], 1.0) }
+    let one = "curl -fsSL https://raw.githubusercontent.com/vasilvestre/bloodwork/main/scripts/update.sh \\"
+    let two = "  | sh -s install stable"
+    let a = typed(one, s - 0.35, 95.0)
+    let b = typed(two, s - 0.35 - one.len().to_f64() / 95.0, 95.0)
+    text(mut out, fonts, "mono", 134.0, y + 126.0, 29.0, AMBER, 1.0, "$")
+    text(mut out, fonts, "mono", 170.0, y + 126.0, 29.0, INK, 1.0, a)
+    text(mut out, fonts, "mono", 170.0, y + 176.0, 29.0, INK, 1.0, b)
+    if s > 1.75 { text(mut out, fonts, "mono", 134.0, y + 244.0, 29.0, MINT, 1.0, "Work OS is installed: ~/.local/bin/work-os") }
+    let on_two = !b.is_empty()
+    let end: (f64, f64) = if s > 1.75 { (134.0, y + 298.0) } else if on_two { (172.0 + width(fonts, "mono", 29.0, 0.0, b), y + 176.0) } else { (172.0 + width(fonts, "mono", 29.0, 0.0, a), y + 126.0) }
+    if s > 1.75 { text(mut out, fonts, "mono", end.0, end.1, 29.0, AMBER, 1.0, "$") }
+    if s < 1.75 || (t * 2.4) % 1.0 < 0.55 { rect(mut out, end.0 + if s > 1.75 { 36.0 } else { 0.0 }, end.1 - 25.0, 15.0, 32.0, AMBER, 0.9) }
+    close(mut out)
+    // The staff of three worlds comes to work.
+    rect(mut out, 0.0, 948.0, W, 132.0, 0x12141F, 1.0)
+    rect(mut out, 0.0, 948.0, W, 5.0, EDGE, 1.0)
+    let staff = [ADA, dressed(SAM, .Vampire), dressed(ADA, .Trooper), LIN, dressed(RED_HEAD, .Witch), dressed(SAM, .Elder), RED_HEAD, dressed(LIN, .Werewolf), dressed(LIN, .Droid)]
+    for i in 0..9u64 {
+        place(mut out, 760.0 - i.to_f64() * 118.0 + s * 215.0, 958.0, 3.7)
+        stander(mut out, 0.0, 0.0, staff[i], 1.0, false, .Walk, t + i.to_f64() * 0.23)
+        close(mut out)
+    }
+    let u = spring(s, 2.0, 0.45)
+    if s > 2.0 {
+        place(mut out, 1500.0, 176.0, u)
+        card(mut out, -324.0, -72.0, 648.0, 144.0, PANEL, AMBER)
+        keycap(mut out, fonts, -292.0, -44.0, 78.0, "u", 0.0)
+        text(mut out, fonts, "semi", -186.0, -8.0, 33.0, INK, 1.0, "Update ready")
+        text(mut out, fonts, "sans", -186.0, 36.0, 27.0, MUTED, 1.0, "Nothing changes before you say so.")
+        close(mut out)
+    }
+}
+
+// End card
+
+fn ending(mut out: str, fonts: Fonts, s: f64) {
+    // A drop falls, and its splash is the page.
+    let fall = clamp01(s / 0.28)
+    if s < 0.28 { drop(mut out, 960.0, -80.0 + fall * fall * 560.0, 46.0, BLOOD); return }
+    let red = ease(s, 0.28, 0.5)
+    disc(mut out, 960.0, 480.0, 46.0 + 1200.0 * red, 46.0 + 1200.0 * red, BLOOD, 1.0)
+    let page = ease(s, 0.44, 0.55)
+    if s <= 0.44 { return }
+    disc(mut out, 960.0, 480.0, 1240.0 * page, 1240.0 * page, WHITE, 1.0)
+    if page < 0.9 { return }
+    let ink = 0x1B2145
+    let t = s - 0.7
+    let first = "Written in Blood"
+    let last = "So is this video."
+    let size = 104.0
+    let w1 = width(fonts, "serif", size, 0.0, first)
+    let w2 = width(fonts, "serif", size, 0.0, last)
+    let x = (W - w1 - w2 - 130.0) / 2.0
+    rising(mut out, fonts, "serif", x, 372.0, size, ink, t, first)
+    let k = spring(t, 0.3, 0.45)
+    if t > 0.3 { drop(mut out, x + w1 + 62.0, 344.0 + wave(s * 2.4) * 3.0, 31.0 * k, BLOOD) }
+    rising(mut out, fonts, "serif", x + w1 + 130.0, 372.0, size, ink, t - 0.45, last)
+    logo(mut out, fonts, 960.0 - 1283.0 * 0.3 / 2.0, 470.0, 0.3, BLOOD, ease(t, 0.7, 0.5))
+    text_mid(mut out, fonts, "semi", 960.0, 706.0, 46.0, ink, ease(t, 0.9, 0.5), "github.com/vasilvestre/bloodwork")
+    text_mid(mut out, fonts, "sans", 960.0, 762.0, 30.0, 0x5A5F78, ease(t, 1.0, 0.5), "Don't sweat on your work, blood.")
+    // The cast takes a bow.
+    let cast = [YOU, ADA, dressed(SAM, .Vampire), dressed(LIN, .Werewolf), dressed(RED_HEAD, .Witch), dressed(SAM, .Mummy), LIN, dressed(ADA, .Trooper), dressed(SAM, .Elder), dressed(LIN, .Droid), dressed(SLEEPER, .Monk), RED_HEAD]
+    for i in 0..12u64 {
+        let up = spring(t, 0.5 + dice(i) * 0.5, 0.45)
+        place(mut out, 960.0 + (i.to_f64() - 5.5) * 138.0, 1034.0 + (1.0 - up) * 260.0, 4.0)
+        stander(mut out, 0.0, 0.0, cast[i], if i < 6u64 { 1.0 } else { -1.0 }, false, if i % 3u64 == 1u64 { .Wave } else { .Stand }, s + i.to_f64() * 0.3)
+        close(mut out)
+    }
+    rect(mut out, 0.0, 1040.0, W, 40.0, ink, ease(t, 0.3, 0.4))
+}

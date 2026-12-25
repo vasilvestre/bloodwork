@@ -1,0 +1,386 @@
+/// Numbers, colours and shapes: everything ends up as SVG text.
+namespace film
+
+const W: f64 = 1920.0
+const H: f64 = 1080.0
+
+const INK: u32 = 0xFFF6E3
+const MUTED: u32 = 0xA9B0CC
+const AMBER: u32 = 0xF59E0B
+const MINT: u32 = 0x6FD3A8
+const RED: u32 = 0xE4572E
+const BLOOD: u32 = 0xDC1F3A
+const NIGHT: u32 = 0x0B0D16
+const PANEL: u32 = 0x23263A
+const EDGE: u32 = 0x565C80
+const WHITE: u32 = 0xF4F1EA
+const TEAL: u32 = 0x2BC4B0
+const PURPLE: u32 = 0xA78BFA
+
+struct Glyph { advance: f64, scale: f64, path: str }
+struct Fonts { glyphs: Map<str, Glyph> }
+
+// Numbers
+
+fn fixed(x: f64, digits: u64) -> str {
+    let unit: f64 = 1.0
+    for _ in 0u64..digits { unit *= 10.0 }
+    let n = (std.f64.abs(x) * unit + 0.5).to_u64()
+    let whole = n / unit.to_u64()
+    let out = if x < 0.0 && n > 0 { "-$whole" } else { "$whole" }
+    if digits > 0 {
+        let rest = "${n % unit.to_u64()}"
+        out.push(".")
+        for _ in rest.len()..digits { out.push("0") }
+        out.push(rest)
+    }
+    out
+}
+
+fn n(x: f64) -> str { fixed(x, 2) }
+
+fn clamp01(x: f64) -> f64 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+
+fn lerp(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+
+/// How far a movement starting at `at` and lasting `len` seconds is, eased out.
+fn ease(t: f64, at: f64, len: f64) -> f64 {
+    let u = 1.0 - clamp01((t - at) / len)
+    1.0 - u * u * u * u
+}
+
+/// The same, eased at both ends: for the camera.
+fn glide(t: f64, at: f64, len: f64) -> f64 {
+    let u = clamp01((t - at) / len)
+    u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+}
+
+/// The same, going a little too far before it settles.
+fn spring(t: f64, at: f64, len: f64) -> f64 {
+    let u = clamp01((t - at) / len) - 1.0
+    1.0 + 2.7 * u * u * u + 1.7 * u * u
+}
+
+/// 0 outside of `from` to `to`, 1 inside, with short ramps.
+fn during(t: f64, start: f64, stop: f64, ramp: f64) -> f64 {
+    let a = clamp01((t - start) / ramp)
+    let b = clamp01((stop - t) / ramp)
+    if a < b { a } else { b }
+}
+
+fn wave(x: f64) -> f64 { std.f64.sin(x) }
+
+/// Same number for the same `i`, between 0 and 1.
+fn dice(i: u64) -> f64 { ((i * 7919u64 + i * i * 104729u64 + 31u64) % 1009u64).to_f64() / 1009.0 }
+
+// Colours
+
+fn channel(c: u32, by: u32) -> f64 { ((c >> by) & 255u32).to_f64() }
+
+fn mix(a: u32, b: u32, k: f64) -> u32 {
+    let r = (lerp(channel(a, 16), channel(b, 16), k) + 0.5).to_u64().to_u32()
+    let g = (lerp(channel(a, 8), channel(b, 8), k) + 0.5).to_u64().to_u32()
+    let l = (lerp(channel(a, 0), channel(b, 0), k) + 0.5).to_u64().to_u32()
+    (r << 16u32) | (g << 8u32) | l
+}
+
+fn shade(c: u32, k: f64) -> u32 { mix(c, NIGHT, k) }
+fn tint(c: u32, k: f64) -> u32 { mix(c, 0xFFFFFF, k) }
+
+fn css(c: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    for i in 0..6u64 {
+        let d = ((c >> (20u64 - i * 4u64).to_u32()) & 15u32).to_u64()
+        out.push(digits[d..d + 1u64])
+    }
+    out
+}
+
+/// ` fill="..."`, with its opacity when there is one.
+fn paint(c: u32, op: f64) -> str {
+    if op >= 0.999 { " fill=\"${css(c)}\"" } else { " fill=\"${css(c)}\" fill-opacity=\"${fixed(clamp01(op), 3)}\"" }
+}
+
+/// Vertical gradient from `a` to `b`, used as `url(#id)`.
+fn gradient(mut out: str, id: str, a: u32, b: u32) {
+    out.push("<linearGradient id=\"$id\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"${css(a)}\"/><stop offset=\"1\" stop-color=\"${css(b)}\"/></linearGradient>")
+}
+
+/// Vertical gradient of one colour between two opacities.
+fn veil(mut out: str, id: str, c: u32, a: f64, b: f64) {
+    out.push("<linearGradient id=\"$id\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"${css(c)}\" stop-opacity=\"${fixed(a, 3)}\"/><stop offset=\"1\" stop-color=\"${css(c)}\" stop-opacity=\"${fixed(b, 3)}\"/></linearGradient>")
+}
+
+// Shapes
+
+fn quad(mut out: str, a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64), ink: u32, op: f64) {
+    out.push("<path d=\"M${n(a.0)} ${n(a.1)}L${n(b.0)} ${n(b.1)}L${n(c.0)} ${n(c.1)}L${n(d.0)} ${n(d.1)}Z\"${paint(ink, op)}/>")
+}
+
+fn quad_url(mut out: str, a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64), id: str) {
+    out.push("<path d=\"M${n(a.0)} ${n(a.1)}L${n(b.0)} ${n(b.1)}L${n(c.0)} ${n(c.1)}L${n(d.0)} ${n(d.1)}Z\" fill=\"url(#$id)\"/>")
+}
+
+fn shape(mut out: str, d: str, ink: u32, op: f64) {
+    if d != "" { out.push("<path d=\"$d\"${paint(ink, op)}/>") }
+}
+
+fn stroke(mut out: str, d: str, ink: u32, w: f64, op: f64) {
+    out.push("<path d=\"$d\" fill=\"none\" stroke=\"${css(ink)}\" stroke-width=\"${n(w)}\" stroke-opacity=\"${fixed(clamp01(op), 3)}\" stroke-linecap=\"round\"/>")
+}
+
+fn rect(mut out: str, x: f64, y: f64, w: f64, h: f64, ink: u32, op: f64) {
+    if w <= 0.0 || h <= 0.0 { return }
+    out.push("<path d=\"M${n(x)} ${n(y)}h${n(w)}v${n(h)}h-${n(w)}Z\"${paint(ink, op)}/>")
+}
+
+fn rounded(mut out: str, x: f64, y: f64, w: f64, h: f64, r: f64, ink: u32, op: f64) {
+    if w <= 0.0 || h <= 0.0 { return }
+    out.push("<rect x=\"${n(x)}\" y=\"${n(y)}\" width=\"${n(w)}\" height=\"${n(h)}\" rx=\"${n(r)}\"${paint(ink, op)}/>")
+}
+
+fn disc(mut out: str, x: f64, y: f64, rx: f64, ry: f64, ink: u32, op: f64) {
+    if rx <= 0.0 || ry <= 0.0 { return }
+    out.push("<ellipse cx=\"${n(x)}\" cy=\"${n(y)}\" rx=\"${n(rx)}\" ry=\"${n(ry)}\"${paint(ink, op)}/>")
+}
+
+/// Soft light: rings of the same colour that add up towards the middle.
+fn glow(mut out: str, x: f64, y: f64, rx: f64, ry: f64, ink: u32, op: f64) {
+    for i in 0..14u64 {
+        let k = (i + 1u64).to_f64() / 14.0
+        disc(mut out, x, y, rx * k, ry * k, ink, op / 10.0 * (1.25 - k * 0.75))
+    }
+}
+
+/// Soft shadow behind a card.
+fn shadow(mut out: str, x: f64, y: f64, w: f64, h: f64) {
+    for i in 0..7u64 {
+        let g = i.to_f64() * 7.0
+        rounded(mut out, x - g, y + 16.0 - g, w + 2.0 * g, h + 2.0 * g, 6.0 + g, 0x000000, 0.075)
+    }
+}
+
+/// The app's panel: a frame with notched corners and a lit top edge.
+fn panel(mut out: str, x: f64, y: f64, w: f64, h: f64, fill: u32, edge: u32) {
+    let e = 5.0
+    rect(mut out, x + e, y, w - 2.0 * e, h, edge, 1.0)
+    rect(mut out, x, y + e, w, h - 2.0 * e, edge, 1.0)
+    rect(mut out, x + e, y + e, w - 2.0 * e, h - 2.0 * e, fill, 1.0)
+    rect(mut out, x + e, y, w - 2.0 * e, e * 0.5, tint(edge, 0.3), 1.0)
+    rect(mut out, x + e, y + e, w - 2.0 * e, e * 0.8, tint(fill, 0.07), 1.0)
+}
+
+fn card(mut out: str, x: f64, y: f64, w: f64, h: f64, fill: u32, edge: u32) {
+    shadow(mut out, x, y, w, h)
+    panel(mut out, x, y, w, h, fill, edge)
+}
+
+/// A key of the keyboard. `down` from 0 to 1 pushes it.
+fn keycap(mut out: str, fonts: Fonts, x: f64, y: f64, size: f64, label: str, down: f64) {
+    let w = std.num.max(size, width(fonts, "semi", size * 0.5, 0.0, label) + size * 0.6)
+    let drop = size * 0.12
+    let lit = mix(0x3A4066, AMBER, down)
+    if down > 0.0 { glow(mut out, x + w * 0.5, y + size * 0.5, w * 1.3, size * 1.3, AMBER, 0.5 * down) }
+    rounded(mut out, x, y + drop, w, size, size * 0.16, shade(lit, 0.45), 1.0)
+    let dy = drop * 0.8 * down
+    rounded(mut out, x, y + dy, w, size, size * 0.16, lit, 1.0)
+    rounded(mut out, x + size * 0.07, y + dy + size * 0.05, w - size * 0.14, size * 0.82, size * 0.12, tint(lit, 0.14), 1.0)
+    text_mid(mut out, fonts, "semi", x + w * 0.5, y + dy + size * 0.64, size * 0.5, if down > 0.5 { 0x20222D } else { INK }, 1.0, label)
+}
+
+fn open(mut out: str, opacity: f64) {
+    if opacity >= 0.999 { out.push("<g>") } else { out.push("<g opacity=\"${fixed(clamp01(opacity), 3)}\">") }
+}
+
+fn place(mut out: str, x: f64, y: f64, k: f64) {
+    out.push("<g transform=\"translate(${n(x)} ${n(y)}) scale(${fixed(k, 4)})\">")
+}
+
+fn close(mut out: str) { out.push("</g>") }
+
+// Text
+
+fn width(fonts: Fonts, font: str, size: f64, spacing: f64, s: str) -> f64 {
+    let x = 0.0
+    for c in s.chars() {
+        let code: u32 = c
+        if fonts.glyphs.get_view("$font$code") is .Some(g) { x += (g.advance / 1000.0 + spacing) * size }
+    }
+    x
+}
+
+fn letters(mut out: str, fonts: Fonts, font: str, x0: f64, y: f64, size: f64, spacing: f64, ink: u32, op: f64, s: str) {
+    if op <= 0.0 { return }
+    let x = x0
+    let fill = paint(ink, op)
+    for c in s.chars() {
+        let code: u32 = c
+        if fonts.glyphs.get_view("$font$code") is .Some(g) {
+            if g.path != "" {
+                let k = fixed(g.scale * size / 1000.0, 5)
+                out.push("<path transform=\"matrix($k 0 0 -$k ${n(x)} ${n(y)})\"$fill d=\"${g.path}\"/>")
+            }
+            x += (g.advance / 1000.0 + spacing) * size
+        }
+    }
+}
+
+fn text(mut out: str, fonts: Fonts, font: str, x: f64, y: f64, size: f64, ink: u32, op: f64, s: str) {
+    letters(mut out, fonts, font, x, y, size, 0.0, ink, op, s)
+}
+
+fn text_mid(mut out: str, fonts: Fonts, font: str, x: f64, y: f64, size: f64, ink: u32, op: f64, s: str) {
+    text(mut out, fonts, font, x - width(fonts, font, size, 0.0, s) / 2.0, y, size, ink, op, s)
+}
+
+/// Words that rise into place one after the other.
+fn rising(mut out: str, fonts: Fonts, font: str, x0: f64, y: f64, size: f64, ink: u32, t: f64, s: str) {
+    let x = x0
+    let i = 0.0
+    for word in s.split(" ") {
+        let e = ease(t, i * 0.055, 0.5)
+        text(mut out, fonts, font, x, y + (1.0 - e) * size * 0.45, size, ink, e, word)
+        x += width(fonts, font, size, 0.0, "$word ")
+        i += 1.0
+    }
+}
+
+/// The start of a text being typed.
+fn typed(s: str, t: f64, per_second: f64) -> str {
+    let k = if t <= 0.0 { 0u64 } else { (t * per_second).to_u64() }
+    s[0..std.num.min(k, s.len())].clone()
+}
+
+/// A drop, its tip up, `r` the radius of its belly.
+fn drop(mut out: str, x: f64, y: f64, r: f64, ink: u32) {
+    if r <= 0.0 { return }
+    let d = "M${n(x)} ${n(y - r * 2.1)}C${n(x + r * 0.25)} ${n(y - r * 1.35)} ${n(x + r)} ${n(y - r * 0.75)} ${n(x + r)} ${n(y)}A${n(r)} ${n(r)} 0 1 1 ${n(x - r)} ${n(y)}C${n(x - r)} ${n(y - r * 0.75)} ${n(x - r * 0.25)} ${n(y - r * 1.35)} ${n(x)} ${n(y - r * 2.1)}Z"
+    shape(mut out, d, ink, 1.0)
+    disc(mut out, x - r * 0.38, y + r * 0.05, r * 0.16, r * 0.34, 0xFFFFFF, 0.55)
+}
+
+/// Blood's wordmark, drop included.
+fn logo(mut out: str, fonts: Fonts, x: f64, y: f64, k: f64, ink: u32, op: f64) {
+    out.push("<g transform=\"matrix(${fixed(k, 4)} 0 0 ${fixed(k, 4)} ${n(x)} ${n(y)})\"${paint(ink, op)}>")
+    if fonts.glyphs.get_view("logo0") is .Some(g) { out.push("<path transform=\"matrix(.7706 0 0 .7706 -272.8 -229.24)\" d=\"${g.path}\"/>") }
+    if fonts.glyphs.get_view("logo1") is .Some(g) { out.push("<path d=\"${g.path}\"/>") }
+    close(mut out)
+}
+
+// Isometric: `u` runs down-right along the right wall, `v` down-left along the left wall, `z` up.
+
+fn iso(u: f64, v: f64, z: f64) -> (f64, f64) { (u - v, (u + v) * 0.5 - z) }
+
+/// Horizontal patch.
+fn flat(mut out: str, u: f64, v: f64, w: f64, d: f64, z: f64, ink: u32, op: f64) {
+    quad(mut out, iso(u, v, z), iso(u + w, v, z), iso(u + w, v + d, z), iso(u, v + d, z), ink, op)
+}
+
+/// Upright patch along the right wall, `v` in front of it.
+fn face_v(mut out: str, u: f64, v: f64, w: f64, z: f64, h: f64, ink: u32, op: f64) {
+    quad(mut out, iso(u, v, z + h), iso(u + w, v, z + h), iso(u + w, v, z), iso(u, v, z), ink, op)
+}
+
+/// Upright patch along the left wall, `u` in front of it.
+fn face_u(mut out: str, u: f64, v: f64, d: f64, z: f64, h: f64, ink: u32, op: f64) {
+    quad(mut out, iso(u, v + d, z + h), iso(u, v, z + h), iso(u, v, z), iso(u, v + d, z), ink, op)
+}
+
+/// Box with a lit top and two shaded sides, over its own outline so that no seam shows.
+fn block(mut out: str, u: f64, v: f64, w: f64, d: f64, z: f64, h: f64, ink: u32) {
+    let a = iso(u, v + d, z + h)
+    let b = iso(u, v, z + h)
+    let c = iso(u + w, v, z + h)
+    let e = iso(u + w, v, z)
+    let f = iso(u + w, v + d, z)
+    let g = iso(u, v + d, z)
+    shape(mut out, "M${n(a.0)} ${n(a.1)}L${n(b.0)} ${n(b.1)}L${n(c.0)} ${n(c.1)}L${n(e.0)} ${n(e.1)}L${n(f.0)} ${n(f.1)}L${n(g.0)} ${n(g.1)}Z", shade(ink, 0.16), 1.0)
+    face_u(mut out, u + w, v, d, z, h, shade(ink, 0.36), 1.0)
+    flat(mut out, u, v, w, d, z + h, ink, 1.0)
+}
+
+/// Point of a back wall: `a` along it, `left` or right.
+fn on_wall(left: bool, a: f64, z: f64) -> (f64, f64) { if left { iso(0.0, a, z) } else { iso(a, 0.0, z) } }
+
+fn slab(mut out: str, left: bool, a: f64, w: f64, z: f64, h: f64, ink: u32, op: f64) {
+    if left { face_u(mut out, 0.0, a, w, z, h, ink, op) } else { face_v(mut out, a, 0.0, w, z, h, ink, op) }
+}
+
+fn patch(mut out: str, left: bool, a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64), ink: u32, op: f64) {
+    quad(mut out, on_wall(left, a.0, a.1), on_wall(left, b.0, b.1), on_wall(left, c.0, c.1), on_wall(left, d.0, d.1), ink, op)
+}
+
+/// Circle lying on a wall.
+fn orb(mut out: str, left: bool, a: f64, z: f64, ra: f64, rz: f64, ink: u32, op: f64) {
+    let d = ""
+    for i in 0..20u64 {
+        let w = i.to_f64() * 0.314159
+        let p = on_wall(left, a + std.f64.cos(w) * ra, z + std.f64.sin(w) * rz)
+        d.push(if i == 0u64 { "M" } else { "L" })
+        d.push("${n(p.0)} ${n(p.1)}")
+    }
+    d.push("Z")
+    shape(mut out, d, ink, op)
+}
+
+fn wall_line(mut out: str, left: bool, a: (f64, f64), b: (f64, f64), ink: u32, w: f64, op: f64) {
+    let p = on_wall(left, a.0, a.1)
+    let q = on_wall(left, b.0, b.1)
+    stroke(mut out, "M${n(p.0)} ${n(p.1)}L${n(q.0)} ${n(q.1)}", ink, w, op)
+}
+
+/// Pointed arch: `half` wide on each side, straight for `h`, then `rise` to the tip.
+fn arch(mut out: str, left: bool, a: f64, half: f64, z: f64, h: f64, rise: f64, ink: u32) {
+    let top = z + h
+    let d = ""
+    let points = [(a - half, z), (a - half, top), (a - half * 0.8, top + rise * 0.42), (a - half * 0.45, top + rise * 0.75), (a, top + rise), (a + half * 0.45, top + rise * 0.75), (a + half * 0.8, top + rise * 0.42), (a + half, top), (a + half, z)]
+    for i in 0..points.len() {
+        let p = on_wall(left, points[i].0, points[i].1)
+        d.push(if i == 0u64 { "M" } else { "L" })
+        d.push("${n(p.0)} ${n(p.1)}")
+    }
+    d.push("Z")
+    shape(mut out, d, ink, 1.0)
+}
+
+/// Seven rows of five dots for the letters of the signs.
+fn dots(c: str) -> [u32; 7] {
+    match c {
+        "A" => [14, 17, 17, 31, 17, 17, 17],
+        "B" => [30, 17, 17, 30, 17, 17, 30],
+        "C" => [14, 17, 16, 16, 16, 17, 14],
+        "D" => [30, 17, 17, 17, 17, 17, 30],
+        "E" => [31, 16, 16, 30, 16, 16, 31],
+        "F" => [31, 16, 16, 30, 16, 16, 16],
+        "I" => [31, 4, 4, 4, 4, 4, 31],
+        "K" => [17, 18, 20, 24, 20, 18, 17],
+        "L" => [16, 16, 16, 16, 16, 16, 31],
+        "M" => [17, 27, 21, 21, 17, 17, 17],
+        "N" => [17, 25, 21, 19, 17, 17, 17],
+        "O" => [14, 17, 17, 17, 17, 17, 14],
+        "P" => [30, 17, 17, 30, 16, 16, 16],
+        "R" => [30, 17, 17, 30, 20, 18, 17],
+        "S" => [15, 16, 16, 14, 1, 1, 30],
+        "T" => [31, 4, 4, 4, 4, 4, 4],
+        "U" => [17, 17, 17, 17, 17, 17, 14],
+        "W" => [17, 17, 17, 21, 21, 21, 10],
+        _ => [0, 0, 0, 0, 0, 0, 0],
+    }
+}
+
+/// Pixel letters on the plane `v`, their foot at `z`, as one path.
+fn pixels(mut out: str, s: str, u: f64, v: f64, z: f64, px: f64, ink: u32, op: f64) {
+    let d = ""
+    for i in 0..s.len() {
+        let rows = dots(s[i..i + 1u64])
+        for r in 0..7u64 {
+            for c in 0..5u64 {
+                if (rows[r] >> (4u64 - c).to_u32()) & 1u32 == 0u32 { continue }
+                let a = iso(u + (i * 6u64 + c).to_f64() * px, v, z + (7u64 - r).to_f64() * px)
+                d.push("M${n(a.0)} ${n(a.1)}l${n(px * 1.03)} ${n(px * 0.515)}v${n(px * 1.03)}l-${n(px * 1.03)} -${n(px * 0.515)}Z")
+            }
+        }
+    }
+    shape(mut out, d, ink, op)
+}
