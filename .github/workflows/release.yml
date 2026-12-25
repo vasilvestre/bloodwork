@@ -1,8 +1,10 @@
+# A pull request is tested and built, and publishes nothing.
 # A push to main replaces the `unstable` prerelease. A `v*` tag on main makes a stable release.
 # Both hold one archive and update.txt, which scripts/update.sh reads.
-name: Release
+name: Test and release
 
 on:
+  pull_request:
   push:
     branches: [main]
     tags: ["v[0-9]*"]
@@ -75,6 +77,7 @@ jobs:
 
       # Mesa gives the tests a Vulkan driver.
       - name: Install the system libraries
+        timeout-minutes: 5 # it takes seconds, but a package mirror can hang
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qq --no-install-recommends clang-19 lld-19 libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers
@@ -112,6 +115,7 @@ jobs:
 
   publish:
     needs: ci
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # The only job that may write, and it runs nothing from the repository.
