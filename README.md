@@ -31,3 +31,7 @@ Projects come from `~/.config/work-os/projects`, one `name=/path` per line. With
 | `t` / `r` / `q` | theme / refresh / quit |
 
 `y` only works for file reads and external folders shown in full. Shell commands and edits must be allowed in the agent's own terminal, because opencode may not report all of what they do.
+
+## License
+
+[MIT](LICENSE)
