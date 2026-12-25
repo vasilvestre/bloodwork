@@ -187,7 +187,7 @@ test "worlds footer help fits the smallest window" {
         assert help.contains("w worlds")
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, { _s, mut v =>
             let wide = v.measure_text(help, small)
-            assert wide > 0.0 && wide <= speech_width(win_w - 2.0 * ROOT_PAD, false)
+            assert wide > 0.0 && wide <= speech_width(win_w - 2.0 * ROOT_PAD, 0.0)
         })
     }
 }

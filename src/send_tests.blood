@@ -277,3 +277,39 @@ test "send cancelling the discovery does not cut a command of the sender" {
         std.sync.Shared.release_mutex(move out)
     }
 }
+
+fn chat(background: bool) -> Session {
+    Session { agent: .Claude, resume_id: "uuid-1", background, cwd: "/p/alpha", ..agent_session("chat", true) }
+}
+
+test "send writes into an open claude session, and never resumes a copy of it" {
+    for background in [false, true] {
+        provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+            std.sys.Env.Test.set("HOME", "/h")
+            std.sys.Fs.make_dir_all("/h/.claude/sessions")?
+            std.sys.write_text("/h/.claude/sessions/1.json", "not json")?
+            std.sys.write_text("/h/.claude/sessions/2.json", "{\"sessionId\":\"other\",\"messagingSocketPath\":\"/h/other.sock\"}")?
+            std.sys.write_text("/h/.claude/sessions/3.json", "{\"sessionId\":\"uuid-1\",\"messagingSocketPath\":\"/h/3.sock\"}")?
+            // Its socket is gone: a crashed session.
+            assert claude_inbox("uuid-1", "/h") == ""
+            std.sys.write_text("/h/3.sock", "")?
+            assert claude_inbox("uuid-1", "/h") == "/h/3.sock" && claude_inbox("", "/h") == ""
+            let s = state_with([chat(background)])
+            s.draft = "hello"
+            s.draft_for = focus_key(s)
+            let cmds = ui.Cmds.new<Msg>()
+            // The folder is not trusted, which only a resume needs.
+            on_run(mut s, .Send, mut cmds)
+            assert s.status == "sent to chat" && s.draft.is_empty()
+        }
+    }
+    assert inbox_line("a \"b\"\n$(id)") == "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"a \\\"b\\\"\\n$(id)\"}}"
+}
+
+test "send shows what went through the inbox as mine, and other sessions' messages not at all" {
+    let wrap = "Another Claude session sent a message:\\nHello\\nyou\\n\\nThis came from another Claude session \u{2014} not typed"
+    let idle = "{\"type\":\"user\",\"isMeta\":true,\"origin\":{\"kind\":\"peer\",\"from\":\"unknown\"},\"message\":{\"role\":\"user\",\"content\":\"$wrap\"}}"
+    let busy = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"And this\",\"origin\":{\"kind\":\"peer\",\"from\":\"unknown\"},\"isMeta\":true}}"
+    let other = idle.replace("\"unknown\"", "\"uds:/run/9.sock\"")
+    assert claude_talk("$idle\n$other\n$busy\n") == [Say { mine: true, text: "Hello\nyou" }, Say { mine: true, text: "And this" }]
+}

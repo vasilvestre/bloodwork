@@ -1175,11 +1175,14 @@ fn board_publish(board: Shared<Mutex<Board>>, sessions: Vec<Session>) {
 fn board_snapshot(mut b: Board) -> Board {
     let result = b.result.clone()
     b.result = Option.None
-    Board { sessions: b.sessions.clone(), roster: b.roster.clone(), now: b.now, result, update: b.update.clone() }
+    let picked = b.picked.clone()
+    b.picked = Option.None
+    Board { picked, sessions: b.sessions.clone(), roster: b.roster.clone(), now: b.now, result, update: b.update.clone() }
 }
 
 fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
     let result: Option<str> = Option.None
+    let picked: Option<str> = Option.None
     let got = std.sync.Shared.try_with_mutex(board, board_snapshot)
     match got {
         .Some(seen) => {
@@ -1197,6 +1200,7 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
             if ghost is .Some(sess) { s.sessions.push(Session { project: s.selected, ..sess.clone() }) }
             if draft_form(s) != form { s.form_moved = true }
             result = seen.result.clone()
+            picked = seen.picked.clone()
             s.update = seen.update.clone()
         }
         .None => {}
@@ -1205,6 +1209,7 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
     sync_talk(mut s)
     // Last, so that the refresh does not wipe its status.
     if result is .Some(why) { settle(mut s, why) }
+    if picked is .Some(paths) { add_files(mut s, paths) }
 }
 
 fn slot_index(sessions: Vec<Session>, index: u64) -> u64 {

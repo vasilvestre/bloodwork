@@ -1,0 +1,126 @@
+namespace app
+
+const DRAFT_FULL: str = "this message is full"
+const PICK_CHECK_NS: u64 = 100_000_000
+const PICK_TIMEOUT_NS: u64 = 600_000_000_000
+const PASTE_TIMEOUT_NS: u64 = 5_000_000_000
+const PICK: str = "command -v zenity >/dev/null || { echo missing; exit 0; }; exec zenity --file-selection --multiple --separator='\n' --title='Files for the agent' --filename=\"$$1\""
+
+/// Prints what was copied: file addresses, "text" then the text, or where it saved the picture, in the folder `$$1`.
+fn paste_script() -> str {
+    // ponytail: pasted pictures stay in the cache folder, delete old ones if they ever weigh something.
+    std.text.join([
+        "types() { if [ -n \"$$WAYLAND_DISPLAY\" ] && command -v wl-paste >/dev/null; then wl-paste --list-types; else xclip -selection clipboard -o -t TARGETS; fi 2>/dev/null; }",
+        "get() { if [ -n \"$$WAYLAND_DISPLAY\" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline --type \"$$1\"; else xclip -selection clipboard -o -t \"$$1\"; fi 2>/dev/null; }",
+        "has() { printf '%s\\n' \"$$all\" | grep -qxF \"$$1\"; }",
+        "command -v wl-paste >/dev/null || command -v xclip >/dev/null || { echo missing; exit 0; }",
+        "all=$$(types)",
+        "if has text/uri-list; then uris=$$(get text/uri-list); case $$uris in file://*) printf '%s\\n' \"$$uris\"; exit 0;; esac; fi",
+        "for t in 'text/plain;charset=utf-8' UTF8_STRING text/plain; do if has \"$$t\"; then echo text; get \"$$t\"; exit 0; fi; done",
+        "for e in png jpeg webp; do if has \"image/$$e\"; then umask 077; mkdir -p \"$$1\" && f=$$(mktemp \"$$1/paste-XXXXXX.$$e\") && get \"image/$$e\" >\"$$f\" && echo \"$$f\"; exit 0; fi; done",
+        "echo nothing"
+    ], "\n")
+}
+
+/// Opens the file chooser, or reads the clipboard, for the reply on screen.
+fn ask_files(mut s: State, paste: bool) {
+    let key = focus_key(s)
+    if key.is_empty() || !s.picking.is_empty() { return }
+    // The files go to whoever was shown at the click.
+    s.chosen = key.clone()
+    s.picking = key
+    s.pasting = paste
+}
+
+/// Where the chooser starts: the session's project. "" reads the clipboard instead.
+fn pick_dir(s: State) -> str {
+    if s.pasting { return "" }
+    let .Some(fi) = focus_index(s) else { return "/" }
+    "${s.projects[s.sessions[fi].project].path}/"
+}
+
+/// The path in a `file://` address, whose special characters are written %20.
+fn uri_path(uri: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = 7u64
+    let n = std.text.len(uri)
+    while i < n {
+        if std.text.byte(uri, i) == 37u8 && i + 2u64 < n && std.text.is_ascii_hexdigit(std.text.byte(uri, i + 1u64)) && std.text.is_ascii_hexdigit(std.text.byte(uri, i + 2u64)) {
+            let _ = try { std.bytes.Bytes.push_hex_decoded(mut out, uri[i + 1u64..i + 3u64])? } catch { std.Malformed { .. } => 0u64 }
+            i = i + 3u64
+        } else {
+            std.bytes.Bytes.push_byte(mut out, std.text.byte(uri, i))
+            i = i + 1u64
+        }
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Copied text without what a message cannot show.
+fn clean_text(text: str) -> str {
+    let flat = text.replace("\r\n", "\n").replace("\t", "    ")
+    let out = std.bytes.Bytes.new()
+    for i in 0..std.text.len(flat) {
+        let b = std.text.byte(flat, i)
+        if b >= 32u8 && b != 127u8 || b == 10u8 { std.bytes.Bytes.push_byte(mut out, b) }
+    }
+    std.bytes.Bytes.into_str_lossy(move out).trim().clone()
+}
+
+/// Puts the chosen files in the draft as paths, which agents open themselves, or the copied text.
+fn add_files(mut s: State, paths: str) {
+    let key = s.picking.clone()
+    s.picking = ""
+    let text = if paths.starts_with("text\n") { clean_text(paths[5..std.text.len(paths)]) } else { "" }
+    for raw in if text.is_empty() { paths.split("\n") } else { [] } {
+        let line = if raw.starts_with("file://") { uri_path(raw.trim()) } else { raw.clone() }
+        if !line.starts_with("/") { continue }
+        text = "$text${if line.contains(" ") { "\"$line\"" } else { line.clone() }} "
+    }
+    if text.is_empty() {
+        if paths.trim() == "missing" {
+            s.status = if s.pasting { "pasting needs wl-clipboard or xclip" } else { "adding files needs zenity" }
+        } else if s.pasting {
+            s.status = "nothing to paste"
+        }
+        return
+    }
+    if focus_key(s) != key || !s.draft.is_empty() && s.draft_for != key {
+        s.status = "not added: another agent is shown"
+        return
+    }
+    let gap = if s.draft.is_empty() || s.draft.ends_with(" ") { "" } else { " " }
+    let next = "${s.draft}$gap$text"
+    if std.text.len(next) > DRAFT_MAX {
+        s.status = "too long: a message holds $DRAFT_MAX characters"
+        return
+    }
+    if s.draft.is_empty() { s.form_moved = false }
+    s.draft_for = key
+    s.draft = next
+    s.status = ""
+}
+
+/// Shows the chooser apart from the other workers, since it stays open as long as the user likes.
+fn pick_worker(move board: Shared<Mutex<Board>>, home: str) needs { std.tasks.Tasks, std.sys.Process } {
+    scope {
+        let done = false
+        while !done {
+            let ask = std.sync.Shared.with_mutex(board, |mut b| {
+                let dir = b.pick.clone()
+                b.pick = Option.None
+                dir
+            })
+            if ask is .Some(dir) {
+                let got = if dir.is_empty() {
+                    run_capture("sh", ["-c", paste_script(), "sh", "$home/$MUSIC_DIR/pasted"], PASTE_TIMEOUT_NS) ?? ""
+                } else {
+                    run_capture("sh", ["-c", PICK, "sh", dir], PICK_TIMEOUT_NS) ?? ""
+                }
+                std.sync.Shared.with_mutex(board, |mut b| { b.picked = Option.Some(got.clone()) })
+            }
+            done = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), PICK_CHECK_NS)
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}

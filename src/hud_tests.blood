@@ -81,7 +81,7 @@ test "long plate names keep every letter on two lines" {
 }
 
 test "the draft tail keeps the end and never splits a character" {
-    assert draft_tail("short") == "short"
-    let tail = draft_tail(std.text.concat(std.text.repeat("é", 60u64), "x"))
+    assert draft_tail("short", DRAFT_TAIL) == "short"
+    let tail = draft_tail(std.text.concat(std.text.repeat("é", 60u64), "x"), DRAFT_TAIL)
     assert std.text.ends_with(tail, "éx") && std.text.starts_with(tail, "…é")
 }
