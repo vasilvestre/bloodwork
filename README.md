@@ -26,7 +26,27 @@ The worlds are affectionate parodies, drawn from scratch and not affiliated with
 
 Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.22, which is pre-alpha itself.
 
-## Run
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vasilvestre/bloodwork/main/scripts/update.sh | sh
+```
+
+This puts `work-os` in `~/.local/bin`. Add `-s install unstable` after `sh` for the build of the last commit instead of the last stable release. It needs Linux x86_64 with AVX2 and glibc 2.39 or later (Ubuntu 24.04), a Vulkan driver, and the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig libraries, which most desktops have.
+
+Work OS then looks for a new version when it starts and every 6 hours, downloads it in the background, and tells you once it is ready. `u` shows what changed and restarts on it: nothing changes before you say so. The channel, stable or unstable, is in the settings.
+
+## Release
+
+Every push to `main` replaces the [unstable release](https://github.com/vasilvestre/bloodwork/releases/tag/unstable). A tag makes a stable one:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The changelog is the list of commit subjects since the last stable tag, so write them for users.
+
+## Build
 
 You need Blood 0.0.22, Clang 19, a Vulkan driver, wgpu-native v29, and the dev packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig.
 
@@ -61,6 +81,7 @@ A project keeps its desk while something happens there: a git commit or checkout
 | `y` / `n` | allow once / reject an opencode permission |
 | `Esc` | close the discussion, then back to the map, then the settings |
 | `w` / `m` | worlds / music |
+| `u` | what changed, and restart on the update |
 | `t` / `r` / `q` | theme / refresh / quit |
 
 `y` only works for file reads and external folders shown in full. Shell commands and edits must be allowed in the agent's own terminal, because opencode may not report all of what they do.

@@ -17,6 +17,7 @@ Blood is early pre-alpha (0.0.22). There is no backward compatibility before 1.0
 | inner loop after an edit | `BLOOD_CC=$PWD/scripts/blood-cc.sh blood test` |
 | gate before finishing | `blood check` then `blood lint` |
 | build a binary | `BLOOD_CC=$PWD/scripts/blood-cc.sh blood build` |
+| test the updater | `scripts/update-test.sh` |
 | run the app | `BLOOD_CC=$PWD/scripts/blood-cc.sh blood run <entry>` |
 
 `blood build`, `blood test` and `blood run` need `BLOOD_CC=$PWD/scripts/blood-cc.sh` on this toolchain. Blood 0.0.22 passes `-fno-gnu-inline-asm`, and `pkg/ui` uses GNU inline asm for ELF `.deplibs` records in its Linux host. `blood check` and `blood lint` do not compile C and need no wrapper.
