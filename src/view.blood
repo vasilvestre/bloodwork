@@ -499,7 +499,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             draw_note(s, mut v, "arrows pick  |  Enter or click ticks  |  Esc returns to the settings")
         } else if s.page is .Settings {
             draw_settings(s, mut v, wide, space)
-            draw_note(s, mut v, "up and down pick  |  left and right change  |  Enter or Esc saves and opens the office  |  q quit")
+            draw_note(s, mut v, if s.cursor == 0u64 && !s.welcome { "up and down pick  |  Enter chooses folders  |  Esc saves and opens the office  |  q quit" } else { "up and down pick  |  left and right change  |  Enter or Esc saves and opens the office  |  q quit" })
         } else if s.projects.is_empty() {
             v.text("empty", empty_text(s), text)
         } else if s.page is .Campus {
@@ -599,7 +599,8 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             return
         }
         if s.page is .Settings {
-            v.key(ui.KeyIn.Enter, ui.Mods {}, .Turn { page: .Office })
+            // The first line opens a list, the others have nothing to open.
+            v.key(ui.KeyIn.Enter, ui.Mods {}, if s.cursor == 0u64 && !s.welcome { Msg.Adjust { row: 0u64, right: true } } else { Msg.Turn { page: .Office } })
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
             return
         }
