@@ -15,10 +15,10 @@ Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.22, which is 
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vasilvestre/bloodwork/main/scripts/update.sh | sh -s install unstable
+curl -fsSL https://raw.githubusercontent.com/vasilvestre/bloodwork/main/scripts/update.sh | sh -s install stable
 ```
 
-This puts `work-os` in `~/.local/bin`. There is no stable release yet, so this installs the build of the last commit. Once there is one, `install stable` gets it. It needs Linux x86_64 with AVX2 and glibc 2.39 or later (Ubuntu 24.04), a Vulkan driver, and the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig libraries, which most desktops have.
+This puts `work-os` in `~/.local/bin`. `install unstable` gets the build of the last commit instead. It needs Linux x86_64 with AVX2 and glibc 2.39 or later (Ubuntu 24.04), a Vulkan driver, and the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig libraries, which most desktops have.
 
 Work OS then looks for a new version when it starts and every 6 hours, downloads it in the background, and tells you once it is ready. `u` shows what changed and restarts on it: nothing changes before you say so. The channel, stable or unstable, is in the settings.
 
