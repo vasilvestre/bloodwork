@@ -60,7 +60,7 @@ test "lounge furniture makes room for the queue" {
         let r = room(count)
         for waiting in 0..41u64 {
             let props: Vec<Placed> = []
-            furnish(mut props, r, count, waiting)
+            furnish(mut props, r, count, waiting, .Office)
             for q in props {
                 if q.u < COLS.to_f32() * CELL { continue }
                 for a in 0..waiting {

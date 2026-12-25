@@ -143,20 +143,21 @@ fn mark_claude(mut projects: Vec<Project>, home: str) needs { std.sys.Fs } {
     let found = try { Option.Some(std.sys.Fs.list(base)?) } catch { std.sys.IoError { .. } => .None }
     let .Some(folders) = found else { return }
     for folder in folders {
-        let hit: Option<u64> = Option.None
+        // Two paths can share a slug: /w/my.app and /w/my-app.
+        let hits: Vec<u64> = []
         for i in 0..projects.len() {
             let slug = claude_slug(projects[i].path)
-            if folder.name == slug || folder.name.starts_with(std.text.concat(slug, "--claude-worktrees-")) { hit = Option.Some(i) }
+            if folder.name == slug || folder.name.starts_with(std.text.concat(slug, "--claude-worktrees-")) { hits.push(i) }
         }
-        let .Some(i) = hit else { continue }
+        if hits.is_empty() { continue }
         let dir = std.path.join(base, folder.name)
         let listed = try { Option.Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
         let .Some(files) = listed else { continue }
+        let newest: i64 = 0
         for file in files {
-            if file.name.ends_with(".jsonl") {
-                projects[i].seen = max_i64(projects[i].seen, changed_at(std.path.join(dir, file.name)))
-            }
+            if file.name.ends_with(".jsonl") { newest = max_i64(newest, changed_at(std.path.join(dir, file.name))) }
         }
+        for i in hits { projects[i].seen = max_i64(projects[i].seen, newest) }
     }
 }
 
@@ -221,9 +222,22 @@ fn save_staff(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     if !saved { s.status = "could not write ~/$STAFF_FILE: this lasts until you quit" }
 }
 
+/// Takes in what another window of the app decided since the file was last read.
+fn merge_staff(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    for d in parse_staff(read_file(std.path.join(home, STAFF_FILE))) {
+        if decision_on(s, d.path) is .Some(i) {
+            if s.decisions[i].at > d.at { continue }
+        }
+        decide(mut s, d.path, d.hired, d.at)
+    }
+}
+
+/// The last one on `path`, should the file hold several.
 fn decision_on(s: State, path: str) -> Option<u64> {
-    for i in 0..s.decisions.len() {
-        if s.decisions[i].path == path { return Option.Some(i) }
+    let n = s.decisions.len()
+    for i in 0..n {
+        if s.decisions[n - 1u64 - i].path == path { return Option.Some(n - 1u64 - i) }
     }
     Option.None
 }
@@ -313,7 +327,7 @@ fn office_view(s: State, index: u64) -> (Vec<Project>, Vec<Session>) {
 /// The state another office would have, without you in it.
 fn office_state(s: State, index: u64) -> State {
     let (projects, sessions) = office_view(s, index)
-    State { projects, sessions, selected: AWAY, office: s.offices[index].path.clone(), offices: s.offices.clone(), dark: s.dark, tick: s.tick }
+    State { projects, sessions, selected: AWAY, office: s.offices[index].path.clone(), offices: s.offices.clone(), dark: s.dark, world: s.world, tick: s.tick }
 }
 
 /// Puts everyone at a desk: fills `projects` and `sessions` with the current office.
@@ -344,8 +358,12 @@ fn arrange(mut s: State, crew: Vec<Session>) {
     s.projects = projects
     s.sessions = sessions
     if s.selected >= s.projects.len() { s.selected = s.projects.len() - 1u64 }
+    if s.projects[s.selected].path == before { return }
     for i in 0..s.projects.len() {
-        if s.projects[i].path == before { s.selected = i }
+        if s.projects[i].path == before {
+            s.selected = i
+            return
+        }
     }
 }
 
@@ -354,6 +372,7 @@ fn drop_focus(mut s: State) {
     s.status = ""
     s.draft_for = ""
     s.chosen = ""
+    s.opened = .None
 }
 
 /// Refuses to leave while a reply is being written.
@@ -413,13 +432,9 @@ fn next_waiting(mut s: State) {
 }
 
 fn decide(mut s: State, path: str, hired: bool, at: i64) {
-    let old = decision_on(s, path)
     let list: Vec<Decision> = []
-    for i in 0..s.decisions.len() {
-        if old is .Some(k) {
-            if k == i { continue }
-        }
-        list.push(s.decisions[i].clone())
+    for d in s.decisions {
+        if d.path != path { list.push(d.clone()) }
     }
     list.push(Decision { path: path.clone(), at, hired })
     s.decisions = list
@@ -437,9 +452,8 @@ fn fire(mut s: State) -> bool {
     let crew = s.crew.clone()
     arrange(mut s, crew)
     drop_focus(mut s)
-    s.opened = .None
     s.draft_for = focus_key(s)
-    s.status = "${p.name} is fired. Its files are safe, h hires it back."
+    s.status = "${p.name} ${words_of(world_of(s)).fired}. Its files are safe, h hires it back."
     true
 }
 
@@ -451,8 +465,10 @@ fn former_staff(s: State) -> Vec<u64> {
     }
     let out: Vec<u64> = []
     for i in 0..s.roster.len() {
-        // A reception only exists while someone is there.
-        if !taken.contains(i) && s.roster[i].path != s.roster[i].office { out.push(i) }
+        // Nobody misses an empty reception, unless you fired it. A repository can be its own office too.
+        let p = s.roster[i].clone()
+        let reception = p.path == p.office && p.name != leaf(p.path)
+        if !taken.contains(i) && (!reception || decision_on(s, p.path) is .Some(_)) { out.push(i) }
     }
     out.sort_by_key({ i => 0 - s.roster[i].seen })
     out
@@ -470,7 +486,7 @@ fn hire(mut s: State, index: u64) -> bool {
                 s.page = .Office
                 enter_office(mut s, o, k)
                 s.draft_for = focus_key(s)
-                s.status = "${p.name} is back"
+                s.status = "${p.name} ${words_of(world_of(s)).hired}"
                 return true
             }
         }
@@ -493,12 +509,20 @@ fn keep_seen(mut fresh: Vec<Project>, old: Vec<Project>) {
     }
 }
 
+/// A project with an agent is active, whatever its files say.
+fn mark_live(mut projects: Vec<Project>, sessions: Vec<Session>, now: i64) {
+    for sess in sessions { projects[sess.project].seen = max_i64(projects[sess.project].seen, now) }
+}
+
 /// Moves sessions found with roster `old` to the same projects in `new`.
 fn renumber(sessions: Vec<Session>, old: Vec<Project>, new: Vec<Project>) -> Vec<Session> {
     let out: Vec<Session> = []
     for sess in sessions {
         for i in 0..new.len() {
-            if new[i].path == old[sess.project].path { out.push(Session { project: i, ..sess.clone() }) }
+            if new[i].path == old[sess.project].path {
+                out.push(Session { project: i, ..sess.clone() })
+                break
+            }
         }
     }
     out

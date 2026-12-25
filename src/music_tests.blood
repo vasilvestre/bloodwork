@@ -1,0 +1,41 @@
+namespace app
+
+test "music scores parse whole and their lines end together" {
+    assert (pitch("a4") - 440.0).abs() < 0.01 && (pitch("c4") - 261.63).abs() < 0.05 && (pitch("f#3") - 185.0).abs() < 0.05
+    assert pitch("-") == 0.0 && pitch("h4") == 0.0 && pitch("") == 0.0
+    for w in WORLDS {
+        let score = score_of(w)
+        let (_, end) = read_line(score.pad)
+        for line in [score.lead.clone(), score.bass.clone(), score.pad.clone()] {
+            let (notes, at) = read_line(line)
+            assert at == end
+            // Nothing shrill and nothing a laptop cannot play.
+            for (f, _, _) in notes { assert f > 70.0 && f < 700.0 }
+            for token in line.split(" ") {
+                let parts = token.split(":")
+                assert parts.len() == 2u64
+                for name in parts[0].split("+") { assert name == "-" || pitch(name) > 0.0 }
+            }
+        }
+    }
+}
+
+test "music stays quiet, long and silent at both ends" {
+    let mix = render_score(score_of(.Blood))
+    assert mix.len() > RATE * 60u64
+    let top: f32 = 0.0
+    for x in mix { if x.abs() > top { top = x.abs() } }
+    assert top <= MUSIC_PEAK + 0.001 && top > MUSIC_PEAK * 0.5
+    assert mix[0].abs() < 0.001 && mix[mix.len() - 1u64].abs() < 0.001
+    let b = wav_bytes(mix)
+    assert b.len() == mix.len() * 2u64 + 44u64
+}
+
+test "music is off until asked for, and m only flips the setting" {
+    let s = State { projects: [], sessions: [] }
+    assert !s.music
+    update(mut s, .ToggleMusic)
+    assert s.music && s.status.contains("music on")
+    update(mut s, .ToggleMusic)
+    assert !s.music
+}

@@ -1,0 +1,184 @@
+namespace app
+
+fn tap(mut w: ui.Scene<Msg>, mut s: State, key: ui.KeyIn) {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+    w.input_with(mut s, ui.Input.Key { key, mods: ui.Mods {} }, draw_ui, on_test)
+}
+
+fn tap_card(mut w: ui.Scene<Msg>, mut s: State, at: ui.Rect) {
+    let x = at.x + at.w * 0.5
+    let y = at.y + at.h * 0.5
+    w.input_with(mut s, .Move { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Down { x, y }, draw_ui, on_test)
+    w.input_with(mut s, .Up { x, y }, draw_ui, on_test)
+}
+
+fn finite(mesh: Vec<ui.engine.TriInst>) -> bool {
+    for tri in mesh {
+        for pt in [tri.a, tri.b, tri.c] {
+            let q = std.simd.f32x2.to_array(pt)
+            // Not a number fails every comparison.
+            if !(q[0].abs() < 100000.0 && q[1].abs() < 100000.0) { return false }
+        }
+    }
+    true
+}
+
+/// `count` projects, the first ones with a sitting, a dozing and a waiting agent.
+fn crowd(count: u64, world: World, dark: bool) -> State {
+    let s = projects_state(count)
+    s.world = world
+    s.dark = dark
+    for i in 0..9u64 {
+        s.sessions.push(Session { agent: if i % 2u64 == 0u64 { .Opencode } else { .Claude }, project: i % count, id: "s$i", title: "", says: "", thinks: "", attention: i % 3u64 == 2u64, busy: i % 3u64 == 0u64 })
+    }
+    s
+}
+
+test "worlds are saved by name and read back" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        let s = company([])
+        for i in 0..8u64 {
+            s.world = WORLDS[(i + 1u64) % 8u64]
+            step(mut s, .Turn { page: .Worlds }, [])
+            step(mut s, .Select { index: i }, [])
+            assert s.page == .Office && s.world == WORLDS[i]
+            assert parse_world(read_file("/home/tester/.config/work-os/world")) == WORLDS[i]
+        }
+    }
+    for text in ["", "nonsense", "office", "\n", "Office Office"] { assert parse_world(text) == .Office }
+    assert parse_world("  Multiverse\n") == .Multiverse
+}
+
+test "worlds have distinct names, or a saved one would come back as another" {
+    for i in 0..8u64 {
+        assert !words_of(WORLDS[i]).name.is_empty() && world_index(WORLDS[i]) == i
+        for j in 0..i { assert words_of(WORLDS[i]).name != words_of(WORLDS[j]).name }
+    }
+}
+
+test "worlds of the multiverse differ from office to office and stay put" {
+    let s = company([agent_at(4u64, "x", false)])
+    s.world = .Multiverse
+    enter_office(mut s, 0u64, 0u64)
+    assert s.offices.len() == 3u64
+    let first: Vec<World> = []
+    for o in s.offices { first.push(office_world(s, o.path)) }
+    assert first[0] != first[1] && first[1] != first[2] && first[0] != first[2]
+    assert world_of(s) == first[0] && next_world(s) == first[1]
+    for i in 0..3u64 { assert world_of(office_state(s, i)) == first[i] }
+    // Another office closing changes nothing for those that stay.
+    arrange(mut s, [])
+    assert s.offices.len() == 2u64
+    assert office_world(s, "/w/a") == first[0] && office_world(s, "/w/b") == first[1]
+    update(mut s, .StepOffice { right: true })
+    assert world_of(s) == first[1] && next_world(s) == first[0]
+    s.world = .Paper
+    assert world_of(s) == .Paper && next_world(s) == .Paper
+}
+
+test "worlds draw every room in both themes within budget" {
+    for world in WORLDS {
+        for dark in [true, false] {
+            for count in 1..13u64 {
+                let s = crowd(count, world, dark)
+                let agents: Vec<(f32, f32)> = []
+                for i in 0..s.sessions.len() { agents.push(agent_target(s, i)) }
+                let mesh = office_mesh(s, 0u64, you_target(0u64), agents)
+                assert finite(mesh)
+                assert mesh.len() < 12000u64
+            }
+            let preview = preview_mesh(world, dark, 164.0, 140.0)
+            assert finite(preview) && preview.len() < 40000u64
+            assert finite(portrait_mesh(you_look(palette(dark).accent), true, 72.0, world, dark, 3u64))
+        }
+    }
+}
+
+test "worlds portal stays finite at every tick" {
+    for tick in 0..50u64 {
+        let p = Pen { r: room(3u64), out: [], tick }
+        paint_portal(mut p, WORLDS[tick % 7u64])
+        assert finite(p.out) && p.out.len() < 300u64
+    }
+}
+
+test "worlds picker follows the arrows, Enter, digits, Escape and w" {
+    let s = company([])
+    s.world = .Heroes
+    let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+    tap(mut w, mut s, .Char { ch: 'w' })
+    assert s.page == .Worlds && s.cursor == 3u64 && s.world == .Heroes
+    tap(mut w, mut s, .Up)
+    assert s.cursor == 3u64
+    tap(mut w, mut s, .Down)
+    tap(mut w, mut s, .Right)
+    assert s.cursor == 7u64
+    tap(mut w, mut s, .Left)
+    tap(mut w, mut s, .Enter)
+    assert s.page == .Office && s.world == .Space && s.status.contains(words_of(.Space).name)
+    tap(mut w, mut s, .Char { ch: 'w' })
+    tap(mut w, mut s, .Char { ch: '8' })
+    assert s.page == .Office && s.world == .Multiverse
+    tap(mut w, mut s, .Char { ch: 'w' })
+    tap(mut w, mut s, .Char { ch: '9' })
+    assert s.page == .Worlds && s.world == .Multiverse
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Office
+    tap(mut w, mut s, .Char { ch: 'w' })
+    tap(mut w, mut s, .Char { ch: 'w' })
+    assert s.page == .Office && s.world == .Multiverse
+}
+
+test "worlds cards fit the smallest window and a click picks one" {
+    for (win_w, win_h) in [window_size(1u64), (WIN_MAX_W, WIN_MAX_H)] {
+        for i in 0..8u64 {
+            let s = company([])
+            s.page = .Worlds
+            let w = ui.Scene.open<Msg>(1024, win_w, win_h)
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+            let .Some(card) = ui.Scene.rect_of(w, ui.key("root").child("tiles").child("world_at_$i").child("world_$i")) else { assert false; return }
+            assert inside(card, ui.Rect { x: ROOT_PAD, y: ROOT_PAD, w: win_w - 2.0 * ROOT_PAD, h: win_h - 2.0 * ROOT_PAD - GAP - FOOTER_H })
+            tap_card(mut w, mut s, card)
+            assert s.page == .Office && s.world == WORLDS[i]
+        }
+    }
+}
+
+test "worlds page waits for an unsent draft" {
+    let s = company([agent_at(0u64, "x", false)])
+    update(mut s, .Char { ch: 'h' })
+    update(mut s, .Turn { page: .Worlds })
+    assert s.page == .Office && s.draft == "h" && s.status.contains("draft")
+}
+
+test "worlds every page draws without a project or an office" {
+    for page in [Page.Office, Page.Campus, Page.Archive, Page.Worlds] {
+        for world in WORLDS {
+            let s = State { projects: [], page, world }
+            let w = ui.Scene.open<Msg>(1024, WIN_W, WIN_H)
+            tap(mut w, mut s, .Right)
+            tap(mut w, mut s, .Down)
+            tap(mut w, mut s, .Char { ch: '1' })
+            tap(mut w, mut s, .Enter)
+        }
+    }
+}
+
+test "worlds footer help fits the smallest window" {
+    let (win_w, win_h) = window_size(1u64)
+    let small = ui.Font { scale: 0.88, ..ui.Font.body() }
+    for s in [projects_state(1u64), company([])] {
+        let w = ui.Scene.open<Msg>(1024, win_w, win_h)
+        let sh = ui.FakeShell {}
+        let help = office_help(s)
+        assert help.contains("w worlds")
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, { _s, mut v =>
+            let wide = v.measure_text(help, small)
+            assert wide > 0.0 && wide <= speech_width(win_w - 2.0 * ROOT_PAD, false)
+        })
+    }
+}

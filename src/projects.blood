@@ -59,7 +59,7 @@ fn projects_of(home: str) -> (Vec<Project>, str) needs { std.sys.Fs } {
     let projects = parse_projects(body)
     for p in mut projects {
         let original = p.path.clone()
-        p.path = expand_home(home, original)
+        p.path = trim_slash(expand_home(home, original))
         p.office = parent_dir(p.path)
         p.seen = git_seen(p.path)
         p.pinned = true

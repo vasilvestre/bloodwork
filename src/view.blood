@@ -207,10 +207,14 @@ fn local_pen() -> Pen {
 }
 
 /// Head and shoulders of a character, enlarged into a `size` square.
-fn portrait_mesh(look: Look, cap: bool, size: f32) -> Vec<ui.engine.TriInst> {
-    let p = local_pen()
-    paint_stander(mut p, 0.0, 0.0, look, (0.0, 1.0), 0.0, .Stand, 1u64)
-    if cap { p.rect(-1.0, -35.5, 9.0, 2.0, hex(0xB93F1Du32)) }
+fn portrait_mesh(look: Look, boss: bool, size: f32, world: World, dark: bool, tick: u64) -> Vec<ui.engine.TriInst> {
+    let p = Pen { r: Room { u: 0.0, v: 0.0, ox: 0.0, oy: 0.0 }, out: [], world, dark, tick }
+    if boss && world != .Office {
+        paint_boss(mut p, 0.0, 0.0, (0.0, 1.0), 0.0)
+    } else {
+        paint_stander(mut p, 0.0, 0.0, look, (0.0, 1.0), 0.0, .Stand, 1u64)
+    }
+    if boss && world == .Office { p.rect(-1.0, -35.5, 9.0, 2.0, hex(0xB93F1Du32)) }
     move_mesh(p.out, size / 26.0, size * 0.5, size * 1.6)
 }
 
@@ -384,6 +388,12 @@ fn perm_shown(s: State, mut v: ui.View<Msg>, fi: u64, panel_w: f32) -> bool {
 
 const PERM_CUT: str = "too much to show: n reject | allow in its terminal"
 
+/// Firing is explained on the line above it.
+fn office_help(s: State) -> str {
+    if s.offices.len() > 1u64 { return "arrows walk  |  o offices  |  w worlds  |  h former staff  |  Space waiting  |  q quit" }
+    "arrows walk  |  Enter open  |  w worlds  |  h former staff  |  t theme  |  q quit"
+}
+
 /// Dialogue panel: portrait, who is talking, what they say, and the reply box.
 fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32) {
     let look = frame(s.dark)
@@ -405,7 +415,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
         }
         let photo = v.style(ui.Style { bg: .Some(wall), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true })
         v.stack("portrait", ui.Box { w: .Fixed(inner), h: .Fixed(inner), style: photo }) { mut v =>
-            v.tris(portrait_mesh(person, focused is .None, inner))
+            v.tris(portrait_mesh(person, focused is .None, inner, world_of(s), s.dark, s.tick))
         }
         if focused is .Some(fi) {
             let kind = match s.sessions[fi].agent {
@@ -439,12 +449,18 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
         } else {
             v.col("speech_box", ui.Box { w: .Fixed(speech_w), h: .Fixed(inner), justify: .SpaceEvenly }) { mut v =>
                 let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
-                v.text("title", fit_text(mut v, s.projects[sel].name, title_font, speech_w), strong)
+                v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let world = world_of(s)
+                    let boss = if world == .Office { "" } else { words_of(world).boss }
+                    let boss_w = v.measure_text(boss, small)
+                    v.text("title", fit_text(mut v, s.projects[sel].name, title_font, speech_w - boss_w - 8.0), strong)
+                    if !boss.is_empty() { v.text("boss", boss, quiet) }
+                }
                 let line = "No agent here. Press Enter to open the project."
                 if s.projects[sel].seen > 0 { line = "No agent here. Last active: ${ago(s.now, s.projects[sel].seen)}. Enter opens it, f fires it." }
                 if s.opened is .Some(name) { line = "Opened $name." }
                 v.text("speech", fit_text(mut v, line, ui.Font.body(), speech_w), text)
-                v.text("hint", if s.status.is_empty() { if s.offices.len() > 1u64 { "arrows walk, also next door  |  o offices  |  f fire  |  h former staff  |  Space next waiting  |  q quit" } else { "Click, 1-9 or arrows  |  Enter open  |  f fire  |  h former staff  |  t theme  |  q quit" } } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
+                v.text("hint", if s.status.is_empty() { fit_text(mut v, office_help(s), small, speech_w) } else { fit_text(mut v, one_line_truncate(s.status, DRAFT_MAX), small, speech_w) }, quiet)
             }
         }
     }
@@ -472,6 +488,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         if s.page is .Archive {
             draw_archive(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter or click hires back  |  h or Esc returns to the office")
+        } else if s.page is .Worlds {
+            draw_worlds(s, mut v, wide, space)
+            draw_note(s, mut v, "arrows pick  |  Enter, click or 1-8 puts it on  |  w or Esc returns to the office")
         } else if s.projects.is_empty() {
             v.text("empty", empty_text(s), text)
         } else if s.page is .Campus {
@@ -541,6 +560,8 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         selection_keys(mut v)
         v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Poll)
         v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .ToggleTheme)
+        v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods {}, .ToggleMusic)
+        v.key(ui.KeyIn.Char { ch: 'w' }, ui.Mods {}, .Turn { page: .Worlds })
         v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods {}, .Quit)
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods {}, .Turn { page: .Campus })
         v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
@@ -554,6 +575,11 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         }
         if s.page is .Campus {
             v.key(ui.KeyIn.Enter, ui.Mods {}, .EnterOffice { index: office_index(s) })
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+            return
+        }
+        if s.page is .Worlds {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .Wear { index: s.cursor })
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
             return
         }

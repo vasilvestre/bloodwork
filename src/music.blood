@@ -1,0 +1,241 @@
+namespace app
+
+// Quiet background loops, off until you press m. Each score is typed in here and turned into a small WAV file.
+// The borrowed melodies are in the public domain, taken from the composers' own themes. The others are original.
+
+const MUSIC_FILE: str = ".config/work-os/music"
+const MUSIC_POLL_NS: u64 = 300000000
+const MUSIC_DIR: str = ".cache/work-os"
+/// Part of the file name: change it with the scores or the sound.
+const MUSIC_VERSION: u64 = 1
+const RATE: u64 = 16000
+/// Loudest sample, well under the usual level of music.
+const MUSIC_PEAK: f32 = 0.11
+
+/// Notes read `a4:2` (pitch, then length in units), chords `d3+f3+a3:8`, rests `-:4`.
+struct Score {
+    /// Seconds per unit.
+    unit: f32
+    lead: str
+    bass: str
+    pad: str
+}
+
+fn score_of(world: World) -> Score {
+    match world {
+        // Grieg, In the Hall of the Mountain King.
+        .Rings => Score {
+            unit: 0.34
+            lead: "b3:1 c#4:1 d4:1 e4:1 f#4:1 d4:1 f#4:2 f4:1 c#4:1 f4:2 e4:1 c4:1 e4:2 b3:1 c#4:1 d4:1 e4:1 f#4:1 d4:1 f#4:1 b4:1 a4:1 f#4:1 d4:1 f#4:1 a4:4 -:16"
+            bass: "b2:2 f#2:2 b2:2 f#2:2 c#3:2 f#2:2 c3:2 f#2:2 b2:2 f#2:2 b2:2 f#2:2 d3:2 a2:2 d3:4 b2:4 f#2:4 b2:8"
+            pad: "b2+d3+f#3:8 c#3+f3:4 c3+e3:4 b2+d3+f#3:8 d3+f#3+a3:8 b2+d3+f#3:16"
+        }
+        // The fugue theme of the Toccata and Fugue in D minor, attributed to Bach.
+        .Blood => Score {
+            unit: 0.27
+            lead: "-:1 a4:1 g4:1 a4:1 f4:1 a4:1 e4:1 a4:1 d4:1 a4:1 c#4:1 a4:1 d4:1 a4:1 e4:1 a4:1 f4:1 a4:1 a3:1 a4:1 b3:1 a4:1 c#4:1 a4:1 d4:8 -:32"
+            bass: "d3:8 a2:4 d3:4 d3:4 a2:4 d3:8 a#2:8 g2:8 a2:8 d2:8"
+            pad: "d3+f3+a3:8 c#3+e3+a3:4 d3+f3+a3:4 d3+f3+a3:4 c#3+e3+a3:4 d3+f3+a3:8 a#2+d3+f3:8 g2+a#2+d3:8 a2+c#3+e3:8 d3+f3+a3:8"
+        }
+        // Holst, the slow theme of Jupiter from The Planets.
+        .Space => Score {
+            unit: 0.22
+            lead: "e4:2 g4:2 a4:6 c5:2 b4:3 g4:1 c5:2 d5:2 c5:4 b4:4 a4:2 b4:2 a4:4 g4:4 e4:8 e4:2 g4:2 a4:6 c5:2 b4:3 g4:1 c5:2 d5:2 e5:4 e5:4 e5:2 d5:2 c5:4 d5:4 c5:8 -:24"
+            bass: "-:4 a2:12 c3:12 f2:12 c3:12 a2:12 c3:12 g2:12 c3:12 f2:10 c3:10"
+            pad: "-:4 a2+c3+e3:12 c3+e3+g3:12 f2+a2+c3:12 c3+e3+g3:12 a2+c3+e3:12 c3+e3+g3:12 g2+b2+d3:12 c3+e3+g3:12 f2+a2+c3:10 c3+e3+g3:10"
+        }
+        // Wagner, Ride of the Valkyries, at a stroll.
+        .Heroes => Score {
+            unit: 0.2
+            lead: "b3:3 f#3:1 b3:2 d4:6 b3:6 d4:3 b3:1 d4:2 f#4:6 d4:6 f#4:3 d4:1 f#4:2 a4:6 a3:6 d4:3 a3:1 d4:2 f#4:12 -:36"
+            bass: "b2:12 f#2:6 b2:12 f#2:6 d3:12 a2:6 d3:18 g2:18 a2:18"
+            pad: "b2+d3+f#3:18 b2+d3+f#3:18 d3+f#3+a3:18 d3+f#3+a3:18 g2+b2+d3:18 a2+c#3+e3:18"
+        }
+        // Original: glassy and a little uneasy.
+        .Mutants => Score {
+            unit: 0.36
+            lead: "d4:3 a4:5 g4:3 e4:5 f4:3 c4:5 e4:8 d4:3 a4:5 a#4:3 g4:5 a4:8 -:24"
+            bass: "d3:8 c3:8 a#2:8 a2:8 d3:8 g2:8 a2:8 a#2:8 a2:8 d3:8"
+            pad: "d3+f3+a3:8 c3+e3+g3:8 a#2+d3+f3:8 a2+c3+e3:8 d3+f3+a3:8 g2+a#2+d3:8 a2+c3+e3:8 a#2+d3+f3:8 a2+c3+e3:8 d3+f3+a3:8"
+        }
+        // Original: a waltz nobody asked for.
+        .Paper => Score {
+            unit: 0.3
+            lead: "e4:2 g4:1 -:1 g4:2 a4:2 g4:4 f4:2 a4:1 -:1 a4:2 g4:6 e4:2 d4:2 c4:2 d4:2 f4:4 e4:2 d4:2 b3:2 c4:6 -:24"
+            bass: "c3:6 c3:6 f2:6 c3:6 a2:6 d3:6 g2:6 c3:6 f2:6 c3:6 g2:6 c3:6"
+            pad: "-:2 e3+g3:4 -:2 e3+g3:4 -:2 a3+c4:4 -:2 e3+g3:4 -:2 c3+e3:4 -:2 f3+a3:4 -:2 f3+b3:4 -:2 e3+g3:4 -:2 a3+c4:4 -:2 e3+g3:4 -:2 f3+b3:4 -:2 e3+g3:4"
+        }
+        // Original: a slow afternoon.
+        _ => Score {
+            unit: 0.33
+            lead: "e4:3 c4:1 a3:4 g4:3 e4:1 d4:4 c4:3 d4:1 e4:4 b3:8 e4:3 c4:1 a3:4 a4:3 g4:1 e4:4 d4:3 c4:1 d4:4 c4:8 -:32"
+            bass: "f2:8 c3:8 a2:8 g2:8 f2:8 c3:8 g2:8 c3:8 f2:8 g2:8 a2:8 c3:8"
+            pad: "a2+c3+e3:8 e3+g3+b3:8 c3+e3+g3:8 b2+d3+g3:8 a2+c3+e3:8 e3+g3+b3:8 b2+d3+f3:8 c3+e3+g3:8 a2+c3+e3:8 b2+d3+f3:8 c3+e3+g3:8 c3+e3+g3:8"
+        }
+    }
+}
+
+/// Frequency of `a4` or `c#3`, 0.0 for anything else.
+fn pitch(name: str) -> f32 {
+    let n = std.text.len(name)
+    if n < 2u64 { return 0.0 }
+    let steps: [i64; 7] = [9, 11, 0, 2, 4, 5, 7]
+    let letter = std.text.byte(name, 0u64)
+    let octave = std.text.byte(name, n - 1u64)
+    if letter < 97u8 || letter > 103u8 || octave < 48u8 || octave > 57u8 { return 0.0 }
+    let step = steps[(letter - 97u8).to_u64()] + if n == 3u64 { 1 } else { 0 }
+    let from_a4 = step - 9 + ((octave - 48u8).to_i64() - 4) * 12
+    440.0 * std.f32.exp2(from_a4.to_f32() / 12.0)
+}
+
+/// (frequencies, start, length) of each note, in units, and the length of the whole line.
+fn read_line(line: str) -> (Vec<(f32, u64, u64)>, u64) {
+    let out: Vec<(f32, u64, u64)> = []
+    let at = 0u64
+    for token in line.split(" ") {
+        let parts = token.split(":")
+        if parts.len() != 2u64 { continue }
+        let len = try { std.text.parse_u64(parts[1])? } catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
+        for name in parts[0].split("+") {
+            let f = pitch(name)
+            if f > 0.0 { out.push((f, at, len)) }
+        }
+        at = at + len
+    }
+    (out, at)
+}
+
+/// Adds soft triangle notes. `attack` and `fade` are in seconds; tails run past the end into the start.
+fn add_line(mut mix: Vec<f32>, line: str, unit: f32, from: u64, gain: f32, attack: f32, fade: f32) {
+    let rate = RATE.to_f32()
+    let (notes, _) = read_line(line)
+    for (f, start, len) in notes {
+        let held = len.to_f32() * unit
+        let count = ((held + 0.35) * rate).to_u64()
+        let first = from + (start.to_f32() * unit * rate).to_u64()
+        let phase: f32 = 0.0
+        for i in 0..count {
+            let t = i.to_f32() / rate
+            phase = phase + f / rate
+            if phase >= 1.0 { phase = phase - 1.0 }
+            let wave = 4.0 * (phase - 0.5).abs() - 1.0
+            let rise = if t < attack { t / attack } else { 1.0 }
+            let drop = if t > held { 1.0 - (t - held) / 0.35 } else { 1.0 }
+            let ring = fade / (fade + t)
+            let k = (first + i) % mix.len()
+            mix[k] = mix[k] + wave * gain * rise * drop * ring
+        }
+    }
+}
+
+/// Four passes: the tune, then without its melody, then again, then chords alone. Less to notice, slower to tire.
+fn render_score(score: Score) -> Vec<f32> {
+    let (_, units) = read_line(score.pad)
+    let pass = (units.to_f32() * score.unit * RATE.to_f32()).to_u64()
+    let mix: Vec<f32> = []
+    for _ in 0..pass * 4u64 { mix.push(0.0) }
+    for i in 0..4u64 {
+        let from = i * pass
+        if i % 2u64 == 0u64 { add_line(mut mix, score.lead, score.unit, from, 0.5, 0.02, 0.5) }
+        if i < 3u64 { add_line(mut mix, score.bass, score.unit, from, 0.55, 0.03, 0.9) }
+        add_line(mut mix, score.pad, score.unit, from, 0.16, 0.5, 4.0)
+    }
+    // Rounds off the edges, then brings everything to the same low level.
+    let warm: f32 = 0.0
+    let low: f32 = 0.0
+    let top: f32 = 0.0001
+    for i in 0..mix.len() {
+        warm = warm + (mix[i] - warm) * 0.35
+        low = low + (warm - low) * 0.35
+        mix[i] = low
+        if low.abs() > top { top = low.abs() }
+    }
+    // The player leaves a tiny gap when it starts over, so both ends are silent.
+    let edge = RATE / 2u64
+    for i in 0..mix.len() {
+        let near = if i < mix.len() - 1u64 - i { i } else { mix.len() - 1u64 - i }
+        let ease = if near < edge { near.to_f32() / edge.to_f32() } else { 1.0 }
+        mix[i] = mix[i] * ease * MUSIC_PEAK / top
+    }
+    mix
+}
+
+/// 16-bit mono WAV.
+fn wav_bytes(mix: Vec<f32>) -> std.bytes.Bytes {
+    let size = (mix.len() * 2u64).to_u32()
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(size + 36u32)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16u32)
+    b.push_u16_le(1u16)
+    b.push_u16_le(1u16)
+    b.push_u32_le(RATE.to_u32())
+    b.push_u32_le(RATE.to_u32() * 2u32)
+    b.push_u16_le(2u16)
+    b.push_u16_le(16u16)
+    b.push_str("data")
+    b.push_u32_le(size)
+    for x in mix {
+        // Two's complement by hand.
+        let v = (x * 32767.0).to_i64()
+        b.push_u16_le((if v < 0 { v + 65536 } else { v }).to_u16())
+    }
+    b
+}
+
+// Plays the file over and over until its standard input closes, which also happens if the app dies.
+const PLAYER: str = "for b in pw-play paplay aplay; do command -v $$b >/dev/null && break; b=; done; [ \"$$b\" ] || exit 127
+( trap 'kill $$c; exit' TERM; while :; do $$b \"$$1\" & c=$$!; wait $$c || exit; done ) </dev/null >/dev/null 2>&1 & p=$$!
+cat >/dev/null; kill $$p"
+
+/// Writes the tune of a world once and returns its path.
+fn music_file(world: World, home: str) -> Option<str> needs { std.sys.Fs } {
+    let dir = std.path.join(home, MUSIC_DIR)
+    let path = std.path.join(dir, "music-$MUSIC_VERSION-${world_index(world)}.wav")
+    if changed_at(path) > 0 { return .Some(path) }
+    let made = try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic(path, wav_bytes(render_score(score_of(world))))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if made { .Some(path) } else { .None }
+}
+
+fn start_music(path: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    for a in ["-c", PLAYER, "sh", path.clone()] { std.sys.arg(mut cmd, a) }
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: false }
+    try { Option.Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Plays what the board asks for. Composing takes a moment, so it happens here and not in the window's loop.
+fn music_worker(move board: Shared<Mutex<Board>>, home: str) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    scope {
+        let song: Option<World> = Option.None
+        let player: Option<std.sys.IoChild> = Option.None
+        let done = false
+        while !done {
+            let wish = std.sync.Shared.with_mutex(board, |mut b| b.song)
+            if wish != song {
+                song = wish
+                let path: Option<str> = if wish is .Some(world) { music_file(world, home) } else { .None }
+                let next: Option<std.sys.IoChild> = if path is .Some(p) { start_music(p) } else { .None }
+                let before = std.mem.replace(mut player, move next)
+                if move before is .Some(child) { std.sys.IoChild.abort(move child) }
+            }
+            if std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), MUSIC_POLL_NS) { done = true }
+        }
+        if move player is .Some(child) { std.sys.IoChild.abort(move child) }
+    }
+    std.sync.Shared.release_mutex(move board)
+}
+
+fn save_music(s: State) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let _ = try {
+        std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
+        std.sys.write_text(std.path.join(home, MUSIC_FILE), if s.music { "on" } else { "off" })?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

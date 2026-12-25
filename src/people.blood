@@ -32,6 +32,10 @@ struct Look {
     hat: ui.Color
     glasses: bool
     phones: bool
+    /// Same for the same session, for picking a costume.
+    seed: u64 = 0
+    asleep: bool = false
+    agent: Agent = .Opencode
 }
 
 @derive(Copy, Eq)
@@ -122,6 +126,7 @@ fn paint_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool, awake:
         p.disc(x - m * 4.6, y + 0.4, 2.4, 3.0, cup)
         p.disc(x - m * 4.6, y + 0.4, 1.2, 1.7, hex(0xE4572Eu32))
     }
+    dress_head(mut p, x, y, Look { asleep: !awake, ..look }, m, back)
 }
 
 /// Someone at a desk, seen from behind: typing, or slumped over the keyboard.
@@ -143,6 +148,7 @@ fn paint_sitter(mut p: Pen, u: f32, v: f32, look: Look, busy: bool, tick: u64) {
     p.quad((x - 6.0, y - 26.0), (x - 3.0, y - 29.0), (x + 5.0, y - 27.0), (x + 7.0, y - 11.0), look.shirt)
     p.quad((x - 6.0, y - 26.0), (x + 7.0, y - 11.0), (x + 1.0, y - 8.0), (x - 6.0, y - 11.0), look.shirt)
     p.quad((x + 2.0, y - 28.0), (x + 6.0, y - 26.0), (x + 7.0, y - 11.0), (x + 2.0, y - 9.0), shade(look.shirt, 0.2))
+    dress_body(mut p, x, y - 27.0, look, 1.0, true)
     paint_head(mut p, x + 0.5, y - 33.5, look, 1.0, true, true)
 }
 
@@ -173,6 +179,7 @@ fn paint_stander(mut p: Pen, u: f32, v: f32, look: Look, face: (f32, f32), swing
     if look.style == .Cap {
         p.rect(x - 5.0, y - 20.0, 10.0, 3.0, hex(0xF4F1EAu32))
     }
+    dress_body(mut p, x, y - 26.5, look, m, back)
     limb(mut p, (x - m * 6.5, y - 25.5), hand_near, 3.0, shade(look.shirt, 0.08))
     p.rect(hand_near.0 - 1.5, hand_near.1 - 1.0, 3.0, 3.0, look.skin)
     let nod = if act == .Doze { 2.0 } else { 0.0 }
@@ -242,6 +249,8 @@ fn agent_look(agent: Agent, id: str) -> Look {
         hat: hex(hats[(h >> 32u64) % 4u64])
         glasses: (h >> 40u64) % 3u64 == 0u64
         phones: style != .Beanie && style != .Bun && (h >> 48u64) % 3u64 == 0u64
+        seed: h
+        agent
     }
 }
 

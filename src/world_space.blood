@@ -1,0 +1,897 @@
+namespace app
+
+const SPACE_LAMPS: [u32; 5] = [0xFF6B4Au32, 0xFFC83Du32, 0x59D98Eu32, 0x5CC8FFu32, 0xF4F1EAu32]
+
+fn space_skin(dark: bool) -> Skin {
+    Skin {
+        floor: if dark { hex(0x252933u32) } else { hex(0xBFC7D2u32) }
+        cell: if dark { hex(0x363B49u32) } else { hex(0xDDE3EBu32) }
+        wall: if dark { hex(0x626B7Du32) } else { hex(0xEEF2F6u32) }
+        nook: if dark { hex(0x4A5468u32) } else { hex(0xDCE4EEu32) }
+        rug: if dark { hex(0x2B3350u32) } else { hex(0x5E7396u32) }
+        rug_edge: hex(0xF07A3Cu32)
+        desk: if dark { hex(0x8E9AACu32) } else { hex(0xAEB9C8u32) }
+        sofa: hex(0xB5483Au32)
+        sign: hex(0x3A4254u32)
+        board: hex(0x0C0F1Au32)
+        letters: hex(0xFFC83Du32)
+    }
+}
+
+fn space_words() -> Words {
+    Words { name: "Space Opera", boss: "The Overlord", fired: "is out the airlock", hired: "is back aboard", former: "Lost in space" }
+}
+
+/// A point on the left or the right back wall, `out` in front of it.
+fn space_at(p: Pen, left: bool, a: f32, z: f32, out: f32) -> (f32, f32) {
+    if left { p.at(out, a, z) } else { p.at(a, out, z) }
+}
+
+fn space_tile(mut p: Pen, left: bool, a: f32, w: f32, z: f32, h: f32, out: f32, ink: ui.Color) {
+    if left { p.face_u(out, a, w, z, h, ink) } else { p.face_v(a, out, w, z, h, ink) }
+}
+
+fn space_box(mut p: Pen, left: bool, a: f32, w: f32, z: f32, h: f32, out: f32, ink: ui.Color) {
+    if left { p.block(0.0, a, out, w, z, h, ink) } else { p.block(a, 0.0, w, out, z, h, ink) }
+}
+
+/// Ellipse lying on a wall.
+fn space_orb(mut p: Pen, left: bool, a: f32, z: f32, ra: f32, rz: f32, ink: ui.Color) {
+    let o = space_at(p, left, a + ra, z, 0.0)
+    for i in 1..11u64 {
+        let b = DISC[i]
+        let c = DISC[i + 1u64]
+        let (bx, by) = space_at(p, left, a + b.0 * ra, z + b.1 * rz, 0.0)
+        let (cx, cy) = space_at(p, left, a + c.0 * ra, z + c.1 * rz, 0.0)
+        let flags = if i == 1u64 { ui.engine.TRI_SHARP_CA } else if i == 10u64 { ui.engine.TRI_SHARP_AB } else { ui.engine.TRI_SHARP_CA | ui.engine.TRI_SHARP_AB }
+        p.out.push(ui.engine.tri_solid(o.0, o.1, bx, by, cx, cy, ink, 1.0, ui.engine.NO_CLIP, flags))
+    }
+}
+
+/// Part of a hoop on a wall. Steps 0 to 6 are its top half, 6 to 12 the bottom.
+fn space_hoop(mut p: Pen, left: bool, a: f32, z: f32, ra: f32, rz: f32, thick: f32, from: u64, to: u64, out: f32, ink: ui.Color) {
+    for i in from..to {
+        let b = DISC[i]
+        let c = DISC[(i + 1u64) % 12u64]
+        let ia = ra - thick
+        let iz = if rz > thick { rz - thick } else { 0.0 }
+        p.quad(
+            space_at(p, left, a + b.0 * ra, z + b.1 * rz, out),
+            space_at(p, left, a + c.0 * ra, z + c.1 * rz, out),
+            space_at(p, left, a + c.0 * ia, z + c.1 * iz, out),
+            space_at(p, left, a + b.0 * ia, z + b.1 * iz, out),
+            ink
+        )
+    }
+}
+
+/// Window on the void, or on a sunny planet in the light theme.
+fn space_viewport(mut p: Pen, left: bool, a: f32, w: f32, salt: u64) {
+    let z: f32 = 36.0
+    let h: f32 = 38.0
+    let steel = if p.dark { hex(0x343B4Au32) } else { hex(0x9AA7B8u32) }
+    space_tile(mut p, left, a - 4.0, w + 8.0, z - 4.0, h + 8.0, 0.0, steel)
+    space_tile(mut p, left, a - 2.5, w + 5.0, z - 2.5, h + 5.0, 0.0, tint(steel, 0.3))
+    if p.dark {
+        space_tile(mut p, left, a, w, z, h, 0.0, hex(0x0A0E22u32))
+        space_orb(mut p, left, a + w * 0.3, z + h * 0.45, w * 0.24, h * 0.36, hex(0x151A3Du32))
+        for i in 0..20u64 {
+            let sa = a + 2.0 + ((i * 37u64 + salt * 13u64) % 100u64).to_f32() * 0.01 * (w - 5.0)
+            let sz = z + 2.0 + ((i * 61u64 + salt * 29u64) % 100u64).to_f32() * 0.01 * (h - 5.0)
+            let big: f32 = if (i + p.tick / 4u64) % 7u64 == 0u64 { 1.9 } else { 1.2 }
+            space_tile(mut p, left, sa, big, sz, big, 0.0, if i % 4u64 == 0u64 { hex(0xFFD9A0u32) } else { hex(0xDCE6FFu32) })
+        }
+        if salt == 5u64 {
+            let (pa, pz) = (a + w * 0.62, z + h * 0.52)
+            space_hoop(mut p, left, pa, pz, 23.0, 6.5, 5.0, 0u64, 6u64, 0.0, hex(0xA98A6Au32))
+            space_orb(mut p, left, pa, pz, 13.0, 13.0, hex(0xC9683Eu32))
+            space_orb(mut p, left, pa - 2.0, pz + 2.0, 10.0, 10.0, hex(0xE8935Au32))
+            space_tile(mut p, left, pa - 10.0, 18.0, pz + 4.0, 2.0, 0.0, hex(0xF6C08Au32))
+            space_hoop(mut p, left, pa, pz, 23.0, 6.5, 5.0, 6u64, 12u64, 0.0, hex(0xEBCF9Eu32))
+        } else {
+            space_orb(mut p, left, a + w * 0.3, z + h * 0.66, 7.5, 7.5, hex(0x5C6FA8u32))
+            space_orb(mut p, left, a + w * 0.3 - 1.5, z + h * 0.66 + 1.5, 5.4, 5.4, hex(0x8EA4DEu32))
+        }
+    } else {
+        space_tile(mut p, left, a, w, z, h, 0.0, hex(0x7CC4F5u32))
+        space_tile(mut p, left, a, w, z + h * 0.7, h * 0.3, 0.0, hex(0x4E9FE3u32))
+        space_orb(mut p, left, a + w * 0.8, z + h - 8.0, 5.0, 5.0, hex(0xFFF6D6u32))
+        // The curve of the planet.
+        for i in 0..8u64 {
+            let k0 = i.to_f32() / 4.0 - 1.0
+            let k1 = k0 + 0.25
+            let x0 = a + i.to_f32() * w / 8.0
+            let x1 = x0 + w / 8.0
+            let z0 = z + 21.0 - k0 * k0 * 10.0
+            let z1 = z + 21.0 - k1 * k1 * 10.0
+            p.quad(space_at(p, left, x0, z0 + 2.5, 0.0), space_at(p, left, x1, z1 + 2.5, 0.0), space_at(p, left, x1, z1, 0.0), space_at(p, left, x0, z0, 0.0), hex(0xDFF5FFu32))
+            p.quad(space_at(p, left, x0, z0, 0.0), space_at(p, left, x1, z1, 0.0), space_at(p, left, x1, z, 0.0), space_at(p, left, x0, z, 0.0), hex(0x2F86CFu32))
+        }
+        space_orb(mut p, left, a + w * 0.34, z + 9.0, w * 0.17, 5.5, hex(0x56B870u32))
+        space_orb(mut p, left, a + w * 0.7, z + 6.0, w * 0.13, 4.5, hex(0xD8BE78u32))
+        space_tile(mut p, left, a + w * 0.42, w * 0.3, z + 13.0, 1.8, 0.0, hex(0xFFFFFFu32))
+        space_tile(mut p, left, a + w * 0.1, w * 0.22, z + 5.0, 1.8, 0.0, hex(0xFFFFFFu32))
+    }
+    // A courier passes, then leaves the window empty for a while.
+    let beat = (p.tick + salt * 9u64) % 60u64
+    if beat < 40u64 {
+        let sa = a + 3.0 + beat.to_f32() * (w - 19.0) / 40.0
+        let sz = z + h - 11.0 - beat.to_f32() * 0.12
+        let hull = if p.dark { hex(0xC5CEDCu32) } else { hex(0x4A566Bu32) }
+        space_tile(mut p, left, sa + 2.0, 8.0, sz, 2.6, 0.0, hull)
+        space_tile(mut p, left, sa + 10.0, 3.0, sz + 0.6, 1.4, 0.0, hull)
+        space_tile(mut p, left, sa + 3.0, 3.0, sz + 2.6, 2.0, 0.0, hex(0xF07A3Cu32))
+        space_tile(mut p, left, sa, 2.0, sz + 0.5, 1.6, 0.0, hex(0x7FE8FFu32))
+    }
+    // Cut corners and bars.
+    for i in 0..4u64 {
+        let right = i % 2u64 == 1u64
+        let top = i / 2u64 == 1u64
+        let ca = if right { a + w } else { a }
+        let cz = if top { z + h } else { z }
+        let da: f32 = if right { -7.0 } else { 7.0 }
+        let dz: f32 = if top { -7.0 } else { 7.0 }
+        let c = space_at(p, left, ca, cz + dz, 0.0)
+        p.quad(space_at(p, left, ca, cz, 0.0), space_at(p, left, ca + da, cz, 0.0), c, c, tint(steel, 0.3))
+    }
+    space_tile(mut p, left, a + w / 3.0 - 0.8, 1.6, z, h, 0.0, steel)
+    space_tile(mut p, left, a + w * 2.0 / 3.0 - 0.8, 1.6, z, h, 0.0, steel)
+    space_box(mut p, left, a - 5.0, w + 10.0, z - 6.0, 3.0, 4.0, tint(steel, 0.2))
+}
+
+/// Wall console with lamps that change one at a time.
+fn space_console(mut p: Pen, left: bool, a: f32, w: f32, salt: u64) {
+    let hull = if p.dark { hex(0x3C4354u32) } else { hex(0xB4BFCDu32) }
+    space_box(mut p, left, a, w, 35.0, 39.0, 4.0, hull)
+    space_tile(mut p, left, a + 3.0, w * 0.5, 53.0, 18.0, 4.0, hex(0x0E1A2Bu32))
+    for i in 0..5u64 {
+        let bar = 3.0 + ((i * 7u64 + p.tick / 2u64 + salt) % 6u64).to_f32() * 2.2
+        space_tile(mut p, left, a + 5.0 + i.to_f32() * (w * 0.5 - 4.0) / 5.0, 3.5, 55.0, bar, 4.0, if i % 2u64 == 0u64 { hex(0x5CC8FFu32) } else { hex(0xFFC83Du32) })
+    }
+    for i in 0..9u64 {
+        let on = (i * 5u64 + p.tick / 3u64 + salt) % 9u64 < 6u64
+        let lamp = hex(SPACE_LAMPS[(i + salt) % 5u64])
+        space_tile(mut p, left, a + w * 0.5 + 7.0 + (i % 3u64).to_f32() * (w * 0.5 - 9.0) / 3.0, 4.0, 54.0 + (i / 3u64).to_f32() * 6.0, 3.6, 4.0, if on { lamp } else { shade(lamp, 0.6) })
+    }
+    for i in 0..4u64 {
+        let sa = a + 6.0 + i.to_f32() * (w - 10.0) / 4.0
+        space_tile(mut p, left, sa, 1.4, 38.0, 11.0, 4.0, shade(hull, 0.5))
+        space_tile(mut p, left, sa - 1.6, 4.6, 39.0 + ((i * 3u64 + salt) % 4u64).to_f32() * 2.4, 2.6, 4.0, hex(0xF4F1EAu32))
+    }
+}
+
+fn space_walls(mut p: Pen) {
+    let wall = space_skin(p.dark).wall
+    let seam = shade(wall, if p.dark { 0.4 } else { 0.2 })
+    let light = if p.dark { hex(0xCFF3FFu32) } else { hex(0xFFFFFFu32) }
+    let cells = (p.r.v / CELL).to_u64()
+    let office = COLS.to_f32() * CELL
+    // Bulkhead: a dark skirting, a rail and riveted ribs.
+    p.face_u(0.0, 0.0, p.r.v, 4.0, WALL_H - 4.0, wall)
+    p.face_v(0.0, 0.0, office, 4.0, WALL_H - 4.0, shade(wall, if p.dark { 0.2 } else { 0.1 }))
+    p.face_u(0.0, 0.0, p.r.v, 4.0, 20.0, shade(wall, if p.dark { 0.28 } else { 0.12 }))
+    p.face_v(0.0, 0.0, office, 4.0, 20.0, shade(wall, if p.dark { 0.42 } else { 0.27 }))
+    p.face_u(0.0, 0.0, p.r.v, 24.0, 1.6, hex(0xF07A3Cu32))
+    p.face_v(0.0, 0.0, office, 24.0, 1.6, hex(0xD9652Du32))
+    p.face_u(0.0, 0.0, p.r.v, 79.5, 1.2, seam)
+    p.face_v(0.0, 0.0, office, 79.5, 1.2, shade(seam, 0.15))
+    for i in 0..cells {
+        let v = i.to_f32() * CELL
+        let rib = v + if i == 0u64 { 5.0 } else { 9.0 }
+        p.face_u(0.0, rib - 1.5, 6.0, 0.0, WALL_H, seam)
+        p.face_u(0.0, rib, 3.0, 8.0, 70.0, light)
+        if i % 2u64 == 0u64 {
+            space_viewport(mut p, true, v + 21.0, 68.0, 2u64 + i / 2u64)
+        } else {
+            space_console(mut p, true, v + 21.0, 44.0, i)
+            // Air vent.
+            p.face_u(0.0, v + 71.0, 20.0, 42.0, 26.0, seam)
+            for k in 0..4u64 { p.face_u(0.0, v + 73.0, 16.0, 45.0 + k.to_f32() * 5.6, 3.0, shade(seam, 0.45)) }
+        }
+    }
+    for i in 0..COLS {
+        let u = i.to_f32() * CELL
+        p.face_v(u + 3.5, 0.0, 6.0, 0.0, WALL_H, shade(seam, 0.15))
+        p.face_v(u + 5.0, 0.0, 3.0, 8.0, 70.0, light)
+    }
+    space_console(mut p, false, 17.0, 50.0, 3u64)
+    // Round hatch gauge beside the console.
+    space_orb(mut p, false, 90.0, 55.0, 15.0, 15.0, shade(seam, 0.3))
+    space_orb(mut p, false, 90.0, 55.0, 12.0, 12.0, hex(0x0E1A2Bu32))
+    space_hoop(mut p, false, 90.0, 55.0, 10.0, 10.0, 2.5, 0u64, 4u64, 0.0, hex(0x59D98Eu32))
+    space_hoop(mut p, false, 90.0, 55.0, 10.0, 10.0, 2.5, 4u64, 6u64, 0.0, hex(0xFF6B4Au32))
+    let lean = ((p.tick / 2u64) % 4u64).to_f32() * 1.5
+    p.quad(p.at(89.0, 0.0, 50.0), p.at(91.0, 0.0, 50.0), p.at(93.0 + lean, 0.0, 62.0), p.at(92.0 + lean, 0.0, 62.0), hex(0xF4F1EAu32))
+    space_viewport(mut p, false, CELL + 18.0, 86.0, 5u64)
+    space_blueprint(mut p, CELL * 2.0 + 20.0)
+}
+
+/// Turning hologram of a round station with a spire and a docking ring.
+fn space_blueprint(mut p: Pen, u: f32) {
+    let ray = hex(0x59DFFFu32)
+    let faint = hex(0x2A7FA6u32)
+    p.block(u, 0.0, 80.0, 3.0, 33.0, 43.0, hex(0x2A3040u32))
+    p.face_v(u + 2.5, 3.0, 75.0, 35.5, 38.0, hex(0x08182Bu32))
+    for i in 0..6u64 { p.face_v(u + 8.0 + i.to_f32() * 12.6, 3.0, 0.7, 35.5, 38.0, hex(0x12324Bu32)) }
+    for i in 0..3u64 { p.face_v(u + 2.5, 3.0, 75.0, 44.0 + i.to_f32() * 10.0, 0.7, hex(0x12324Bu32)) }
+    let cu = u + 30.0
+    let cz: f32 = 54.5
+    let turns: [f32; 4] = [12.6, 9.4, 5.0, 1.6]
+    p.face_v(cu - 0.8, 3.0, 1.6, 37.0, 35.0, faint)
+    space_hoop(mut p, false, cu, cz, 21.0, 5.0, 1.6, 0u64, 6u64, 3.0, faint)
+    space_hoop(mut p, false, cu, cz, 14.0, 14.0, 1.5, 0u64, 12u64, 3.0, ray)
+    space_hoop(mut p, false, cu, cz, turns[(p.tick / 2u64) % 4u64], 14.0, 1.0, 0u64, 12u64, 3.0, faint)
+    space_hoop(mut p, false, cu, cz, 21.0, 5.0, 1.8, 6u64, 12u64, 3.0, hex(0xFFC83Du32))
+    for i in 0..5u64 {
+        let w = 8.0 + ((i * 5u64 + 2u64) % 4u64).to_f32() * 4.0
+        p.face_v(u + 55.0, 3.0, w, 66.0 - i.to_f32() * 5.5, 1.8, if i == 0u64 { hex(0xFFC83Du32) } else { ray })
+    }
+}
+
+/// Lit blade from `a` to `b`.
+fn space_blade(mut p: Pen, a: (f32, f32), b: (f32, f32), ink: ui.Color) {
+    limb(mut p, a, b, 7.0, ink.with_alpha(0.22))
+    limb(mut p, a, b, 3.6, ink)
+    limb(mut p, a, b, 1.5, hex(0xFFF3DCu32))
+}
+
+fn space_boss(mut p: Pen, u: f32, v: f32, face: (f32, f32), swing: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    let m: f32 = if face.0 - face.1 > 0.0 { 1.0 } else { -1.0 }
+    let back = face.0 + face.1 < 0.0
+    let armour = hex(0x1C1F2Bu32)
+    let edge = hex(0x4B5266u32)
+    let steel = hex(0x98A3B8u32)
+    let cape = hex(0x14151Eu32)
+    let lining = hex(0x8E2228u32)
+    let fire = hex(0xFF5A2Au32)
+    let sway = (p.tick % 4u64 / 2u64).to_f32() * 1.2 + swing * 0.4
+    let step = (swing * m, swing * (if back { -0.5 } else { 0.5 }))
+    p.disc(x, y, 11.0, 5.5, ui.Color.from_rgb(0x000000u32, 0.32))
+    if !back {
+        p.quad((x - 7.0, y - 30.0), (x + 7.0, y - 30.0), (x + 12.0 - m * sway, y - 1.5), (x - 12.0 - m * sway, y - 1.5), cape)
+        p.quad((x - 6.0, y - 28.0), (x + 6.0, y - 28.0), (x + 10.5 - m * sway, y - 2.5), (x - 10.5 - m * sway, y - 2.5), lining)
+    }
+    limb(mut p, (x + m * 2.8, y - 14.0), (x + m * 2.8 - step.0, y - 2.5 - step.1), 4.6, shade(armour, 0.4))
+    side(mut p, x - step.0, m, 0.4, y - 3.2 - step.1, 5.8, 3.0, shade(edge, 0.4))
+    limb(mut p, (x - m * 2.8, y - 14.0), (x - m * 2.8 + step.0, y - 1.5 + step.1), 4.6, armour)
+    side(mut p, x + step.0, m, -5.2, y - 2.2 + step.1, 6.2, 3.0, edge)
+    side(mut p, x + step.0 * 0.5, m, -4.6, y - 9.0, 3.6, 2.6, edge)
+    // Far arm on the hip.
+    let sword = (x + m * 10.5, y - 19.0)
+    if back { space_blade(mut p, (sword.0, sword.1 - 3.0), (x + m * 15.5, y - 45.0), fire) }
+    p.quad((x - 6.5, y - 29.0), (x + 6.5, y - 29.0), (x + 5.0, y - 13.0), (x - 5.0, y - 13.0), armour)
+    side(mut p, x, m, 1.5, y - 28.5, 4.4, 15.0, shade(armour, 0.35))
+    p.rect(x - 5.2, y - 16.5, 10.4, 2.4, steel)
+    p.rect(x - 1.6, y - 17.0, 3.2, 3.4, fire)
+    if !back {
+        // Slanted chest plates.
+        p.quad((x - 5.5, y - 27.0), (x - 0.7, y - 25.0), (x - 0.7, y - 20.0), (x - 4.6, y - 22.0), edge)
+        p.quad((x + 0.7, y - 25.0), (x + 5.5, y - 27.0), (x + 4.6, y - 22.0), (x + 0.7, y - 20.0), shade(edge, 0.2))
+    }
+    if back {
+        p.quad((x - 7.5, y - 30.0), (x + 7.5, y - 30.0), (x + 12.0 - m * sway, y - 2.0), (x - 12.0 - m * sway, y - 2.0), hex(0x232634u32))
+        p.quad((x - 1.0, y - 29.0), (x + 2.0, y - 29.0), (x + 4.0 - m * sway, y - 2.0), (x - 1.0 - m * sway, y - 2.0), cape)
+        p.quad((x + 5.0, y - 28.0), (x + 6.0, y - 28.0), (x + 9.0 - m * sway, y - 2.0), (x + 6.0 - m * sway, y - 2.0), cape)
+        p.quad((x - 11.8 - m * sway, y - 3.6), (x + 11.8 - m * sway, y - 3.6), (x + 12.0 - m * sway, y - 2.0), (x - 12.0 - m * sway, y - 2.0), lining)
+    }
+    limb(mut p, (x - m * 7.5, y - 27.0), (x - m * 9.0 - step.0 * 0.5, y - 14.0), 3.8, if back { shade(armour, 0.1) } else { armour })
+    p.rect(x - m * 9.0 - step.0 * 0.5 - 2.0, y - 15.0, 4.0, 3.6, edge)
+    limb(mut p, (x + m * 7.0, y - 27.0), (x + m * 9.5, y - 20.0), 3.8, shade(armour, 0.2))
+    if !back { space_blade(mut p, (sword.0, sword.1 - 3.0), (x + m * 15.5, y - 45.0), fire) }
+    limb(mut p, (sword.0 - m * 0.8, sword.1 + 3.0), (sword.0 + m * 0.4, sword.1 - 3.5), 2.8, steel)
+    p.rect(sword.0 - 2.0, sword.1 - 1.8, 4.0, 3.6, edge)
+    // Pauldrons.
+    p.quad((x - 5.0, y - 30.5), (x - 12.5, y - 30.0), (x - 9.5, y - 24.5), (x - 5.0, y - 25.5), edge)
+    p.quad((x + 5.0, y - 30.5), (x + 12.5, y - 30.0), (x + 9.5, y - 24.5), (x + 5.0, y - 25.5), shade(edge, 0.2))
+    // Helmet: swept fins, a smooth shell flaring wide at the jaw, one burning slit.
+    let hy = y - 34.0
+    p.quad((x - 5.0, hy - 5.0), (x - 11.5, hy - 14.0), (x - 9.5, hy - 5.0), (x - 6.5, hy), steel)
+    p.quad((x + 5.0, hy - 5.0), (x + 11.5, hy - 14.0), (x + 9.5, hy - 5.0), (x + 6.5, hy), shade(steel, 0.25))
+    let shell = hex(0x2C3142u32)
+    p.disc(x, hy - 2.5, 7.6, 8.0, shell)
+    p.quad((x - 7.4, hy - 3.0), (x + 7.4, hy - 3.0), (x + 11.0, hy + 4.6), (x - 11.0, hy + 4.6), shell)
+    p.quad((x - 11.0, hy + 3.4), (x + 11.0, hy + 3.4), (x + 11.4, hy + 5.2), (x - 11.4, hy + 5.2), steel)
+    side(mut p, x, m, -4.6, hy - 8.4, 3.4, 2.2, hex(0x7C879Eu32))
+    if back {
+        p.quad((x - 1.4, hy - 9.0), (x + 1.4, hy - 9.0), (x + 2.4, hy + 3.4), (x - 2.4, hy + 3.4), edge)
+    } else {
+        p.quad((x - 6.2, hy - 2.6), (x + 6.2, hy - 2.6), (x + 4.4, hy + 7.0), (x - 4.4, hy + 7.0), hex(0x10121Au32))
+        p.rect(x - 7.0, hy - 3.8, 14.0, 1.6, steel)
+        side(mut p, x, m, -5.0, hy - 0.8, 10.4, 3.0, hex(0x7A1C14u32))
+        side(mut p, x, m, -4.6, hy - 0.2, 9.8, 1.8, hex(0xFF4A2Au32))
+        side(mut p, x, m, 1.0 + (p.tick / 3u64 % 2u64).to_f32() * 1.4, hy - 0.2, 2.4, 1.8, hex(0xFFD0A0u32))
+        p.quad((x - 2.4, hy + 3.6), (x + 2.4, hy + 3.6), (x, hy + 6.6), (x, hy + 6.6), edge)
+    }
+}
+
+fn space_role(look: Look) -> u64 {
+    look.seed % 7u64
+}
+
+/// Covers a bun or a pompom that would poke out of a helmet.
+fn space_tuck(mut p: Pen, x: f32, y: f32, look: Look, m: f32, ink: ui.Color) {
+    if look.style == .Bun { p.disc(x - m * 3.0, y - 8.0, 4.4, 4.4, ink) }
+    if look.style == .Beanie { p.disc(x, y - 8.6, 3.6, 3.6, ink) }
+}
+
+fn space_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let ink = hex(0x15171Fu32)
+    let role = space_role(look)
+    if role == 0u64 {
+        // Hooded monk.
+        let cloth = hex(0x9A6B40u32)
+        p.quad((x - m * 3.0, y - 9.0), (x - m * 11.0, y - 7.5), (x - m * 7.0, y + 1.0), (x - m * 5.6, y + 1.0), shade(cloth, 0.2))
+        space_tuck(mut p, x, y, look, m, cloth)
+        if back {
+            p.disc(x, y - 0.5, 8.0, 8.6, cloth)
+            p.disc(x - m * 1.8, y + 0.6, 5.4, 6.4, shade(cloth, 0.15))
+            side(mut p, x, m, -7.0, y + 5.5, 14.0, 3.4, shade(cloth, 0.28))
+        } else {
+            p.disc(x, y - 5.0, 8.0, 4.8, cloth)
+            side(mut p, x, m, -8.0, y - 5.0, 3.6, 12.0, cloth)
+            side(mut p, x, m, 5.6, y - 5.0, 2.4, 11.0, shade(cloth, 0.25))
+            side(mut p, x, m, -4.4, y - 3.6, 10.0, 2.0, shade(cloth, 0.6))
+            side(mut p, x, m, -6.0, y + 5.6, 12.0, 2.6, shade(cloth, 0.2))
+        }
+    } else if role == 1u64 {
+        // Trooper: a crested helmet with one slanted visor.
+        let shell = hex(0xF2F5F9u32)
+        if !back { side(mut p, x, m, -8.0, y - 10.8, 11.0, 4.0, hex(0xF07A3Cu32)) }
+        space_tuck(mut p, x, y, look, m, shell)
+        p.disc(x, y - 1.0, 7.6, 8.2, shell)
+        side(mut p, x, m, -7.0, y + 2.5, 14.0, 5.0, shade(shell, 0.12))
+        if back {
+            side(mut p, x, m, -5.5, y + 0.5, 9.0, 1.6, hex(0x8E99ABu32))
+            side(mut p, x, m, -2.4, y - 9.6, 3.4, 9.0, hex(0xF07A3Cu32))
+            side(mut p, x, m, -4.0, y + 4.0, 6.0, 1.4, ink)
+        } else {
+            p.quad((x - m * 5.5, y - 3.6), (x + m * 7.6, y - 2.0), (x + m * 7.2, y + 2.4), (x - m * 3.5, y + 1.2), ink)
+            side(mut p, x, m, 1.5, y - 1.8, 4.0, 1.3, hex(0x5CC8FFu32))
+            side(mut p, x, m, 0.0, y + 4.4, 1.4, 2.4, hex(0x8E99ABu32))
+            side(mut p, x, m, 2.4, y + 4.4, 1.4, 2.4, hex(0x8E99ABu32))
+            side(mut p, x, m, 4.8, y + 4.4, 1.4, 2.4, hex(0x8E99ABu32))
+        }
+    } else if role == 2u64 {
+        // Green elder: upright ears with gold rings, white topknot and beard.
+        let green = hex(0x7DBB6Au32)
+        let snow = hex(0xF4F1EAu32)
+        let gold = hex(0xFFC83Du32)
+        p.quad((x - 3.0, y - 6.0), (x - 13.0, y - 15.0), (x - 11.0, y - 6.0), (x - 6.0, y + 1.0), green)
+        p.quad((x + 3.0, y - 6.0), (x + 13.0, y - 15.0), (x + 11.0, y - 6.0), (x + 6.0, y + 1.0), shade(green, 0.18))
+        p.rect(x - 11.8, y - 9.0, 3.4, 1.8, gold)
+        p.rect(x + 8.4, y - 9.0, 3.4, 1.8, gold)
+        p.disc(x - m * 1.0, y - 11.0, 3.0, 3.4, snow)
+        p.rect(x - m * 1.0 - 1.8, y - 9.2, 3.6, 1.6, gold)
+        p.disc(x, y - 1.0, 7.4, 7.6, green)
+        side(mut p, x, m, -7.0, y + 4.5, 14.0, 5.0, hex(0xD9C7A0u32))
+        if back {
+            side(mut p, x, m, -5.0, y + 1.5, 8.0, 2.8, snow)
+        } else {
+            side(mut p, x, m, -2.6, y - 1.4, 3.0, 3.2, hex(0xFFF6E3u32))
+            side(mut p, x, m, 2.4, y - 1.4, 3.0, 3.2, hex(0xFFF6E3u32))
+            side(mut p, x, m, -1.4, y - 0.6, 1.8, 2.4, ink)
+            side(mut p, x, m, 3.4, y - 0.6, 1.8, 2.4, ink)
+            side(mut p, x, m, -3.0, y - 3.8, 3.4, 1.4, snow)
+            side(mut p, x, m, 2.4, y - 3.8, 3.4, 1.4, snow)
+            p.quad((x - 3.0 + m, y + 3.4), (x + 3.4 + m, y + 3.4), (x + 1.0 + m, y + 12.0), (x + 1.0 + m, y + 12.0), snow)
+        }
+    } else if role == 3u64 {
+        // Furry giant with tufted ears and small tusks.
+        let fur = hex(0xB86F3Cu32)
+        p.quad((x - 7.5, y - 14.0), (x - 2.0, y - 9.0), (x - 6.5, y - 4.0), (x - 6.5, y - 4.0), shade(fur, 0.25))
+        p.quad((x + 7.5, y - 14.0), (x + 2.0, y - 9.0), (x + 6.5, y - 4.0), (x + 6.5, y - 4.0), shade(fur, 0.35))
+        space_tuck(mut p, x, y, look, m, fur)
+        p.disc(x, y - 1.5, 8.2, 9.4, fur)
+        p.quad((x - 8.0, y + 1.0), (x, y + 1.0), (x - 2.0, y + 10.0), (x - 6.5, y + 9.0), shade(fur, 0.12))
+        p.quad((x, y + 1.0), (x + 8.0, y + 1.0), (x + 6.0, y + 8.5), (x + 1.5, y + 10.0), shade(fur, 0.24))
+        side(mut p, x, m, -4.0, y - 9.0, 2.0, 4.5, tint(fur, 0.3))
+        side(mut p, x, m, 0.5, y - 10.0, 2.0, 5.0, tint(fur, 0.3))
+        if back {
+            side(mut p, x, m, -5.5, y - 1.0, 1.8, 5.0, shade(fur, 0.35))
+            side(mut p, x, m, -1.0, y, 1.8, 6.0, shade(fur, 0.35))
+            side(mut p, x, m, 3.2, y - 2.0, 1.8, 5.0, shade(fur, 0.35))
+        } else {
+            side(mut p, x, m, -2.5, y - 2.8, 9.0, 7.0, hex(0xE8C08Eu32))
+            side(mut p, x, m, -1.0, y - 1.6, 1.7, 2.4, ink)
+            side(mut p, x, m, 3.4, y - 1.6, 1.7, 2.4, ink)
+            side(mut p, x, m, 0.8, y + 1.0, 2.8, 1.6, hex(0x4A2A1Au32))
+            side(mut p, x, m, -0.6, y + 2.6, 1.4, 2.6, hex(0xFFFFFFu32))
+            side(mut p, x, m, 3.6, y + 2.6, 1.4, 2.6, hex(0xFFFFFFu32))
+        }
+    } else if role == 4u64 {
+        // Round-headed droid.
+        let shell = hex(0xD3DBE6u32)
+        let band = tint(look.shirt, 0.15)
+        side(mut p, x, m, -5.0, y + 3.0, 10.0, 6.5, hex(0x5A6478u32))
+        side(mut p, x, m, -4.0, y - 15.0, 1.4, 8.0, hex(0x8E99ABu32))
+        p.disc(x - m * 3.3, y - 15.0, 2.0, 2.0, hex(SPACE_LAMPS[p.tick / 4u64 % 2u64]))
+        space_tuck(mut p, x, y, look, m, shell)
+        p.disc(x, y - 1.0, 8.0, 8.2, shell)
+        side(mut p, x, m, -7.8, y - 1.0, 15.6, 2.4, band)
+        side(mut p, x, m, -4.6, y - 7.0, 3.6, 2.2, tint(shell, 0.7))
+        if back {
+            side(mut p, x, m, -3.6, y + 2.6, 5.0, 1.2, hex(0x5A6478u32))
+            side(mut p, x, m, -3.6, y + 4.6, 5.0, 1.2, hex(0x5A6478u32))
+        } else {
+            p.disc(x + m * 2.6, y - 1.6, 3.7, 3.7, ink)
+            p.disc(x + m * 2.8, y - 1.8, 2.0, 2.0, hex(0xFF8A3Du32))
+            side(mut p, x, m, -4.2, y + 3.4, 2.0, 2.0, hex(0x5CC8FFu32))
+        }
+    } else if role == 5u64 {
+        // Smuggler: goggles pushed up.
+        let strap = hex(0x4A3020u32)
+        side(mut p, x, m, -6.4, y - 5.6, 12.8, 2.4, strap)
+        if back {
+            side(mut p, x, m, -2.6, y - 6.2, 3.4, 3.6, hex(0xC9A060u32))
+        } else {
+            p.disc(x - m * 0.8, y - 5.0, 3.3, 3.1, hex(0xC9A060u32))
+            p.disc(x + m * 4.8, y - 5.0, 3.1, 3.0, hex(0xC9A060u32))
+            p.disc(x - m * 0.8, y - 5.0, 2.0, 1.9, hex(0x6FE0FFu32))
+            p.disc(x + m * 4.8, y - 5.0, 1.9, 1.8, hex(0x6FE0FFu32))
+        }
+    } else {
+        // Pilot with two high buns.
+        let hair = look.hair
+        for i in 0..2u64 {
+            let bx = x + if i == 0u64 { -6.4 } else { 6.4 }
+            p.disc(bx, y - 7.0, 4.4, 4.4, shade(hair, 0.2))
+            p.disc(bx - 0.8, y - 7.8, 2.6, 2.6, tint(hair, 0.18))
+        }
+        p.disc(x, y - 4.2, 6.2, 4.2, hair)
+        side(mut p, x, m, -6.2, y - 3.2, 12.4, 1.8, hex(0xF07A3Cu32))
+        if !back { side(mut p, x, m, 3.0, y + 3.6, 3.6, 1.2, ink) }
+    }
+}
+
+fn space_body(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let role = space_role(look)
+    if role == 0u64 {
+        let cloth = hex(0x9A6B40u32)
+        side(mut p, x, m, -5.6, y, 2.6, 16.5, cloth)
+        side(mut p, x, m, 3.4, y, 2.4, 16.5, shade(cloth, 0.2))
+        p.rect(x - 5.0, y + 9.0, 10.0, 2.0, hex(0x5B3A22u32))
+        if !back {
+            side(mut p, x, m, 0.8, y + 7.4, 2.0, 5.0, hex(0xC9D2DEu32))
+            side(mut p, x, m, 0.8, y + 4.2, 2.0, 3.2, hex(0x8CFFB4u32))
+        }
+    } else if role == 1u64 {
+        let shell = hex(0xF2F5F9u32)
+        side(mut p, x, m, -7.6, y - 0.5, 4.6, 4.6, shell)
+        side(mut p, x, m, 3.4, y - 0.5, 4.2, 4.6, shade(shell, 0.15))
+        p.rect(x - 5.0, y + 11.0, 10.0, 2.4, shell)
+        if back { p.rect(x - 2.2, y + 3.0, 4.4, 5.0, shell) } else { side(mut p, x, m, -2.6, y + 5.0, 5.6, 2.6, shell) }
+    } else if role == 2u64 {
+        let cloth = hex(0xD9C7A0u32)
+        side(mut p, x, m, -5.6, y, 2.2, 15.5, cloth)
+        side(mut p, x, m, 3.6, y, 2.0, 15.5, shade(cloth, 0.15))
+        p.rect(x - 5.0, y + 10.0, 10.0, 1.8, hex(0x7A5A38u32))
+    } else if role == 3u64 {
+        let fur = hex(0xB86F3Cu32)
+        p.quad((x - 8.0, y), (x - 2.0, y), (x - 4.6, y + 7.0), (x - 6.8, y + 5.0), fur)
+        p.quad((x + 2.0, y), (x + 8.0, y), (x + 6.8, y + 5.0), (x + 4.6, y + 7.0), shade(fur, 0.18))
+        p.rect(x - 5.0, y + 11.5, 10.0, 2.0, hex(0x4A3020u32))
+        p.rect(x - 1.2, y + 11.0, 2.6, 3.0, hex(0xFFC83Du32))
+    } else if role == 4u64 {
+        let shell = hex(0xD3DBE6u32)
+        p.disc(x - 6.0, y + 2.0, 2.8, 2.8, shell)
+        p.disc(x + 6.0, y + 2.0, 2.8, 2.8, shade(shell, 0.2))
+        p.rect(x - 5.0, y + 12.0, 10.0, 3.0, hex(0x5A6478u32))
+        if !back {
+            side(mut p, x, m, -3.0, y + 4.0, 6.0, 5.0, hex(0x2B3040u32))
+            side(mut p, x, m, -2.0, y + 5.2, 1.6, 1.6, hex(0xFFC83Du32))
+            side(mut p, x, m, 0.6, y + 5.2, 1.6, 1.6, hex(0xFF6B4Au32))
+        }
+    } else if role == 5u64 {
+        let vest = hex(0x3A2E2Au32)
+        if back {
+            side(mut p, x, m, -5.4, y + 0.5, 2.4, 13.0, vest)
+            side(mut p, x, m, 3.0, y + 0.5, 2.4, 13.0, vest)
+            p.rect(x - 5.0, y + 10.0, 10.0, 2.0, vest)
+        } else {
+            side(mut p, x, m, -5.4, y, 3.4, 13.0, vest)
+            side(mut p, x, m, 3.2, y, 2.4, 13.0, shade(vest, 0.3))
+            side(mut p, x, m, -4.6, y + 7.0, 1.8, 2.0, hex(0xC9A060u32))
+        }
+        p.quad((x - 5.0, y + 12.5), (x + 5.0, y + 13.5), (x + 5.0, y + 15.5), (x - 5.0, y + 14.5), hex(0xC9A060u32))
+    } else {
+        let web = hex(0xF07A3Cu32)
+        side(mut p, x, m, -4.2, y, 1.8, 12.0, web)
+        side(mut p, x, m, 2.4, y, 1.8, 12.0, web)
+        p.rect(x - 5.0, y + 7.0, 10.0, 1.8, web)
+        if !back { side(mut p, x, m, -1.4, y + 6.4, 2.8, 3.0, hex(0xF4F1EAu32)) }
+    }
+}
+
+fn space_stool(mut p: Pen, u: f32, v: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    p.disc(x, y, 7.0, 3.5, ui.Color.from_rgb(0x000000u32, 0.25))
+    p.rect(x - 1.5, y - 10.0, 3.0, 10.0, hex(0x6B7588u32))
+    p.disc(x, y - 10.0, 7.5, 3.8, hex(0x7C2F28u32))
+    p.disc(x, y - 12.0, 7.5, 3.8, hex(0xC4503Fu32))
+}
+
+/// Round table where little light creatures take turns to hop.
+fn space_game_table(mut p: Pen, u: f32, v: f32) {
+    let ray = hex(0x6FE8FFu32)
+    space_stool(mut p, u - 30.0, v - 6.0)
+    space_stool(mut p, u + 2.0, v - 32.0)
+    let (x, y) = p.at(u, v, 0.0)
+    p.disc(x, y + 1.0, 27.0, 13.5, ui.Color.from_rgb(0x000000u32, 0.25))
+    p.disc(x, y - 2.0, 14.0, 7.0, hex(0x3C4354u32))
+    p.quad((x - 9.0, y - 16.0), (x + 9.0, y - 16.0), (x + 13.0, y - 2.0), (x - 13.0, y - 2.0), hex(0x566075u32))
+    p.disc(x, y - 15.0, 27.0, 13.5, hex(0x4A5468u32))
+    p.disc(x, y - 18.0, 27.0, 13.5, hex(0xAAB6C6u32))
+    p.disc(x, y - 18.0, 23.0, 11.5, hex(0x0E1A2Bu32))
+    // Board of alternating wedges.
+    for i in 0..6u64 {
+        let b = DISC[i * 2u64]
+        let c = DISC[i * 2u64 + 1u64]
+        let end = (x + c.0 * 21.0, y - 18.0 + c.1 * 10.5)
+        p.quad((x, y - 18.0), (x + b.0 * 21.0, y - 18.0 + b.1 * 10.5), end, end, hex(0x1F5F7Eu32))
+    }
+    p.quad((x - 19.0, y - 19.0), (x + 19.0, y - 19.0), (x + 23.0, y - 46.0), (x - 23.0, y - 46.0), ray.with_alpha(0.08))
+    let turn = p.tick / 2u64 % 4u64
+    let places: [(f32, f32); 4] = [(-3.0, -25.0), (13.0, -20.0), (-14.0, -18.0), (2.0, -12.0)]
+    for i in 0..4u64 {
+        let ink = if i % 2u64 == 0u64 { ray } else { hex(0xFFB45Cu32) }
+        let cx = x + places[i].0
+        let hop: f32 = if turn == i { 3.0 } else { 0.0 }
+        let cy = y + places[i].1 - hop
+        p.disc(cx, y + places[i].1, 4.5, 2.2, ink.with_alpha(0.35))
+        if i == 0u64 {
+            // Long neck.
+            p.rect(cx - 3.0, cy - 6.0, 7.0, 4.5, ink)
+            p.rect(cx - 3.0, cy - 2.0, 1.6, 2.4, ink)
+            p.rect(cx + 2.4, cy - 2.0, 1.6, 2.4, ink)
+            p.rect(cx + 2.4, cy - 13.0, 2.0, 8.0, ink)
+            p.rect(cx + 2.4, cy - 14.5, 5.0, 3.0, ink)
+        } else if i == 1u64 {
+            // Horned brute.
+            p.rect(cx - 3.5, cy - 9.0, 7.0, 7.0, ink)
+            p.rect(cx - 3.0, cy - 2.0, 2.0, 2.4, ink)
+            p.rect(cx + 1.0, cy - 2.0, 2.0, 2.4, ink)
+            p.rect(cx - 5.0, cy - 12.0, 1.8, 4.5, ink)
+            p.rect(cx + 3.2, cy - 12.0, 1.8, 4.5, ink)
+            p.rect(cx - 1.8, cy - 7.4, 3.8, 1.5, hex(0x5A2E10u32))
+        } else if i == 2u64 {
+            // Walking eye.
+            p.disc(cx, cy - 7.5, 4.2, 4.2, ink)
+            p.disc(cx + 0.8, cy - 7.5, 2.0, 2.2, hex(0x0E3A4Eu32))
+            p.rect(cx - 2.8, cy - 4.0, 1.4, 4.0, ink)
+            p.rect(cx + 1.4, cy - 4.0, 1.4, 4.0, ink)
+        } else {
+            // Spiked slug.
+            p.disc(cx, cy - 2.5, 6.0, 3.0, ink)
+            p.rect(cx + 3.0, cy - 7.0, 1.4, 4.0, ink)
+            p.quad((cx - 3.0, cy - 9.0), (cx - 0.5, cy - 4.0), (cx - 5.0, cy - 4.0), (cx - 5.0, cy - 4.0), ink)
+            p.quad((cx + 1.0, cy - 9.0), (cx + 3.0, cy - 4.0), (cx - 1.0, cy - 4.0), (cx - 1.0, cy - 4.0), ink)
+        }
+    }
+    space_stool(mut p, u + 34.0, v + 4.0)
+    space_stool(mut p, u - 2.0, v + 34.0)
+}
+
+/// Small one-seat fighter on its landing pad, nose toward the bottom right.
+fn space_fighter(mut p: Pen, u: f32, v: f32) {
+    let hull = hex(0xDDE3EAu32)
+    let paint = hex(0xE8573Au32)
+    let dim = hex(0x4A5468u32)
+    p.flat(u - 40.0, v - 34.0, 80.0, 68.0, 0.0, hex(0xFFC83Du32))
+    p.flat(u - 38.0, v - 32.0, 76.0, 64.0, 0.0, hex(0x3A4150u32))
+    p.flat(u - 24.0, v - 24.0, 52.0, 48.0, 0.0, ui.Color.from_rgb(0x000000u32, 0.25))
+    for i in 0..4u64 {
+        let on = p.tick / 2u64 % 4u64 == i
+        p.block(u - 39.0 + (i % 2u64).to_f32() * 74.0, v - 33.0 + (i / 2u64).to_f32() * 62.0, 4.0, 4.0, 0.0, 2.0, if on { hex(0x7FE8FFu32) } else { hex(0x3F7F94u32) })
+    }
+    // Landing legs.
+    p.block(u - 16.0, v - 9.0, 3.0, 3.0, 0.0, 9.0, dim)
+    p.block(u - 16.0, v + 6.0, 3.0, 3.0, 0.0, 9.0, dim)
+    p.block(u + 17.0, v - 1.0, 3.0, 3.0, 0.0, 9.0, dim)
+    // Far wing, swept forward.
+    p.quad(p.at(u - 22.0, v - 6.0, 13.0), p.at(u + 4.0, v - 6.0, 13.0), p.at(u + 14.0, v - 32.0, 17.0), p.at(u - 2.0, v - 32.0, 17.0), shade(hull, 0.1))
+    p.quad(p.at(u - 6.0, v - 22.0, 15.5), p.at(u + 10.0, v - 22.0, 15.5), p.at(u + 12.0, v - 27.0, 16.3), p.at(u - 4.0, v - 27.0, 16.3), paint)
+    p.block(u - 4.0, v - 35.0, 26.0, 4.0, 15.0, 4.0, dim)
+    // Engines.
+    p.block(u - 34.0, v - 9.0, 12.0, 7.0, 9.0, 8.0, dim)
+    p.block(u - 34.0, v + 2.0, 12.0, 7.0, 9.0, 8.0, dim)
+    p.block(u - 28.0, v - 7.0, 42.0, 14.0, 9.0, 8.0, hull)
+    p.face_v(u - 28.0, v + 7.0, 42.0, 11.5, 2.4, paint)
+    // Nose.
+    let tip = p.at(u + 40.0, v, 10.5)
+    p.quad(p.at(u + 14.0, v - 7.0, 17.0), tip, p.at(u + 14.0, v + 7.0, 17.0), p.at(u + 14.0, v + 7.0, 17.0), hull)
+    p.quad(p.at(u + 14.0, v + 7.0, 17.0), tip, p.at(u + 14.0, v + 7.0, 9.0), p.at(u + 14.0, v + 7.0, 9.0), shade(hull, 0.24))
+    p.quad(p.at(u + 26.0, v - 3.8, 14.0), tip, p.at(u + 26.0, v + 3.8, 14.0), p.at(u + 26.0, v + 3.8, 14.0), paint)
+    // Cockpit bubble and tail fin.
+    let (cx, cy) = p.at(u + 4.0, v, 18.0)
+    p.disc(cx, cy, 10.0, 6.5, hex(0x2B3040u32))
+    p.disc(cx, cy - 2.5, 8.5, 6.5, hex(0x4FB3D9u32))
+    p.disc(cx - 2.0, cy - 5.0, 3.6, 2.2, hex(0xD6F5FFu32))
+    p.quad(p.at(u - 27.0, v, 17.0), p.at(u - 10.0, v, 17.0), p.at(u - 24.0, v, 31.0), p.at(u - 30.0, v, 31.0), paint)
+    // Near wing.
+    p.quad(p.at(u - 22.0, v + 6.0, 13.0), p.at(u + 4.0, v + 6.0, 13.0), p.at(u + 14.0, v + 32.0, 17.0), p.at(u - 2.0, v + 32.0, 17.0), hull)
+    p.quad(p.at(u - 7.0, v + 20.0, 15.2), p.at(u + 9.3, v + 20.0, 15.2), p.at(u + 11.6, v + 26.0, 16.1), p.at(u - 4.5, v + 26.0, 16.1), paint)
+    p.block(u - 4.0, v + 31.0, 26.0, 4.0, 15.0, 4.0, dim)
+    p.block(u + 22.0, v + 32.0, 8.0, 2.0, 16.5, 1.5, hex(0xC9D2DEu32))
+}
+
+/// Three odd musicians on a low round stage.
+fn space_band(mut p: Pen, u: f32, v: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    p.disc(x, y + 1.0, 42.0, 21.0, hex(0x1B1E29u32))
+    p.disc(x, y - 3.0, 42.0, 21.0, hex(0xF07A3Cu32))
+    p.disc(x, y - 4.0, 40.0, 20.0, hex(0x5B3F6Eu32))
+    p.disc(x, y - 4.0, 30.0, 15.0, hex(0x6D4C84u32))
+    let beat = (p.tick % 2u64).to_f32()
+    let ink = hex(0x15171Fu32)
+    let brass = hex(0xF2B93Bu32)
+    // Keyboard player with three eyes on stalks.
+    let (ax, ay) = (x - 4.0, y - 14.0)
+    p.quad((ax - 5.0, ay - 22.0), (ax + 5.0, ay - 22.0), (ax + 7.0, ay), (ax - 7.0, ay), hex(0x35507Au32))
+    p.disc(ax, ay - 26.0 + beat, 7.0, 6.0, hex(0xE88FB4u32))
+    for i in 0..3u64 {
+        let ex = ax - 6.0 + i.to_f32() * 6.0
+        p.rect(ex - 0.7, ay - 37.0 + beat, 1.4, 7.0, hex(0xE88FB4u32))
+        p.disc(ex, ay - 38.0 + beat, 2.4, 2.4, hex(0xFFF6E3u32))
+        p.rect(ex - 0.5, ay - 38.5 + beat, 1.5, 1.8, ink)
+    }
+    p.rect(ax - 2.5, ay - 24.0 + beat, 5.0, 1.4, ink)
+    p.rect(ax - 11.0, ay - 12.0, 2.0, 12.0, ink)
+    p.rect(ax + 9.0, ay - 12.0, 2.0, 12.0, ink)
+    p.rect(ax - 14.0, ay - 15.0, 28.0, 4.0, hex(0xC9D2DEu32))
+    for i in 0..6u64 { p.rect(ax - 12.5 + i.to_f32() * 4.4, ay - 15.0, 2.0, 2.4, ink) }
+    // Horn player, all beak and crest.
+    let (bx, by) = (x - 23.0, y - 3.0 - beat)
+    p.quad((bx - 5.0, by - 23.0), (bx + 5.0, by - 23.0), (bx + 6.0, by + beat), (bx - 6.0, by + beat), hex(0xC4503Fu32))
+    p.quad((bx - 9.0, by - 38.0), (bx + 4.0, by - 32.0), (bx - 5.0, by - 25.0), (bx - 5.0, by - 25.0), hex(0x3E8F6Au32))
+    p.disc(bx, by - 28.0, 6.0, 6.4, hex(0x59C08Cu32))
+    p.rect(bx + 1.0, by - 30.0, 2.4, 2.6, ink)
+    limb(mut p, (bx + 4.0, by - 26.0), (bx + 13.0, by - 16.0), 2.6, brass)
+    p.disc(bx + 14.0, by - 14.0, 5.0, 4.4, brass)
+    p.disc(bx + 14.6, by - 13.6, 3.0, 2.6, shade(brass, 0.5))
+    limb(mut p, (bx + 1.0, by - 20.0), (bx + 9.0, by - 19.0), 2.8, hex(0x59C08Cu32))
+    // Drum machine that is really a machine.
+    let (dx, dy) = (x + 20.0, y - 2.0)
+    p.rect(dx - 5.0, dy - 22.0, 10.0, 16.0, hex(0x8E99ABu32))
+    p.rect(dx - 6.0, dy - 33.0 + beat, 12.0, 10.0, hex(0xC9D2DEu32))
+    p.rect(dx - 4.5, dy - 30.5 + beat, 9.0, 3.0, ink)
+    p.rect(dx - 3.5 + beat * 4.0, dy - 30.0 + beat, 2.6, 2.0, hex(0xFF6B4Au32))
+    p.rect(dx - 9.5, dy - 14.0, 19.0, 12.0, hex(0xB5483Au32))
+    p.disc(dx, dy - 2.0, 9.5, 4.0, hex(0xB5483Au32))
+    p.disc(dx, dy - 14.0, 9.5, 4.0, hex(0xFFF6E3u32))
+    limb(mut p, (dx - 6.0, dy - 21.0), (dx - 4.0, dy - 15.0 - beat * 4.0), 1.6, ink)
+    limb(mut p, (dx + 6.0, dy - 21.0), (dx + 4.0, dy - 19.0 + beat * 4.0), 1.6, ink)
+    // Notes.
+    for i in 0..2u64 {
+        let rise = ((p.tick + i * 3u64) % 6u64).to_f32() * 2.0
+        let nx = x + 4.0 + i.to_f32() * 11.0
+        let ny = y - 46.0 - rise
+        p.disc(nx, ny, 2.2, 1.8, brass)
+        p.rect(nx + 1.2, ny - 7.0, 1.2, 7.0, brass)
+        p.rect(nx + 1.2, ny - 7.0, 4.0, 1.6, brass)
+    }
+}
+
+/// Cold storage pod with cargo around it.
+fn space_cargo(mut p: Pen, u: f32, v: f32) {
+    let hull = hex(0x6E7B90u32)
+    let ice = hex(0xD8F4FFu32)
+    paint_shadow(mut p, u - 26.0, v - 24.0, 58.0, 36.0)
+    p.block(u - 24.0, v - 22.0, 48.0, 26.0, 0.0, 6.0, hex(0x3C4354u32))
+    p.block(u - 21.0, v - 19.0, 42.0, 20.0, 6.0, 20.0, hull)
+    p.flat(u - 17.0, v - 15.0, 34.0, 12.0, 26.0, hex(0x8FD6F2u32))
+    p.flat(u - 13.0, v - 13.0, 14.0, 3.0, 26.0, ice)
+    p.flat(u + 5.0, v - 9.0, 9.0, 3.0, 26.0, ice)
+    p.face_v(u - 17.0, v + 1.0, 24.0, 10.0, 12.0, hex(0x9FDDF5u32))
+    p.face_v(u - 15.0, v + 1.0, 3.0, 12.0, 8.0, ice)
+    p.face_v(u - 10.0, v + 1.0, 2.0, 14.0, 6.0, ice)
+    p.face_v(u + 10.0, v + 1.0, 8.0, 14.0, 8.0, hex(0x0E1A2Bu32))
+    p.face_v(u + 11.5, v + 1.0, 5.0, 18.0, 2.0, hex(0x59D98Eu32))
+    p.face_v(u + 11.5, v + 1.0, 2.0 + (p.tick / 2u64 % 3u64).to_f32() * 1.5, 15.5, 1.6, hex(0xFFC83Du32))
+    // Frost along the rim, with icicles.
+    p.face_v(u - 21.0, v + 1.0, 42.0, 24.0, 2.0, ice)
+    for i in 0..7u64 { p.face_v(u - 20.0 + i.to_f32() * 6.0, v + 1.0, 2.0, 21.0 - (i % 3u64).to_f32() * 1.5, 3.0 + (i % 3u64).to_f32() * 1.5, ice) }
+    p.face_u(u + 21.0, v - 19.0, 20.0, 24.0, 2.0, ice)
+    let (mx, my) = p.at(u - 6.0, v + 8.0, 0.0)
+    let drift = (p.tick % 4u64).to_f32()
+    p.disc(mx - 6.0 - drift, my - 2.0, 12.0, 3.6, ice.with_alpha(0.3))
+    p.disc(mx + 12.0 + drift, my + 3.0, 10.0, 3.0, ice.with_alpha(0.25))
+    // Crate and fuel drum.
+    p.block(u - 22.0, v + 16.0, 18.0, 18.0, 0.0, 16.0, hex(0xD08A3Eu32))
+    p.face_v(u - 20.0, v + 34.0, 14.0, 6.5, 2.4, hex(0x6A431Bu32))
+    p.face_u(u - 4.0, v + 18.0, 14.0, 6.5, 2.4, hex(0x6A431Bu32))
+    p.flat(u - 15.0, v + 16.0, 4.0, 18.0, 16.0, hex(0xF4F1EAu32))
+    let (bx, by) = p.at(u + 20.0, v + 22.0, 0.0)
+    p.disc(bx, by, 9.0, 4.5, hex(0x8E2F26u32))
+    p.rect(bx - 9.0, by - 20.0, 18.0, 20.0, hex(0xC4503Fu32))
+    p.rect(bx + 3.0, by - 20.0, 6.0, 20.0, hex(0x9E3D30u32))
+    p.rect(bx - 9.0, by - 13.0, 18.0, 4.0, hex(0xFFC83Du32))
+    p.disc(bx, by - 20.0, 9.0, 4.5, hex(0xE0705Cu32))
+    p.disc(bx + 2.0, by - 20.0, 2.4, 1.2, hex(0x15171Fu32))
+}
+
+fn space_piece(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    match kind {
+        0u64 => space_game_table(mut p, u, v)
+        1u64 => space_fighter(mut p, u, v)
+        2u64 => space_band(mut p, u, v)
+        _ => space_cargo(mut p, u, v)
+    }
+    true
+}
+
+fn space_keepsake(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let ink = hex(0x15171Fu32)
+    let steel = hex(0xC9D2DEu32)
+    p.disc(x, y, 8.0, 4.0, ui.Color.from_rgb(0x000000u32, 0.25))
+    if kind == 0u64 {
+        // Droid riding one wheel.
+        let roll = (p.tick / 2u64 % 4u64).to_f32() * 1.4 - 2.0
+        p.disc(x, y - 5.0, 5.4, 5.4, hex(0x3C4354u32))
+        p.disc(x, y - 5.0, 2.6, 2.6, steel)
+        p.quad((x - 7.0, y - 18.0), (x + 7.0, y - 18.0), (x + 5.0, y - 7.0), (x - 5.0, y - 7.0), hex(0xF4F1EAu32))
+        p.rect(x - 6.5, y - 13.0, 13.0, 2.4, hex(0x3FA7D6u32))
+        p.disc(x, y - 18.5, 6.0, 3.0, hex(0x3FA7D6u32))
+        p.rect(x - 1.5 + roll, y - 24.0, 3.0, 5.0, steel)
+        p.disc(x + roll, y - 25.0, 3.8, 3.0, hex(0xF4F1EAu32))
+        p.disc(x + roll + 1.0, y - 25.0, 1.7, 1.7, ink)
+    } else if kind == 1u64 {
+        // Energy blade on a stand.
+        p.block(u - 6.0, v - 4.0, 12.0, 8.0, 0.0, 5.0, hex(0x3C4354u32))
+        p.rect(x - 1.8, y - 13.0, 3.6, 9.0, steel)
+        p.rect(x - 2.6, y - 11.0, 5.2, 1.8, ink)
+        space_blade(mut p, (x, y - 13.0), (x, y - 36.0), hex(0x4BE38Au32))
+    } else if kind == 2u64 {
+        // Desert cactus.
+        let green = hex(0x5FA868u32)
+        p.disc(x, y - 1.5, 9.0, 4.5, hex(0xE3B873u32))
+        p.disc(x, y - 3.0, 6.5, 2.8, hex(0xF2D59Au32))
+        p.disc(x, y - 19.0, 4.0, 5.0, green)
+        p.rect(x - 4.0, y - 19.0, 8.0, 16.0, green)
+        p.rect(x - 1.0, y - 21.0, 1.2, 17.0, tint(green, 0.4))
+        p.rect(x + 2.0, y - 19.0, 2.0, 16.0, shade(green, 0.25))
+        p.rect(x - 9.0, y - 13.0, 5.0, 3.0, green)
+        p.rect(x - 9.0, y - 18.0, 3.0, 7.0, green)
+        p.rect(x + 4.0, y - 10.0, 5.0, 3.0, shade(green, 0.25))
+        p.rect(x + 6.5, y - 16.0, 3.0, 8.0, shade(green, 0.25))
+        p.disc(x, y - 24.0, 2.4, 2.0, hex(0xFF8A5Cu32))
+    } else if kind == 3u64 {
+        // Something is about to hatch.
+        let egg = hex(0x8A6BC9u32)
+        let pulse = (p.tick / 2u64 % 2u64).to_f32()
+        p.disc(x, y - 1.0, 10.0, 4.6, hex(0x4E6B3Cu32))
+        p.disc(x, y - 11.0, 8.0, 10.5, shade(egg, 0.25))
+        p.disc(x - 1.0, y - 12.0, 6.6, 9.0, egg)
+        p.disc(x - 3.0, y - 15.0, 1.8, 2.2, tint(egg, 0.5))
+        p.disc(x + 2.0, y - 7.0, 1.8, 1.8, hex(0x59E0A0u32))
+        p.disc(x - 4.0, y - 8.0, 1.4, 1.4, hex(0x59E0A0u32))
+        let glow = if pulse > 0.5 { hex(0xC8FF8Cu32) } else { hex(0x9CDD66u32) }
+        limb(mut p, (x + 0.5, y - 21.0), (x + 2.5, y - 17.0), 1.6, glow)
+        limb(mut p, (x + 2.5, y - 17.0), (x, y - 13.5), 1.6, glow)
+    } else if kind == 4u64 {
+        // Model of a long hauler.
+        let bob = (p.tick / 2u64 % 2u64).to_f32()
+        p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 4.0, hex(0x3C4354u32))
+        p.rect(x - 0.8, y - 14.0, 1.6, 11.0, steel)
+        let sy = y - 17.0 - bob
+        p.quad((x - 9.0, sy - 3.0), (x + 5.0, sy - 3.0), (x + 12.0, sy + 0.5), (x - 9.0, sy + 3.0), hex(0xF4F1EAu32))
+        p.quad((x - 9.0, sy + 0.5), (x + 12.0, sy + 0.5), (x + 5.0, sy + 3.0), (x - 9.0, sy + 3.0), hex(0xAAB6C6u32))
+        p.rect(x - 7.0, sy - 7.0, 5.0, 4.0, hex(0xF07A3Cu32))
+        p.rect(x + 1.0, sy - 5.0, 4.0, 2.0, hex(0x4FB3D9u32))
+        p.rect(x - 12.0, sy - 2.0, 3.0, 4.0, hex(0x7FE8FFu32))
+    } else {
+        // Old helmet on a stand.
+        p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 5.0, hex(0x3C4354u32))
+        p.rect(x - 1.5, y - 11.0, 3.0, 7.0, steel)
+        p.disc(x, y - 17.0, 7.6, 8.0, hex(0xE9B23Cu32))
+        p.rect(x - 7.0, y - 15.0, 14.0, 5.5, shade(hex(0xE9B23Cu32), 0.2))
+        p.quad((x - 5.5, y - 19.0), (x + 7.4, y - 18.0), (x + 6.5, y - 13.5), (x - 4.5, y - 14.0), ink)
+        p.rect(x + 1.0, y - 17.6, 4.0, 1.3, hex(0x7FE8FFu32))
+        p.rect(x - 1.4, y - 27.0, 2.8, 5.0, hex(0xB5483Au32))
+    }
+    true
+}
+
+/// Charging bay with a lanky service robot in it.
+fn space_totem(mut p: Pen, u: f32, v: f32) -> bool {
+    let frame = hex(0x4A5468u32)
+    let shell = hex(0xE8EDF2u32)
+    let trim = hex(0x3FA7A0u32)
+    let ink = hex(0x15171Fu32)
+    paint_shadow(mut p, u - 9.0, v - 9.0, 22.0, 22.0)
+    p.block(u - 10.0, v - 10.0, 20.0, 5.0, 0.0, 58.0, frame)
+    p.face_v(u - 7.5, v - 5.0, 15.0, 6.0, 48.0, hex(0x1B2433u32))
+    p.face_v(u - 9.4, v - 5.0, 1.5, 5.0, 50.0, hex(0x7FE8FFu32))
+    p.face_v(u + 7.9, v - 5.0, 1.5, 5.0, 50.0, hex(0x7FE8FFu32))
+    p.block(u - 10.0, v - 5.0, 20.0, 14.0, 0.0, 4.0, frame)
+    p.flat(u - 7.0, v - 2.0, 14.0, 9.0, 4.0, hex(0x7FE8FFu32))
+    let (x, y) = p.at(u, v + 1.0, 4.0)
+    // Robot.
+    p.rect(x - 4.2, y - 14.0, 2.8, 14.0, shade(shell, 0.2))
+    p.rect(x + 1.4, y - 14.0, 2.8, 14.0, shade(shell, 0.35))
+    p.rect(x - 5.2, y - 2.0, 4.6, 2.4, trim)
+    p.rect(x + 0.8, y - 2.0, 4.6, 2.4, shade(trim, 0.2))
+    p.rect(x - 4.6, y - 9.0, 3.6, 2.2, trim)
+    p.rect(x + 1.0, y - 9.0, 3.6, 2.2, shade(trim, 0.2))
+    p.quad((x - 7.0, y - 29.0), (x + 7.0, y - 29.0), (x + 3.5, y - 14.0), (x - 3.5, y - 14.0), shell)
+    p.quad((x + 1.5, y - 29.0), (x + 7.0, y - 29.0), (x + 3.5, y - 14.0), (x + 1.5, y - 14.0), shade(shell, 0.2))
+    limb(mut p, (x - 8.0, y - 28.0), (x - 8.5, y - 13.0), 2.4, shell)
+    limb(mut p, (x + 8.0, y - 28.0), (x + 8.5, y - 13.0), 2.4, shade(shell, 0.25))
+    // Charge meter on the chest.
+    p.rect(x - 3.4, y - 26.0, 6.8, 4.4, ink)
+    p.rect(x - 2.6, y - 25.0, 1.4 + (p.tick / 2u64 % 4u64).to_f32() * 1.3, 2.4, hex(0x59D98Eu32))
+    p.rect(x - 1.0, y - 32.0, 2.0, 3.0, ink)
+    p.quad((x - 3.5, y - 42.0), (x + 3.5, y - 42.0), (x + 6.0, y - 32.0), (x - 6.0, y - 32.0), shell)
+    p.rect(x - 4.4, y - 38.0, 8.8, 2.8, ink)
+    p.rect(x - 3.4 + (p.tick / 4u64 % 3u64).to_f32() * 2.0, y - 37.5, 2.8, 1.8, hex(0xFFC83Du32))
+    p.rect(x - 0.6, y - 47.0, 1.2, 5.0, trim)
+    p.disc(x, y - 47.0, 1.8, 1.8, hex(0xFF6B4Au32))
+    true
+}
+
+/// Cantina bar: tanks and pipes behind, a lit counter in front.
+fn space_kitchen(mut p: Pen) -> bool {
+    let u = COLS.to_f32() * CELL
+    let metal = hex(0x7D899Cu32)
+    let copper = hex(0xD08A4Eu32)
+    let ink = hex(0x15171Fu32)
+    let drinks: [u32; 5] = [0x4FE0C0u32, 0xFF7A5Cu32, 0xB98CFFu32, 0xFFD04Au32, 0x5CB8FFu32]
+    // Pipes along the wall.
+    p.face_v(u + 6.0, 0.0, 98.0, 74.0, 3.0, copper)
+    p.face_v(u + 6.0, 0.0, 98.0, 74.0, 1.0, shade(copper, 0.3))
+    p.face_v(u + 34.0, 0.0, 70.0, 68.0, 2.0, metal)
+    // Round boiler.
+    let (bx, by) = p.at(u + 19.0, 13.0, 0.0)
+    p.disc(bx, by, 14.0, 7.0, shade(copper, 0.55))
+    p.rect(bx - 14.0, by - 50.0, 28.0, 50.0, copper)
+    p.rect(bx - 11.0, by - 50.0, 4.0, 50.0, tint(copper, 0.4))
+    p.rect(bx + 6.0, by - 50.0, 8.0, 50.0, shade(copper, 0.28))
+    p.disc(bx, by - 50.0, 14.0, 7.0, tint(copper, 0.2))
+    p.rect(bx - 2.0, by - 66.0, 4.0, 16.0, shade(copper, 0.2))
+    p.rect(bx - 14.0, by - 40.0, 28.0, 2.0, shade(copper, 0.45))
+    p.rect(bx - 14.0, by - 12.0, 28.0, 2.0, shade(copper, 0.45))
+    p.disc(bx, by - 26.0, 7.5, 7.5, ink)
+    p.disc(bx, by - 26.0, 5.6, 5.6, hex(0xFF9A3Du32))
+    p.disc(bx - 1.0, by - 24.5 - (p.tick % 2u64).to_f32(), 3.0, 3.0, hex(0xFFE08Au32))
+    // Drink tanks with rising bubbles.
+    p.block(u + 38.0, 0.0, 64.0, 8.0, 36.0, 3.0, metal)
+    for i in 0..5u64 {
+        let tu = u + 40.0 + i.to_f32() * 12.4
+        let ink = hex(drinks[i])
+        p.face_v(tu + 4.0, 0.0, 2.0, 62.0, 7.0, metal)
+        p.block(tu, 1.0, 10.0, 6.0, 39.0, 22.0, hex(0xC6DCE8u32))
+        p.face_v(tu + 1.0, 7.0, 8.0, 40.0, 11.0 + ((i * 3u64) % 4u64).to_f32() * 2.5, ink)
+        p.face_v(tu + 3.0 + (i % 2u64).to_f32() * 2.0, 7.0, 1.8, 41.0 + ((p.tick + i * 2u64) % 5u64).to_f32() * 2.0, 1.8, tint(ink, 0.65))
+        p.block(tu, 1.0, 10.0, 6.0, 61.0, 2.0, metal)
+    }
+    // Counter.
+    p.block(u + 38.0, 3.0, 64.0, 20.0, 0.0, 26.0, hex(0x465066u32))
+    for i in 0..4u64 { p.face_v(u + 41.0 + i.to_f32() * 15.3, 23.0, 12.0, 5.0, 15.0, hex(0x323A4Cu32)) }
+    p.face_v(u + 38.0, 23.0, 64.0, 22.5, 2.0, hex(0xFFB45Cu32))
+    p.face_u(u + 102.0, 3.0, 20.0, 22.5, 2.0, hex(0xE08F3Au32))
+    p.block(u + 37.0, 2.0, 66.0, 22.0, 26.0, 3.0, hex(0xC9D2DEu32))
+    // Tap and glasses.
+    p.block(u + 44.0, 9.0, 12.0, 6.0, 29.0, 3.0, ink)
+    p.block(u + 48.5, 9.0, 3.0, 3.0, 32.0, 9.0, copper)
+    p.block(u + 48.5, 12.0, 3.0, 5.0, 38.0, 3.0, copper)
+    for i in 0..3u64 {
+        let gu = u + 64.0 + i.to_f32() * 11.5
+        let (gx, gy) = p.at(gu, 16.0, 29.0)
+        p.quad((gx - 3.5, gy - 9.0), (gx + 3.5, gy - 9.0), (gx + 2.4, gy), (gx - 2.4, gy), hex(0xE8F6FFu32))
+        p.quad((gx - 2.8, gy - 6.5), (gx + 2.8, gy - 6.5), (gx + 2.0, gy - 0.8), (gx - 2.0, gy - 0.8), hex(drinks[(i * 2u64 + 1u64) % 5u64]))
+    }
+    true
+}
+
+fn space_door(mut _p: Pen) -> bool {
+    false
+}
+
+fn space_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}
+
+fn space_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}

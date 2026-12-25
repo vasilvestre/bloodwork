@@ -16,6 +16,7 @@ pub enum Page {
     Office
     Campus
     Archive
+    Worlds
 }
 
 /// Not a desk: what `selected` holds in an office you are not in.
@@ -56,6 +57,8 @@ struct Board {
     /// What the sessions' project numbers refer to. Empty until the worker has looked.
     roster: Vec<Project> = []
     now: i64 = 0
+    /// The world whose music should be playing.
+    song: Option<World> = Option.None
 }
 
 pub struct State {
@@ -69,7 +72,7 @@ pub struct State {
     /// Folder of the current office.
     pub office: str = ""
     pub page: Page = .Office
-    /// Line picked in the archive.
+    /// Line picked in the archive, or card picked among the worlds.
     pub cursor: u64 = 0
     /// You just changed office and still stand at the door.
     pub entering: bool = false
@@ -83,6 +86,8 @@ pub struct State {
     pub selected: u64 = 0
     pub opened: Option<str> = Option.None
     pub dark: bool = true
+    pub world: World = .Office
+    pub music: bool = false
     pub sessions: Vec<Session> = []
     pub draft: str = ""
     pub draft_for: str = ""
@@ -97,6 +102,8 @@ pub struct State {
     pub form_moved: bool = false
     /// Until this tick, Enter with nothing typed is a repeat of the one that sent.
     pub enter_tick: u64 = 0
+    /// Until this tick, f is a repeat of the one that fired.
+    pub fire_tick: u64 = 0
 }
 
 @derive(Copy, Eq)
@@ -106,6 +113,9 @@ pub enum Msg {
     Move { cols: i64, rows: i64 }
     Open
     ToggleTheme
+    ToggleMusic
+    /// Puts on another world.
+    Wear { index: u64 }
     Poll
     Char { ch: u32 }
     Backspace
@@ -127,6 +137,7 @@ pub enum Msg {
 
 const COLS: u64 = 3
 const ARCHIVE_ROWS: u64 = 18
+const WORLD_COLS: u64 = 4
 const TILE_W: f32 = 116.0
 const TILE_H: f32 = 116.0
 const WALKER_W: f32 = 16.0
@@ -163,7 +174,7 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     mark_claude(mut roster, home)
     let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
-    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), now: std.time.wall_ns() / 1_000_000_000 }
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), world: parse_world(read_file(std.path.join(home, WORLD_FILE))), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", now: std.time.wall_ns() / 1_000_000_000 }
     arrange(mut s, [])
     for o in s.offices {
         if o.desks.len() > s.window_desks { s.window_desks = o.desks.len() }
@@ -244,7 +255,8 @@ fn app_shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let (w, h) = window_size(if s.window_desks > 0u64 { s.window_desks } else { s.projects.len() })
     sh.window(ui.app.MAIN, "Work OS", w, h)
     sh.every("poll", std.time.millis(POLL_MS), .Poll)
-    if !s.crew.is_empty() || !s.sessions.is_empty() || s.entering { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
+    let waits = s.tick < s.enter_tick || s.tick < s.fire_tick
+    if !s.crew.is_empty() || !s.sessions.is_empty() || s.entering || waits { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
 }
 
 fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Shared<Mutex<Board>>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
@@ -254,13 +266,17 @@ fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Share
         on_run(mut s, move msg, mut cmds)
         board_read(mut s, board)
     }
+    let song: Option<World> = if s.music { Option.Some(world_of(s)) } else { Option.None }
+    std.sync.Shared.with_mutex(board, |mut b| { b.song = song })
 }
 
 fn update(mut s: State, move msg: Msg) {
     match move msg {
         .Select { index } => {
             if s.page is .Campus {
-                update(mut s, .EnterOffice { index })
+                if index < s.offices.len() { update(mut s, .EnterOffice { index }) }
+            } else if s.page is .Worlds {
+                if index < 8u64 { update(mut s, .Wear { index }) }
             } else if s.page is .Office && index < s.projects.len() && s.selected != index {
                 s.selected = index
                 drop_focus(mut s)
@@ -272,6 +288,9 @@ fn update(mut s: State, move msg: Msg) {
                 let n = former_staff(s).len().to_i64()
                 let next = s.cursor.to_i64() + rows + cols * ARCHIVE_ROWS.to_i64()
                 if next >= 0 && next < n { s.cursor = next.to_u64() }
+            } else if s.page is .Worlds {
+                let next = s.cursor.to_i64() + cols + rows * WORLD_COLS.to_i64()
+                if next >= 0 && next < 8 { s.cursor = next.to_u64() }
             } else if s.page is .Campus {
                 if cols != 0 { step_office(mut s, cols > 0) }
             } else if s.draft.is_empty() {
@@ -287,6 +306,15 @@ fn update(mut s: State, move msg: Msg) {
         }
         .ToggleTheme => {
             s.dark = !s.dark
+        }
+        .ToggleMusic => {
+            s.music = !s.music
+            s.status = if s.music { "music on, m turns it off" } else { "music off" }
+        }
+        .Wear { index } => {
+            s.world = WORLDS[index % 8u64]
+            if s.page is .Worlds { s.page = .Office }
+            s.status = "World: ${words_of(s.world).name}"
         }
         .Char { ch } => {
             if printable(ch) {
@@ -314,7 +342,7 @@ fn update(mut s: State, move msg: Msg) {
         .Reject => {}
         .NextSession => { next_session(mut s) }
         .NextWaiting => { if may_leave(mut s) { next_waiting(mut s) } }
-        .StepOffice { right } => { if may_leave(mut s) { step_office(mut s, right) } }
+        .StepOffice { right } => { if !(s.page is .Archive) && may_leave(mut s) { step_office(mut s, right) } }
         .EnterOffice { index } => {
             if may_leave(mut s) {
                 s.page = .Office
@@ -324,7 +352,7 @@ fn update(mut s: State, move msg: Msg) {
         .Turn { page } => {
             if may_leave(mut s) {
                 s.page = if s.page == page { Page.Office } else { page }
-                s.cursor = 0u64
+                s.cursor = if s.page is .Worlds { world_index(s.world) } else { 0u64 }
                 s.status = ""
             }
         }
@@ -344,6 +372,7 @@ fn update(mut s: State, move msg: Msg) {
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let away = !(s.page is .Office)
     match msg {
         .CancelDraft => {
             update(mut s, move msg)
@@ -352,6 +381,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         _ => update(mut s, move msg)
     }
     sync_draft(mut s)
+    // A request that came up behind another page is only on screen from now on.
+    if away && s.page is .Office { s.perm_tick = s.tick }
 }
 
 // EDITOR takes a bare program and space-separated flags; a program path with spaces is unsupported.
@@ -423,6 +454,17 @@ fn on_run(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
         if s.draft.is_empty() { s.enter_tick = s.tick + PERM_TICKS }
         return
     }
+    if msg is .Fire {
+        if s.tick < s.fire_tick {
+            s.fire_tick = s.tick + PERM_TICKS
+            return
+        }
+        s.fire_tick = s.tick + PERM_TICKS
+    } else if !(msg is .Tick) {
+        s.fire_tick = 0u64
+    }
+    // Only a request on screen can be answered.
+    if (msg is .AllowOnce || msg is .Reject) && !(s.page is .Office) { return }
     if msg is .AllowOnce {
         answer_permission(mut s, true)
         return
@@ -432,25 +474,37 @@ fn on_run(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
         return
     }
     if msg is .Fire || msg is .HirePicked || msg is .Hire { .. } {
+        if msg is .HirePicked { s.enter_tick = s.tick + PERM_TICKS }
+        merge_staff(mut s)
         let before = staff_text(s.decisions)
         apply(mut s, move msg, mut cmds)
         if staff_text(s.decisions) != before { save_staff(mut s) }
         return
     }
     if msg is .Open || msg is .Send {
-        // Ticks stop without sessions, so the wait only counts while there are some.
-        if !s.sessions.is_empty() && s.tick < s.enter_tick { return }
+        // A held key repeats, and each repeat makes the wait longer.
+        if s.tick < s.enter_tick {
+            s.enter_tick = s.tick + PERM_TICKS
+            return
+        }
         if s.selected < s.projects.len() {
             if spawn_editor(s.projects[s.selected].path) is .Some(why) {
                 s.status = why
             } else {
                 s.status = ""
+                s.enter_tick = s.tick + PERM_TICKS
                 update(mut s, .Open)
             }
         }
         return
     }
+    // Enter held down to pick must not open the editor next.
+    if msg is .EnterOffice { .. } || msg is .Wear { .. } { s.enter_tick = s.tick + PERM_TICKS }
+    let worn = s.world
+    let heard = s.music
     apply(mut s, move msg, mut cmds)
+    if s.world != worn { save_world(mut s) }
+    if s.music != heard { save_music(s) }
 }
 
 pub fn main() -> u8 {
@@ -462,12 +516,18 @@ pub fn main() -> u8 {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         scope {
             let worker = fork { discover_worker(board.share(), home.clone(), projects.clone()) }
+            let band = fork { music_worker(board.share(), home.clone()) }
             board_read(mut s, board)
             let running = true
             while running {
-                running = r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds => update_main(mut st, move msg, mut cmds, board) })
+                running = r.next(mut s, app_shell, draw_win, { mut st, move msg, mut cmds =>
+                    // The board's clock is as old as its last round.
+                    st.now = std.time.wall_ns() / 1_000_000_000
+                    update_main(mut st, move msg, mut cmds, board)
+                })
                 if r.open_error_count() > 0u64 { running = false }
             }
+            std.tasks.Task.cancel(move band)
             std.tasks.Task.cancel(move worker)
             r.close()
         }

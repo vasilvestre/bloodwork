@@ -1,0 +1,884 @@
+namespace app
+
+const paper_WHITE: u32 = 0xF4F1EAu32
+const paper_INK: u32 = 0x2B2A2Eu32
+const paper_RED: u32 = 0xC8453Bu32
+const paper_MUSTARD: u32 = 0xD9A62Eu32
+
+fn paper_skin(dark: bool) -> Skin {
+    Skin {
+        floor: if dark { hex(0x37352Fu32) } else { hex(0xBDB6A6u32) }
+        cell: if dark { hex(0x47443Cu32) } else { hex(0xD6D0C1u32) }
+        wall: if dark { hex(0xCDBF99u32) } else { hex(0xE3D7B4u32) }
+        nook: if dark { hex(0xA3AD92u32) } else { hex(0xBFC9ABu32) }
+        rug: hex(0x66758Au32)
+        rug_edge: hex(0x9A8660u32)
+        desk: hex(0xC2A373u32)
+        sofa: hex(0x8C5548u32)
+        sign: hex(0x6C7580u32)
+        board: hex(0x2E3844u32)
+        letters: hex(0xF6F0DCu32)
+    }
+}
+
+fn paper_words() -> Words {
+    Words {
+        name: "Paper Company"
+        boss: "Regional Manager"
+        fired: "is let go"
+        hired: "is rehired"
+        former: "Former staff (HR has the file)"
+    }
+}
+
+/// A place on a back wall: `x` runs left to right on screen from `edge`.
+@derive(Copy)
+struct paper_Spot {
+    left: bool
+    edge: f32
+}
+
+fn paper_pt(p: Pen, w: paper_Spot, x: f32, z: f32) -> (f32, f32) {
+    if w.left { p.at(0.0, w.edge - x, z) } else { p.at(w.edge + x, 0.0, z) }
+}
+
+fn paper_hang(mut p: Pen, w: paper_Spot, x: f32, z: f32, d: f32, h: f32, ink: ui.Color) {
+    p.quad(paper_pt(p, w, x, z + h), paper_pt(p, w, x + d, z + h), paper_pt(p, w, x + d, z), paper_pt(p, w, x, z), ink)
+}
+
+/// Straight stroke on a wall, `t` thick upwards.
+fn paper_line(mut p: Pen, w: paper_Spot, a: (f32, f32), b: (f32, f32), t: f32, ink: ui.Color) {
+    p.quad(paper_pt(p, w, a.0, a.1 + t), paper_pt(p, w, b.0, b.1 + t), paper_pt(p, w, b.0, b.1), paper_pt(p, w, a.0, a.1), ink)
+}
+
+fn paper_tri(mut p: Pen, w: paper_Spot, a: (f32, f32), b: (f32, f32), c: (f32, f32), ink: ui.Color) {
+    p.quad(paper_pt(p, w, a.0, a.1), paper_pt(p, w, b.0, b.1), paper_pt(p, w, c.0, c.1), paper_pt(p, w, c.0, c.1), ink)
+}
+
+/// Window 70 wide, its blinds half down and one slat broken.
+fn paper_window(mut p: Pen, w: paper_Spot) {
+    let dark = p.dark
+    let frame = hex(0xEFE8D6u32)
+    paper_hang(mut p, w, 0.0, 35.0, 70.0, 42.0, shade(frame, 0.15))
+    paper_hang(mut p, w, 2.5, 37.5, 65.0, 37.0, if dark { hex(0x1C2647u32) } else { hex(0xBBD9E8u32) })
+    // Car park with a lamp, and the warehouse next door.
+    paper_hang(mut p, w, 2.5, 37.5, 65.0, 4.0, if dark { hex(0x30343Fu32) } else { hex(0x8E9299u32) })
+    let shed = if dark { hex(0x3B4260u32) } else { hex(0x9AA7B0u32) }
+    paper_hang(mut p, w, 34.0, 41.5, 29.0, 9.5, shed)
+    paper_hang(mut p, w, 34.0, 51.0, 29.0, 1.8, shade(shed, 0.25))
+    for i in 0..3u64 {
+        paper_hang(mut p, w, 37.0 + i.to_f32() * 8.5, 44.0, 5.0, 3.0, if dark { hex(0xFFD98Au32) } else { shade(shed, 0.35) })
+    }
+    paper_hang(mut p, w, 12.0, 41.5, 1.4, 13.0, hex(0x6B7078u32))
+    paper_hang(mut p, w, 10.0, 53.5, 5.4, 2.0, if dark { hex(0xFFE9AAu32) } else { hex(0x6B7078u32) })
+    paper_hang(mut p, w, 18.0, 39.5, 11.0, 3.2, hex(0x8C4A42u32))
+    paper_hang(mut p, w, 20.0, 42.7, 6.0, 2.2, hex(0x8C4A42u32))
+    let slat = if dark { hex(0xD8CFB8u32) } else { hex(0xFBF6E8u32) }
+    for i in 0..6u64 {
+        let z = 71.0 - i.to_f32() * 3.4
+        let sag = if i == 5u64 { 4.5 } else { 0.0 }
+        paper_line(mut p, w, (3.0, z), (67.0, z - sag), 2.2, slat)
+    }
+    paper_hang(mut p, w, 15.0, 54.0, 0.8, 20.0, shade(slat, 0.35))
+    paper_hang(mut p, w, 54.0, 51.0, 0.8, 23.0, shade(slat, 0.35))
+    paper_hang(mut p, w, 1.0, 73.5, 68.0, 4.0, shade(slat, 0.12))
+    paper_hang(mut p, w, 0.0 - 2.0, 33.0, 74.0, 3.0, frame)
+}
+
+/// Black framed poster, 29 wide, with a caption nobody reads.
+fn paper_poster(mut p: Pen, w: paper_Spot, sky: ui.Color) {
+    paper_hang(mut p, w, 0.0, 35.0, 29.0, 40.0, hex(paper_INK))
+    paper_hang(mut p, w, 2.5, 45.0, 24.0, 27.5, sky)
+    paper_hang(mut p, w, 6.0, 40.5, 17.0, 2.0, hex(paper_WHITE))
+    paper_hang(mut p, w, 9.0, 37.5, 11.0, 1.2, hex(0x9A968Cu32))
+}
+
+fn paper_mountain(mut p: Pen, w: paper_Spot) {
+    paper_poster(mut p, w, hex(0xE9A06Bu32))
+    paper_hang(mut p, w, 18.0, 63.0, 5.0, 5.0, hex(0xFFE3A0u32))
+    paper_tri(mut p, w, (13.0, 45.0), (22.0, 59.0), (26.5, 45.0), hex(0x7C6A94u32))
+    paper_tri(mut p, w, (2.5, 45.0), (12.0, 67.0), (22.0, 45.0), hex(0x4B4F78u32))
+    paper_tri(mut p, w, (8.6, 59.0), (12.0, 67.0), (15.6, 59.0), hex(paper_WHITE))
+    paper_hang(mut p, w, 2.5, 45.0, 24.0, 3.0, hex(0x35503Fu32))
+    // The climber gave up here.
+    paper_hang(mut p, w, 6.5, 48.0, 1.8, 3.5, hex(paper_RED))
+}
+
+/// A cat hanging from a branch by its front paws.
+fn paper_cat(mut p: Pen, w: paper_Spot) {
+    let fur = hex(0xE8944Au32)
+    let ink = hex(paper_INK)
+    paper_poster(mut p, w, hex(0x8CC4D6u32))
+    paper_hang(mut p, w, 22.0, 65.0, 4.5, 3.5, hex(0x4F9A55u32))
+    // Arms stretched wide, so they do not read as ears.
+    paper_line(mut p, w, (5.6, 66.5), (12.0, 54.0), 4.0, fur)
+    paper_line(mut p, w, (17.0, 54.0), (23.4, 66.5), 4.0, fur)
+    paper_hang(mut p, w, 2.5, 68.0, 24.0, 2.8, hex(0x6B4529u32))
+    paper_hang(mut p, w, 4.6, 67.4, 3.4, 4.4, tint(fur, 0.25))
+    paper_hang(mut p, w, 21.0, 67.4, 3.4, 4.4, tint(fur, 0.25))
+    paper_hang(mut p, w, 10.8, 48.5, 7.4, 8.0, fur)
+    paper_hang(mut p, w, 12.7, 49.5, 3.6, 5.5, hex(0xF8DDB5u32))
+    paper_hang(mut p, w, 10.8, 45.6, 2.4, 3.4, fur)
+    paper_hang(mut p, w, 15.8, 45.6, 2.4, 3.4, fur)
+    paper_line(mut p, w, (17.5, 49.0), (22.5, 46.4), 2.0, shade(fur, 0.2))
+    paper_hang(mut p, w, 9.4, 55.0, 10.2, 7.4, tint(fur, 0.15))
+    paper_tri(mut p, w, (9.4, 62.0), (9.6, 65.4), (13.0, 62.0), fur)
+    paper_tri(mut p, w, (16.0, 62.0), (19.4, 65.4), (19.6, 62.0), fur)
+    paper_hang(mut p, w, 11.2, 58.2, 1.9, 2.4, ink)
+    paper_hang(mut p, w, 15.9, 58.2, 1.9, 2.4, ink)
+    paper_hang(mut p, w, 13.7, 56.6, 1.6, 1.3, hex(paper_RED))
+}
+
+/// Quarterly sales, straight down and off the axis.
+fn paper_sales(mut p: Pen, w: paper_Spot) {
+    let ink = hex(paper_INK)
+    let red = hex(paper_RED)
+    paper_hang(mut p, w, 0.0, 35.0, 76.0, 42.0, hex(0x9AA0A6u32))
+    paper_hang(mut p, w, 2.0, 37.0, 72.0, 38.0, hex(0xFAFAF6u32))
+    paper_hang(mut p, w, 8.0, 42.0, 1.4, 29.0, ink)
+    paper_hang(mut p, w, 8.0, 42.0, 45.0, 1.4, ink)
+    let bars: [f32; 5] = [23.0, 17.5, 13.0, 6.5, 2.0]
+    for i in 0..5u64 {
+        paper_hang(mut p, w, 12.0 + i.to_f32() * 8.0, 43.4, 5.0, bars[i], hex(0x9DB9D9u32))
+    }
+    let drop: [f32; 6] = [68.0, 66.0, 58.5, 60.0, 48.0, 39.5]
+    for i in 0..5u64 {
+        let x = 10.0 + i.to_f32() * 8.6
+        paper_line(mut p, w, (x, drop[i]), (x + 8.6, drop[i + 1u64]), 2.2, red)
+    }
+    paper_tri(mut p, w, (49.0, 42.5), (56.0, 43.5), (54.5, 37.5), red)
+    // Sad face, and notes to self.
+    paper_hang(mut p, w, 60.0, 59.0, 11.0, 11.0, hex(0xF2D25Cu32))
+    paper_hang(mut p, w, 62.5, 65.5, 1.6, 2.2, ink)
+    paper_hang(mut p, w, 67.0, 65.5, 1.6, 2.2, ink)
+    paper_hang(mut p, w, 63.5, 62.5, 4.2, 1.3, ink)
+    paper_hang(mut p, w, 62.2, 61.2, 1.4, 1.4, ink)
+    paper_hang(mut p, w, 67.6, 61.2, 1.4, 1.4, ink)
+    paper_hang(mut p, w, 60.0, 53.5, 11.0, 1.3, hex(0x4C6FA8u32))
+    paper_hang(mut p, w, 60.0, 50.0, 8.0, 1.3, hex(0x4C6FA8u32))
+    paper_hang(mut p, w, 60.0, 46.5, 10.0, 1.3, hex(0x4C6FA8u32))
+}
+
+fn paper_clock(mut p: Pen, w: paper_Spot) {
+    let ink = hex(paper_INK)
+    paper_hang(mut p, w, 0.0, 54.0, 18.0, 18.0, ink)
+    paper_hang(mut p, w, 2.0, 56.0, 14.0, 14.0, hex(0xFAFAF6u32))
+    paper_hang(mut p, w, 8.4, 68.0, 1.2, 1.6, ink)
+    paper_hang(mut p, w, 8.4, 56.4, 1.2, 1.6, ink)
+    // One minute to five, forever.
+    paper_line(mut p, w, (8.6, 62.6), (12.0, 58.6), 1.8, ink)
+    paper_hang(mut p, w, 8.0, 62.0, 1.6, 6.4, ink)
+    let beat = if p.tick % 2u64 == 0u64 { 0.0 } else { 1.0 }
+    paper_line(mut p, w, (9.0, 63.0), (13.6, 65.0 - beat), 0.8, hex(paper_RED))
+}
+
+/// Days since the last incident. Always zero.
+fn paper_incident(mut p: Pen, w: paper_Spot) {
+    let green = hex(0x3E7A56u32)
+    paper_hang(mut p, w, 0.0, 37.0, 38.0, 37.0, hex(paper_WHITE))
+    paper_hang(mut p, w, 1.5, 38.5, 35.0, 34.0, green)
+    paper_hang(mut p, w, 5.0, 67.5, 28.0, 2.2, hex(paper_WHITE))
+    paper_hang(mut p, w, 9.0, 41.0, 20.0, 1.8, hex(0xBFD9C6u32))
+    for i in 0..2u64 {
+        let x = 5.0 + i.to_f32() * 14.6
+        paper_hang(mut p, w, x, 45.0, 13.4, 20.0, hex(0xFAFAF6u32))
+        paper_hang(mut p, w, x + 2.6, 47.0, 8.2, 16.0, hex(paper_RED))
+        paper_hang(mut p, w, x + 5.4, 50.0, 2.6, 10.0, hex(0xFAFAF6u32))
+        paper_hang(mut p, w, x, 54.6, 13.4, 0.7, hex(0xC9C4B6u32))
+    }
+}
+
+fn paper_diploma(mut p: Pen, w: paper_Spot) {
+    let tilt = 5.0
+    let gold = hex(0x8A6433u32)
+    paper_hang(mut p, w, 14.0, 71.0, 1.4, 2.4, hex(paper_INK))
+    paper_line(mut p, w, (0.0, 46.0 + tilt), (30.0, 46.0), 23.0, gold)
+    paper_line(mut p, w, (2.5, 48.2 + tilt), (27.5, 48.8), 17.6, hex(0xFBF3DAu32))
+    paper_line(mut p, w, (7.0, 60.0 + tilt * 0.8), (23.0, 60.0 + tilt * 0.3), 1.8, hex(paper_INK))
+    paper_line(mut p, w, (6.0, 56.5 + tilt * 0.8), (24.0, 56.4 + tilt * 0.2), 1.0, hex(0x9A968Cu32))
+    paper_line(mut p, w, (6.0, 53.8 + tilt * 0.8), (18.0, 53.8 + tilt * 0.4), 1.0, hex(0x9A968Cu32))
+    paper_hang(mut p, w, 20.5, 50.5, 4.4, 4.4, hex(paper_RED))
+}
+
+fn paper_walls(mut p: Pen) {
+    let r = p.r
+    let skin = paper_skin(p.dark)
+    let office = COLS.to_f32() * CELL
+    let wood = shade(hex(0x9A7B55u32), if p.dark { 0.12 } else { 0.0 })
+    p.face_u(0.0, 0.0, r.v, 4.0, 25.0, wood)
+    p.face_v(0.0, 0.0, office, 4.0, 25.0, shade(wood, 0.2))
+    p.face_v(office, 0.0, LOUNGE_W, 4.0, 25.0, shade(skin.nook, 0.35))
+    p.face_u(0.0, 0.0, r.v, 29.0, 2.0, tint(wood, 0.2))
+    p.face_v(0.0, 0.0, office + LOUNGE_W, 29.0, 2.0, shade(wood, 0.05))
+    for i in 0..(r.v / 14.5).to_u64() {
+        p.face_u(0.0, i.to_f32() * 14.5 + 7.0, 1.0, 5.0, 23.0, shade(wood, 0.25))
+    }
+    for i in 0..(office / 14.5).to_u64() {
+        p.face_v(i.to_f32() * 14.5 + 7.0, 0.0, 1.0, 5.0, 23.0, shade(wood, 0.4))
+    }
+    for i in 0..(r.v / CELL).to_u64() {
+        // The left edge on screen is the far end along `v`.
+        let edge = i.to_f32() * CELL + 94.0
+        if i % 2u64 == 0u64 {
+            paper_window(mut p, paper_Spot { left: true, edge })
+        } else {
+            paper_mountain(mut p, paper_Spot { left: true, edge })
+            paper_cat(mut p, paper_Spot { left: true, edge: edge - 38.0 })
+        }
+    }
+    paper_sales(mut p, paper_Spot { left: false, edge: 20.0 })
+    paper_clock(mut p, paper_Spot { left: false, edge: CELL - 9.0 })
+    paper_window(mut p, paper_Spot { left: false, edge: CELL + 24.0 })
+    paper_incident(mut p, paper_Spot { left: false, edge: CELL * 2.0 + 12.0 })
+    paper_diploma(mut p, paper_Spot { left: false, edge: CELL * 2.0 + 66.0 })
+}
+
+/// Mug with a gold star, its handle on the side `m`.
+fn paper_mug(mut p: Pen, x: f32, y: f32, m: f32) {
+    let white = hex(0xFFFFFFu32)
+    side(mut p, x, m, 3.0, y - 5.6, 2.8, 1.2, white)
+    side(mut p, x, m, 4.8, y - 5.6, 1.2, 4.4, white)
+    side(mut p, x, m, 3.0, y - 2.2, 2.8, 1.2, white)
+    p.rect(x - 3.5, y - 7.0, 7.0, 7.4, white)
+    p.rect(x - 3.5, y - 7.0, 7.0, 1.3, hex(0x5B3A29u32))
+    let gold = hex(0xE8A21Cu32)
+    p.quad((x, y - 5.4), (x + 1.1, y - 2.6), (x, y - 1.8), (x - 1.1, y - 2.6), gold)
+    p.quad((x - 2.5, y - 4.1), (x + 2.5, y - 4.1), (x + 1.7, y - 0.4), (x, y - 2.4), gold)
+    p.quad((x - 2.5, y - 4.1), (x + 2.5, y - 4.1), (x, y - 2.4), (x - 1.7, y - 0.4), gold)
+}
+
+fn paper_boss_head(mut p: Pen, x: f32, y: f32, m: f32, back: bool) {
+    let skin = hex(0xF0BE98u32)
+    let hair = hex(0x7A4A2Bu32)
+    let ink = hex(paper_INK)
+    p.rect(x - 2.5, y + 4.0, 5.0, 3.5, shade(skin, 0.15))
+    p.disc(x, y, 5.8, 6.2, skin)
+    if back {
+        p.disc(x - m * 0.8, y - 1.0, 6.2, 6.2, hair)
+        side(mut p, x, m, -4.0, y + 2.0, 6.5, 3.2, shade(hair, 0.15))
+        side(mut p, x, m, -2.5, y - 5.0, 4.0, 1.2, tint(hair, 0.25))
+        return
+    }
+    // Swept quiff, with too much gel.
+    side(mut p, x, m, -6.4, y - 4.0, 3.0, 6.0, hair)
+    p.disc(x, y - 4.8, 6.6, 3.4, hair)
+    p.disc(x + m * 2.6, y - 7.2, 4.4, 2.8, hair)
+    side(mut p, x, m, -0.5, y - 8.6, 5.0, 1.2, tint(hair, 0.35))
+    // One raised eyebrow, half closed eyes, a grin on one side.
+    side(mut p, x, m, -2.0, y - 1.3, 3.0, 1.0, hair)
+    side(mut p, x, m, 2.4, y - 2.6, 3.0, 1.0, hair)
+    side(mut p, x, m, -1.4, y + 0.3, 2.0, 1.4, ink)
+    side(mut p, x, m, 2.8, y - 0.3, 2.0, 1.8, ink)
+    side(mut p, x, m, -0.6, y + 3.4, 4.2, 1.0, hex(0x74352Du32))
+    side(mut p, x, m, 3.2, y + 2.5, 1.0, 1.2, hex(0x74352Du32))
+}
+
+fn paper_boss(mut p: Pen, u: f32, v: f32, face: (f32, f32), swing: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    let m: f32 = if face.0 - face.1 > 0.0 { 1.0 } else { -1.0 }
+    let back = face.0 + face.1 < 0.0
+    let suit = hex(0x8A909Cu32)
+    let step = (swing * m, swing * (if back { -0.5 } else { 0.5 }))
+    p.disc(x, y, 9.0, 4.5, ui.Color.from_rgb(0x000000u32, 0.28))
+    // Trousers pool over the shoes.
+    limb(mut p, (x + m * 3.0, y - 13.0), (x + m * 3.0 - step.0, y - 2.0 - step.1), 5.4, shade(suit, 0.45))
+    side(mut p, x - step.0, m, 0.8, y - 2.6 - step.1, 6.4, 2.6, hex(0x3A2A22u32))
+    limb(mut p, (x - m * 3.0, y - 13.0), (x - m * 3.0 + step.0, y - 1.5 + step.1), 5.4, shade(suit, 0.28))
+    side(mut p, x + step.0, m, -5.2, y - 1.8 + step.1, 6.6, 2.6, hex(0x4A362Cu32))
+    let mug = (x + m * 11.0, y - 19.5 + (p.tick / 2u64 % 2u64).to_f32() * 0.8)
+    if back {
+        limb(mut p, (x + m * 7.0, y - 24.5), (mug.0 - m * 1.5, mug.1 + 1.0), 4.2, shade(suit, 0.35))
+        paper_mug(mut p, mug.0, mug.1, m)
+    }
+    // Padded shoulders, wide hem.
+    p.quad((x - 7.4, y - 26.5), (x + 7.4, y - 26.5), (x + 7.0, y - 9.5), (x - 7.0, y - 9.5), suit)
+    let edge = shade(suit, 0.2)
+    p.quad((x + m * 3.6, y - 26.5), (x + m * 7.4, y - 26.5), (x + m * 7.0, y - 9.5), (x + m * 3.8, y - 9.5), edge)
+    if back {
+        p.rect(x - 0.6, y - 16.0, 1.2, 6.5, shade(suit, 0.45))
+        p.rect(x - 3.2, y - 27.4, 6.4, 1.8, hex(paper_WHITE))
+    } else {
+        let mid = x + m * 0.8
+        p.quad((mid - 4.0, y - 26.8), (mid + 4.0, y - 26.8), (mid + 0.8, y - 14.5), (mid - 0.8, y - 14.5), hex(0xFFFFFFu32))
+        limb(mut p, (mid - 4.0, y - 26.5), (mid - 0.9, y - 14.5), 1.6, shade(suit, 0.32))
+        limb(mut p, (mid + 4.0, y - 26.5), (mid + 0.9, y - 14.5), 1.6, shade(suit, 0.38))
+        let loud = hex(0xF0508Au32)
+        p.quad((mid - 1.8, y - 26.6), (mid + 1.8, y - 26.6), (mid + 1.0, y - 24.0), (mid - 1.0, y - 24.0), shade(loud, 0.25))
+        p.quad((mid - 1.1, y - 24.0), (mid + 1.1, y - 24.0), (mid + 2.4, y - 13.0), (mid - 2.4, y - 13.0), loud)
+        p.quad((mid - 2.4, y - 13.0), (mid + 2.4, y - 13.0), (mid, y - 10.5), (mid, y - 10.5), loud)
+        for i in 0..3u64 {
+            let ty = y - 21.0 + i.to_f32() * 3.2
+            p.quad((mid - 1.7, ty), (mid + 1.7, ty - 1.4), (mid + 1.8, ty), (mid - 1.8, ty + 1.4), hex(0xFFE14Au32))
+        }
+        side(mut p, x, m, -5.8, y - 21.5, 2.8, 1.6, hex(paper_WHITE))
+    }
+    // The near sleeve hides most of the hand.
+    let hand = (x - m * 8.2 - step.0, y - 11.5 - step.1)
+    p.rect(hand.0 - 1.4, hand.1 - 0.5, 2.8, 2.8, hex(0xF0BE98u32))
+    limb(mut p, (x - m * 7.2, y - 25.8), hand, 4.4, shade(suit, 0.1))
+    if !back {
+        limb(mut p, (x + m * 7.2, y - 25.0), (x + m * 8.6, y - 17.5), 4.2, shade(suit, 0.35))
+        limb(mut p, (x + m * 7.6, y - 17.0), (mug.0 - m * 1.0, mug.1 + 0.6), 3.8, shade(suit, 0.3))
+        p.rect(mug.0 - 2.5, mug.1 - 0.6, 5.0, 2.6, hex(0xF0BE98u32))
+        paper_mug(mut p, mug.0, mug.1, m)
+    }
+    paper_boss_head(mut p, x, y - 32.5, m, back)
+}
+
+/// 0 bean counter, 1 cardigan, 2 top salesman, 3 party planner, 4 front desk, 5 napper.
+fn paper_role(look: Look) -> u64 {
+    (look.seed >> 5u64) % 6u64
+}
+
+fn paper_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let role = paper_role(look)
+    let ink = hex(paper_INK)
+    if role == 0u64 {
+        // Green eyeshade.
+        let green = hex(0x3F9A5Cu32)
+        p.rect(x - 6.3, y - 4.4, 12.6, 2.2, shade(green, 0.35))
+        if !back { side(mut p, x, m, -2.5, y - 3.4, 11.0, 2.6, green) }
+    } else if role == 1u64 {
+        // Pencil behind the ear.
+        limb(mut p, (x - m * 8.0, y - 1.0), (x + m * 0.5, y - 3.4), 1.7, hex(0xF2C230u32))
+        side(mut p, x, m, 0.5, y - 4.3, 1.6, 1.7, hex(0xE88A8Au32))
+    } else if role == 2u64 {
+        // Hair flattened on both sides of a sharp parting.
+        let hair = hex(0x6B4A2Cu32)
+        if back {
+            p.disc(x - m * 0.8, y - 1.2, 6.2, 6.4, hair)
+            limb(mut p, (x + m * 2.0, y - 7.0), (x + m * 1.2, y - 1.0), 1.0, look.skin)
+            side(mut p, x, m, 4.4, y - 0.4, 2.8, 1.1, ink)
+        } else {
+            p.disc(x, y - 4.0, 6.6, 3.8, hair)
+            side(mut p, x, m, -6.6, y - 4.0, 3.0, 5.4, hair)
+            side(mut p, x, m, 1.4, y - 7.6, 1.0, 4.4, look.skin)
+            let wire = hex(0xC9A24Au32)
+            for i in 0..2u64 {
+                let dx = 0.0 - 2.4 + i.to_f32() * 4.3
+                side(mut p, x, m, dx, y - 1.4, 3.9, 1.0, wire)
+                side(mut p, x, m, dx, y + 2.6, 3.9, 1.0, wire)
+            }
+            side(mut p, x, m, -5.8, y - 0.6, 3.6, 0.9, wire)
+        }
+    } else if role == 3u64 {
+        let pink = hex(0xFF6F91u32)
+        let tip = (x - m * 1.5, y - 17.5)
+        p.quad((x - 5.0, y - 4.6), tip, (x + 4.6, y - 4.6), (x + 4.6, y - 4.6), pink)
+        limb(mut p, (x - 3.6, y - 7.4), (x + 3.4, y - 6.4), 1.8, hex(0xFFE14Au32))
+        limb(mut p, (x - 2.6 - m * 0.4, y - 11.2), (x + 1.8 - m * 0.4, y - 10.4), 1.6, hex(0xFFFFFFu32))
+        p.rect(tip.0 - 1.8, tip.1 - 1.8, 3.6, 3.6, hex(0xFFE14Au32))
+    } else if role == 4u64 {
+        let band = hex(paper_INK)
+        limb(mut p, (x - m * 5.4, y - 1.0), (x - m * 4.0, y - 7.0), 2.0, band)
+        limb(mut p, (x - m * 4.4, y - 7.4), (x + m * 3.6, y - 7.6), 2.0, band)
+        p.disc(x - m * 4.6, y + 0.6, 2.8, 3.2, band)
+        p.rect(x - m * 4.6 - 1.2, y - 0.6, 2.4, 2.4, hex(paper_RED))
+        if back {
+            limb(mut p, (x + m * 3.0, y + 4.4), (x + m * 8.0, y + 3.4), 1.3, band)
+            p.rect(x + m * 8.0 - 1.4, y + 2.0, 2.8, 2.6, band)
+        } else {
+            limb(mut p, (x - m * 4.4, y + 2.6), (x + m * 2.4, y + 5.0), 1.3, band)
+            p.rect(x + m * 2.6 - 1.4, y + 3.8, 2.8, 2.2, band)
+        }
+    } else {
+        // Sleep mask, pushed up on the forehead.
+        let mask = hex(0x4F63B8u32)
+        p.rect(x - 6.2, y - 5.0, 12.4, 1.6, shade(mask, 0.3))
+        if back {
+            p.rect(x - 1.8, y - 5.8, 3.6, 3.0, mask)
+        } else {
+            side(mut p, x, m, -3.2, y - 6.4, 9.0, 4.0, mask)
+            side(mut p, x, m, -1.8, y - 4.8, 2.2, 0.9, hex(paper_WHITE))
+            side(mut p, x, m, 2.4, y - 4.8, 2.2, 0.9, hex(paper_WHITE))
+        }
+    }
+}
+
+fn paper_tie(mut p: Pen, x: f32, y: f32, ink: ui.Color) {
+    p.rect(x - 1.3, y + 0.6, 2.6, 2.2, shade(ink, 0.25))
+    p.quad((x - 0.9, y + 2.8), (x + 0.9, y + 2.8), (x + 1.9, y + 10.0), (x - 1.9, y + 10.0), ink)
+    p.quad((x - 1.9, y + 10.0), (x + 1.9, y + 10.0), (x, y + 12.4), (x, y + 12.4), ink)
+}
+
+fn paper_collar(mut p: Pen, x: f32, y: f32, back: bool) {
+    let white = hex(0xFFFFFFu32)
+    if back {
+        p.rect(x - 3.6, y - 0.6, 7.2, 2.4, white)
+    } else {
+        p.quad((x - 4.0, y - 0.4), (x, y - 0.4), (x, y + 1.4), (x - 2.6, y + 3.6), white)
+        p.quad((x + 4.0, y - 0.4), (x, y - 0.4), (x, y + 1.4), (x + 2.6, y + 3.6), white)
+    }
+}
+
+fn paper_body(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let role = paper_role(look)
+    let mid = if back { x } else { x + m * 0.8 }
+    if role == 0u64 {
+        // Braces.
+        let strap = hex(0x7A3B2Eu32)
+        if back {
+            limb(mut p, (x - 3.6, y + 1.0), (x, y + 8.0), 1.5, strap)
+            limb(mut p, (x + 3.6, y + 1.0), (x, y + 8.0), 1.5, strap)
+            p.rect(x - 0.8, y + 7.5, 1.6, 7.0, strap)
+        } else {
+            p.rect(x - 4.4, y, 1.4, 15.0, strap)
+            p.rect(x + 3.0, y, 1.4, 15.0, strap)
+            paper_tie(mut p, mid, y, hex(paper_RED))
+        }
+        paper_collar(mut p, mid, y, back)
+    } else if role == 1u64 {
+        // Knitted cardigan in the agent colour, over a white shirt.
+        let knit = shade(look.shirt, 0.3)
+        if back {
+            p.rect(x - 4.6, y + 12.0, 10.0, 2.0, knit)
+            p.rect(x - 4.4, y + 5.0, 9.0, 1.4, tint(look.shirt, 0.4))
+            p.rect(x - 4.4, y + 7.6, 9.0, 1.0, tint(look.shirt, 0.4))
+        } else {
+            p.quad((mid - 3.4, y), (mid + 3.4, y), (mid, y + 9.5), (mid, y + 9.5), hex(0xFFFFFFu32))
+            paper_tie(mut p, mid, y - 1.0, hex(0x5B4A9Eu32))
+            p.rect(mid - 0.6, y + 9.0, 1.2, 6.5, knit)
+            p.rect(x - 5.0, y + 13.6, 10.0, 1.9, knit)
+            p.rect(mid + 1.2, y + 11.0, 1.3, 1.3, hex(paper_WHITE))
+        }
+        paper_collar(mut p, mid, y, back)
+    } else if role == 2u64 {
+        // Mustard yoke and short sleeves; the shirt below keeps the agent colour.
+        let mustard = hex(paper_MUSTARD)
+        if back {
+            p.quad((x - 6.4, y + 0.6), (x + 6.4, y + 0.6), (x + 6.6, y + 4.4), (x - 6.4, y + 4.4), mustard)
+        } else {
+            p.rect(x - 6.4, y, 12.8, 4.2, mustard)
+            paper_tie(mut p, mid, y, hex(0x6B3F24u32))
+            side(mut p, x, m, -4.4, y + 5.4, 2.4, 2.6, hex(paper_WHITE))
+        }
+        p.rect(mid - 3.4, y - 0.6, 6.8, 1.8, tint(mustard, 0.35))
+    } else if role == 3u64 {
+        // Paper garland.
+        let inks: [u32; 4] = [0xFF6F91u32, 0xFFE14Au32, 0xFFFFFFu32, 0xF2873Du32]
+        let dip: [f32; 5] = [1.0, 4.0, 5.4, 4.0, 1.0]
+        for i in 0..5u64 {
+            p.rect(x - 5.4 + i.to_f32() * 2.2, y + dip[i], 2.6, 2.6, hex(inks[i % 4u64]))
+        }
+        if !back { p.rect(mid - 1.0, y + 9.0, 2.0, 2.0, hex(0xFFE14Au32)) }
+    } else if role == 4u64 {
+        // Neck scarf with its knot, and a name badge.
+        let scarf = hex(0xF2748Fu32)
+        p.rect(x - 4.2, y - 0.8, 8.4, 2.6, scarf)
+        if back {
+            p.quad((x - 2.6, y + 1.8), (x + 2.6, y + 1.8), (x, y + 6.0), (x, y + 6.0), shade(scarf, 0.15))
+        } else {
+            side(mut p, x, m, 1.6, y + 1.4, 2.4, 4.6, shade(scarf, 0.15))
+            side(mut p, x, m, -4.2, y + 5.4, 3.8, 2.4, hex(0xFFFFFFu32))
+        }
+    } else {
+        // Travel pillow.
+        let soft = hex(0xF1E6CCu32)
+        if back {
+            p.disc(x, y + 0.6, 7.6, 3.4, shade(soft, 0.12))
+            p.disc(x, y, 6.6, 2.4, soft)
+        } else {
+            p.disc(x - 4.4, y + 1.6, 3.4, 3.4, soft)
+            p.disc(x + 4.4, y + 1.6, 3.4, 3.4, shade(soft, 0.12))
+            paper_tie(mut p, mid, y + 1.0, hex(0x5B4A9Eu32))
+        }
+    }
+}
+
+fn paper_sheet(mut p: Pen, u: f32, v: f32, z: f32, skew: f32) {
+    let ink = hex(0xFAF8F0u32)
+    p.quad(p.at(u, v, z), p.at(u + 8.0, v + skew, z), p.at(u + 8.0 - skew, v + 10.0 + skew, z), p.at(u - skew, v + 10.0, z), ink)
+    p.quad(p.at(u + 2.0, v + 3.0, z), p.at(u + 6.0, v + 3.0 + skew * 0.5, z), p.at(u + 6.0, v + 4.2 + skew * 0.5, z), p.at(u + 2.0, v + 4.2, z), hex(0xA9A59Au32))
+}
+
+/// Carton of paper with tape and a label.
+fn paper_carton(mut p: Pen, u: f32, v: f32, z: f32, w: f32, h: f32, tone: f32) {
+    let card = shade(hex(0xC99A62u32), tone)
+    p.block(u, v, w, w, z, h, card)
+    p.flat(u + w * 0.5 - 1.2, v, 2.4, w, z + h, tint(card, 0.35))
+    p.face_v(u + w * 0.5 - 1.2, v + w, 2.4, z + h - 4.0, 4.0, tint(card, 0.25))
+    p.face_v(u + 2.5, v + w, 6.0, z + 2.5, 4.0, hex(paper_WHITE))
+    p.face_u(u + w, v + 3.0, w - 6.0, z + 4.0, 3.0, hex(0x4F7F9Cu32))
+}
+
+fn paper_meeting(mut p: Pen, u: f32, v: f32) {
+    let steel = hex(0x9AA0A6u32)
+    let ink = hex(0x26262Cu32)
+    // Television strapped to its cart.
+    paper_shade(mut p, u - 18.0, v - 40.0, 40.0, 20.0)
+    p.block(u - 17.0, v - 38.0, 34.0, 15.0, 5.0, 2.0, steel)
+    for i in 0..2u64 {
+        let lu = u - 17.0 + i.to_f32() * 32.0
+        p.block(lu, v - 25.0, 2.0, 2.0, 2.0, 26.0, steel)
+        p.block(lu, v - 25.0, 2.5, 2.5, 0.0, 2.5, ink)
+    }
+    p.block(u - 11.0, v - 35.0, 18.0, 10.0, 7.0, 4.0, ink)
+    p.block(u - 17.0, v - 38.0, 34.0, 15.0, 27.0, 2.0, steel)
+    p.block(u - 15.0, v - 38.0, 30.0, 14.0, 29.0, 25.0, ink)
+    p.face_v(u - 13.0, v - 24.0, 22.0, 32.0, 19.0, hex(0x24407Au32))
+    // A box drifts around the idle screen and never meets the corner.
+    let hop = p.tick % 12u64
+    let across = (if hop < 6u64 { hop } else { 12u64 - hop }).to_f32()
+    let rise = p.tick % 8u64
+    let up = (if rise < 4u64 { rise } else { 8u64 - rise }).to_f32()
+    p.face_v(u - 12.0 + across * 2.4, v - 24.0, 5.5, 33.0 + up * 3.4, 3.4, hex(0xFFD166u32))
+    p.face_v(u + 11.0, v - 24.0, 2.0, 45.0, 2.0, hex(paper_RED))
+    p.face_v(u + 11.0, v - 24.0, 2.0, 41.0, 2.0, steel)
+    paper_shade(mut p, u - 32.0, v - 4.0, 68.0, 26.0)
+    let top = hex(0x8A5F3Cu32)
+    p.block(u - 24.0, v + 2.0, 6.0, 10.0, 0.0, 15.0, shade(top, 0.35))
+    p.block(u + 18.0, v + 2.0, 6.0, 10.0, 0.0, 15.0, shade(top, 0.35))
+    p.block(u - 34.0, v - 6.0, 68.0, 24.0, 15.0, 3.0, top)
+    paper_sheet(mut p, u - 28.0, v + 3.0, 18.2, 1.0)
+    paper_sheet(mut p, u - 6.0, v - 2.0, 18.2, -1.0)
+    paper_sheet(mut p, u + 14.0, v + 4.0, 18.2, 1.4)
+    // Speakerphone.
+    p.block(u + 3.0, v + 6.0, 7.0, 6.0, 18.0, 1.8, ink)
+    p.flat(u + 5.6, v + 8.0, 1.8, 1.8, 19.9, hex(0x6FD3A8u32))
+    p.block(u - 14.0, v + 9.0, 3.5, 3.5, 18.0, 4.5, hex(paper_WHITE))
+    p.block(u + 26.0, v - 2.0, 3.5, 3.5, 18.0, 4.5, hex(paper_RED))
+    for i in 0..3u64 {
+        let cu = u - 22.0 + i.to_f32() * 22.0
+        paint_chair_seat(mut p, cu, v + 29.0)
+        paint_chair_back(mut p, cu, v + 29.0)
+    }
+}
+
+fn paper_shade(mut p: Pen, u: f32, v: f32, w: f32, d: f32) {
+    p.flat(u, v, w, d, 0.0, ui.Color.from_rgb(0x000000u32, 0.22))
+}
+
+fn paper_copier(mut p: Pen, u: f32, v: f32) {
+    let shell = hex(0xD9D4C6u32)
+    let ink = hex(paper_INK)
+    paper_sheet(mut p, u - 34.0, v - 22.0, 0.1, 2.0)
+    paper_sheet(mut p, u + 26.0, v - 28.0, 0.1, -2.0)
+    paper_sheet(mut p, u - 12.0, v - 36.0, 0.1, 1.0)
+    paper_shade(mut p, u - 20.0, v - 16.0, 46.0, 34.0)
+    // Side tray, then the body.
+    p.block(u - 32.0, v - 8.0, 14.0, 14.0, 15.0, 1.5, shade(shell, 0.25))
+    p.block(u - 30.0, v - 6.0, 10.0, 10.0, 16.5, 3.5, hex(0xFAF8F0u32))
+    p.block(u - 19.0, v - 14.0, 38.0, 28.0, 0.0, 24.0, shell)
+    p.face_v(u - 17.0, v + 14.0, 25.0, 2.0, 5.5, shade(shell, 0.38))
+    p.face_v(u - 17.0, v + 14.0, 25.0, 9.0, 5.5, shade(shell, 0.38))
+    p.face_v(u - 8.0, v + 14.0, 7.0, 4.5, 1.2, ink)
+    p.face_v(u - 8.0, v + 14.0, 7.0, 11.5, 1.2, ink)
+    p.face_v(u + 10.0, v + 14.0, 7.0, 3.0, 11.0, ink)
+    // Jammed sheet, crumpled where it should come out.
+    p.face_v(u + 11.0, v + 14.2, 5.0, 6.0, 5.0, hex(0xFAF8F0u32))
+    p.quad(p.at(u + 11.0, v + 14.0, 7.0), p.at(u + 16.0, v + 14.0, 7.0), p.at(u + 17.5, v + 21.0, 3.0), p.at(u + 12.0, v + 20.0, 4.0), hex(0xE8E4D6u32))
+    p.block(u - 19.0, v - 14.0, 27.0, 28.0, 24.0, 4.0, shade(shell, 0.12))
+    let scan = 3.0 + (p.tick % 6u64).to_f32() * 3.6
+    p.face_v(u - 19.0 + scan, v + 14.1, 5.0, 23.0, 1.8, hex(0x8CF0C0u32))
+    p.flat(u + 9.0, v - 10.0, 9.0, 21.0, 24.2, ink)
+    p.flat(u + 10.5, v - 8.0, 6.0, 7.0, 24.4, hex(0x8FD0F5u32))
+    p.flat(u + 10.5, v + 1.5, 2.4, 2.4, 24.4, hex(paper_WHITE))
+    p.flat(u + 14.0, v + 1.5, 2.4, 2.4, 24.4, hex(paper_WHITE))
+    let lamp = if p.tick / 2u64 % 2u64 == 0u64 { hex(0xF2873Du32) } else { hex(0x8A4A22u32) }
+    p.flat(u + 11.0, v + 6.0, 4.5, 3.0, 24.4, lamp)
+    paper_sheet(mut p, u - 12.0, v - 6.0, 28.2, 1.0)
+    paper_sheet(mut p, u - 7.0, v - 2.0, 28.4, -1.6)
+    // Everywhere else.
+    p.block(u + 26.0, v - 4.0, 9.0, 11.0, 0.0, 5.0, hex(0xFAF8F0u32))
+    paper_sheet(mut p, u + 27.0, v - 2.0, 5.2, -1.4)
+    paper_sheet(mut p, u - 30.0, v + 14.0, 0.1, -1.5)
+    paper_sheet(mut p, u - 18.0, v + 22.0, 0.1, 2.5)
+    paper_sheet(mut p, u - 2.0, v + 25.0, 0.1, -2.0)
+    paper_sheet(mut p, u + 5.0, v + 20.0, 0.3, 1.5)
+    paper_sheet(mut p, u + 22.0, v + 22.0, 0.1, 2.0)
+    let (bx, by) = p.at(u + 18.0, v + 34.0, 2.5)
+    p.disc(bx, by, 3.2, 2.8, hex(0xE8E4D6u32))
+    p.rect(bx - 1.5, by - 1.4, 2.4, 1.0, hex(0xA9A59Au32))
+}
+
+fn paper_pallet(mut p: Pen, u: f32, v: f32) {
+    let wood = hex(0xA57C4Eu32)
+    paper_shade(mut p, u - 28.0, v - 28.0, 60.0, 60.0)
+    for i in 0..3u64 {
+        p.block(u - 30.0, v - 29.0 + i.to_f32() * 26.0, 58.0, 5.0, 0.0, 3.5, shade(wood, 0.3))
+    }
+    for i in 0..5u64 {
+        p.block(u - 30.0 + i.to_f32() * 12.0, v - 30.0, 9.0, 60.0, 3.5, 1.6, wood)
+    }
+    paper_carton(mut p, u - 27.0, v - 27.0, 5.0, 26.0, 16.0, 0.08)
+    paper_carton(mut p, u + 1.0, v - 27.0, 5.0, 26.0, 16.0, 0.0)
+    paper_carton(mut p, u - 27.0, v + 1.0, 5.0, 26.0, 16.0, 0.0)
+    paper_carton(mut p, u - 26.0, v - 26.0, 21.0, 26.0, 16.0, 0.0)
+    paper_carton(mut p, u + 3.0, v - 25.0, 21.0, 22.0, 13.0, 0.1)
+    paper_carton(mut p, u - 21.0, v - 23.0, 37.0, 18.0, 11.0, 0.06)
+    // The open one shows its reams.
+    let card = hex(0xC99A62u32)
+    p.block(u + 1.0, v + 1.0, 26.0, 26.0, 5.0, 12.0, card)
+    p.flat(u + 3.0, v + 3.0, 22.0, 22.0, 17.0, shade(card, 0.55))
+    p.block(u + 4.0, v + 5.0, 9.0, 17.0, 15.0, 4.0, hex(0xFAF8F0u32))
+    p.block(u + 15.0, v + 5.0, 9.0, 17.0, 15.0, 2.5, hex(0xDCE8F2u32))
+    p.quad(p.at(u + 1.0, v + 27.0, 17.0), p.at(u + 27.0, v + 27.0, 17.0), p.at(u + 28.0, v + 33.0, 13.0), p.at(u, v + 33.0, 13.0), tint(card, 0.2))
+    p.quad(p.at(u + 27.0, v + 1.0, 17.0), p.at(u + 27.0, v + 27.0, 17.0), p.at(u + 33.0, v + 28.0, 13.0), p.at(u + 33.0, v, 13.0), shade(card, 0.15))
+}
+
+fn paper_balloon(mut p: Pen, u: f32, v: f32, z: f32, lean: f32, ink: ui.Color) {
+    let (x, y) = p.at(u, v, 17.0)
+    let bx = x + lean
+    let by = y - z
+    limb(mut p, (x, y), (bx, by + 7.0), 0.8, hex(0xCFC8B8u32))
+    p.quad((bx, by + 6.0), (bx + 1.8, by + 9.0), (bx - 1.8, by + 9.0), (bx - 1.8, by + 9.0), shade(ink, 0.2))
+    p.disc(bx, by, 6.5, 7.6, ink)
+    p.rect(bx - 3.6, by - 4.4, 2.0, 3.0, tint(ink, 0.6))
+}
+
+fn paper_party(mut p: Pen, u: f32, v: f32) {
+    let pole = hex(0x9AA0A6u32)
+    // Banner: the right end is coming loose.
+    for i in 0..2u64 {
+        let pu = u - 38.0 + i.to_f32() * 74.0
+        p.block(pu - 3.0, v - 31.0, 8.0, 8.0, 0.0, 2.0, shade(pole, 0.3))
+        p.block(pu, v - 28.0, 2.0, 2.0, 2.0, 52.0, pole)
+    }
+    let sag: [f32; 9] = [52.0, 46.0, 41.5, 38.5, 37.0, 36.5, 36.5, 38.0, 42.0]
+    let inks: [u32; 4] = [0xE8495Fu32, 0xFFD166u32, 0x4F9AC9u32, 0xF2873Du32]
+    for i in 0..8u64 {
+        let a = u - 36.0 + i.to_f32() * 9.0
+        let l = sag[i]
+        let r = sag[i + 1u64]
+        p.quad(p.at(a, v - 26.0, l), p.at(a + 9.0, v - 26.0, r), p.at(a + 9.0, v - 26.0, r - 1.2), p.at(a, v - 26.0, l - 1.2), hex(paper_WHITE))
+        p.quad(p.at(a + 0.8, v - 26.0, l - 1.0), p.at(a + 8.2, v - 26.0, r - 1.0), p.at(a + 7.6, v - 26.0, r - 10.0), p.at(a + 1.4, v - 26.0, l - 10.0), hex(inks[i % 4u64]))
+    }
+    paper_shade(mut p, u - 24.0, v - 10.0, 54.0, 30.0)
+    let cloth = hex(0xF2E9DAu32)
+    p.block(u - 26.0, v - 13.0, 52.0, 28.0, 0.0, 17.0, cloth)
+    for i in 0..5u64 {
+        p.face_v(u - 26.0 + i.to_f32() * 10.6, v + 15.0, 5.0, 11.0, 6.0, hex(0xE58A9Bu32))
+    }
+    for i in 0..3u64 {
+        p.face_u(u + 26.0, v - 12.0 + i.to_f32() * 10.0, 5.0, 11.0, 6.0, hex(0xB8606Fu32))
+    }
+    let sway = (p.tick / 2u64 % 2u64).to_f32()
+    paper_balloon(mut p, u - 21.0, v - 7.0, 36.0 + sway, -5.0, hex(0xE8495Fu32))
+    paper_balloon(mut p, u - 21.0, v - 7.0, 42.0 - sway, 8.0, hex(0xFFC94Du32))
+    // This one has given up.
+    paper_balloon(mut p, u + 21.0, v - 8.0, 11.0, 5.0, hex(0x5C9BD1u32))
+    // A cake for one, with a slice already gone.
+    let (x, y) = p.at(u, v + 1.0, 17.0)
+    p.disc(x, y, 10.5, 5.2, hex(0xB9BFC6u32))
+    p.disc(x, y - 1.5, 7.6, 3.8, hex(0x8A5A34u32))
+    p.rect(x - 7.6, y - 6.0, 15.2, 4.5, hex(0x8A5A34u32))
+    p.disc(x, y - 6.5, 7.6, 3.8, hex(0xFFF3F0u32))
+    p.quad((x, y - 6.5), (x + 7.6, y - 6.0), (x + 4.0, y - 2.4), (x + 4.0, y - 2.4), hex(0x6B4326u32))
+    p.rect(x - 2.6, y - 12.5, 1.6, 5.5, hex(0x5C9BD1u32))
+    let flame = if p.tick % 2u64 == 0u64 { 2.6 } else { 3.2 }
+    p.rect(x - 2.7, y - 12.5 - flame, 1.8, flame, hex(0xFFB52Eu32))
+    // Plates and cups.
+    p.flat(u + 13.0, v + 5.0, 7.0, 7.0, 17.2, hex(0xFFFFFFu32))
+    p.block(u - 19.0, v + 7.0, 3.5, 3.5, 17.0, 5.0, hex(paper_RED))
+    p.block(u - 13.0, v + 9.0, 3.5, 3.5, 17.0, 5.0, hex(paper_RED))
+    paper_sheet(mut p, u - 4.0, v + 24.0, 0.1, 2.0)
+}
+
+fn paper_piece(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    match kind {
+        0 => paper_meeting(mut p, u, v)
+        1 => paper_copier(mut p, u, v)
+        2 => paper_pallet(mut p, u, v)
+        _ => paper_party(mut p, u, v)
+    }
+    true
+}
+
+fn paper_keepsake(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let white = hex(0xFAF8F0u32)
+    p.disc(x, y, 9.0, 4.5, ui.Color.from_rgb(0x000000u32, 0.25))
+    if kind == 0u64 {
+        // A stapler set in lemon gelatin.
+        let dark = hex(0x3A2A20u32)
+        p.disc(x, y - 1.0, 14.0, 7.0, white)
+        p.face_v(u - 8.0, v + 8.0, 16.0, 1.0, 14.0, hex(0xF5BE2Eu32))
+        p.face_u(u + 8.0, v - 8.0, 16.0, 1.0, 14.0, hex(0xD99A18u32))
+        p.flat(u - 8.0, v - 8.0, 16.0, 16.0, 15.0, hex(0xFFE27Au32))
+        // Seen through the jelly: base, hinge, staples, open arm.
+        p.rect(x - 9.0, y + 0.6, 18.0, 2.4, dark)
+        p.rect(x - 9.0, y - 4.0, 3.4, 5.0, dark)
+        p.quad((x - 6.0, y - 1.8), (x + 7.0, y - 4.0), (x + 7.0, y - 2.4), (x - 6.0, y - 0.2), hex(0xE4E8ECu32))
+        p.quad((x - 9.0, y - 5.4), (x + 8.5, y - 6.6), (x + 8.5, y - 3.8), (x - 9.0, y - 1.4), hex(paper_RED))
+        p.flat(u - 6.0, v - 6.0, 6.0, 2.0, 15.0, hex(0xFFFFFFu32))
+    } else if kind == 1u64 {
+        // Beet, half out of its pot.
+        let beet = hex(0x9C2458u32)
+        let leaf = hex(0x4FA35Bu32)
+        p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 8.0, hex(0xB9683Fu32))
+        p.disc(x, y - 12.0, 6.5, 5.6, beet)
+        p.rect(x - 3.8, y - 15.0, 2.4, 2.4, tint(beet, 0.35))
+        limb(mut p, (x, y - 16.0), (x - 6.0, y - 25.0), 1.6, tint(beet, 0.2))
+        limb(mut p, (x, y - 16.0), (x + 6.0, y - 24.0), 1.6, tint(beet, 0.2))
+        limb(mut p, (x, y - 16.0), (x, y - 27.0), 1.6, tint(beet, 0.2))
+        p.disc(x - 6.5, y - 25.0, 3.4, 4.4, leaf)
+        p.disc(x + 6.5, y - 24.0, 3.4, 4.4, shade(leaf, 0.2))
+        p.disc(x, y - 28.0, 3.6, 5.2, tint(leaf, 0.15))
+    } else if kind == 2u64 {
+        // Tiny trophy on a base far too big for it.
+        let gold = hex(0xF2C038u32)
+        p.block(u - 6.0, v - 6.0, 12.0, 12.0, 0.0, 9.0, hex(0x5B3A29u32))
+        p.face_v(u - 4.0, v + 6.0, 8.0, 3.0, 3.5, gold)
+        p.rect(x - 1.0, y - 14.0, 2.0, 5.0, shade(gold, 0.25))
+        p.rect(x - 5.0, y - 19.0, 10.0, 1.4, shade(gold, 0.2))
+        p.quad((x - 3.6, y - 20.5), (x + 3.6, y - 20.5), (x + 1.6, y - 13.0), (x - 1.6, y - 13.0), gold)
+        p.rect(x - 2.2, y - 19.5, 1.2, 4.0, tint(gold, 0.6))
+    } else if kind == 3u64 {
+        // Nodding figure.
+        let nod = (p.tick % 2u64).to_f32() * 1.6 - 0.8
+        let skin = hex(0xF0BE98u32)
+        p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 3.0, hex(paper_INK))
+        p.rect(x - 3.4, y - 7.0, 2.8, 5.0, hex(0x4A4F5Cu32))
+        p.rect(x + 0.6, y - 7.0, 2.8, 5.0, hex(0x4A4F5Cu32))
+        p.rect(x - 4.0, y - 13.5, 8.0, 7.0, hex(paper_MUSTARD))
+        p.rect(x - 0.7, y - 13.5, 1.4, 5.5, hex(0x6B3F24u32))
+        p.rect(x - 0.7, y - 16.0, 1.4, 3.0, hex(0x8E99ABu32))
+        p.disc(x + nod, y - 20.5, 7.0, 6.6, skin)
+        p.disc(x + nod, y - 24.6, 7.2, 3.6, hex(0x6B4A2Cu32))
+        p.rect(x + nod - 3.6, y - 21.0, 2.0, 2.4, hex(paper_INK))
+        p.rect(x + nod + 1.8, y - 21.0, 2.0, 2.4, hex(paper_INK))
+        p.rect(x + nod - 2.0, y - 17.0, 4.0, 1.1, hex(0x8C3B34u32))
+    } else if kind == 4u64 {
+        // Leaning tower of mugs.
+        let inks: [u32; 4] = [0x5C9BD1u32, 0xC8453Bu32, 0xF4F1EAu32, 0xD9A62Eu32]
+        let lean: [f32; 4] = [0.0, 1.4, 0.2, 2.4]
+        for i in 0..4u64 {
+            let k = i.to_f32()
+            let ink = hex(inks[i])
+            p.rect(x + 4.0 + lean[i], y - 6.0 - k * 7.0, 3.4, 1.4, shade(ink, 0.25))
+            p.rect(x + 6.2 + lean[i], y - 6.0 - k * 7.0, 1.4, 4.5, shade(ink, 0.25))
+            p.rect(x + 4.0 + lean[i], y - 2.6 - k * 7.0, 3.4, 1.4, shade(ink, 0.25))
+            p.rect(x - 5.0 + lean[i], y - 7.0 - k * 7.0, 10.0, 7.0, ink)
+            p.rect(x + 2.0 + lean[i], y - 7.0 - k * 7.0, 3.0, 7.0, shade(ink, 0.2))
+        }
+        p.disc(x + 2.4, y - 28.0, 5.0, 2.0, hex(0x5B3A29u32))
+    } else {
+        // Reams, the top one torn open.
+        p.block(u - 6.0, v - 8.0, 12.0, 16.0, 0.0, 5.0, hex(0x5C86B8u32))
+        p.face_v(u - 4.0, v + 8.0, 8.0, 1.5, 2.0, white)
+        p.block(u - 6.0, v - 8.0, 12.0, 16.0, 5.0, 5.0, white)
+        p.block(u - 6.0, v - 1.0, 12.0, 9.0, 5.0, 5.4, hex(0x5C86B8u32))
+        p.face_v(u - 4.0, v + 8.0, 8.0, 6.8, 2.0, white)
+        paper_sheet(mut p, u - 4.0, v - 8.0, 10.8, 1.5)
+    }
+    true
+}
+
+/// Vending machine with one snack stuck behind the glass.
+fn paper_totem(mut p: Pen, u: f32, v: f32) -> bool {
+    let shell = hex(0x9E3B36u32)
+    let ink = hex(paper_INK)
+    paper_shade(mut p, u - 11.0, v - 9.0, 26.0, 22.0)
+    p.block(u - 12.0, v - 10.0, 24.0, 18.0, 0.0, 54.0, shell)
+    let front = v + 8.0
+    p.face_v(u - 12.0, front, 24.0, 48.0, 6.0, hex(0xF2E3BAu32))
+    p.face_v(u - 9.0, front, 13.0, 50.0, 2.0, shell)
+    p.face_v(u - 10.5, front, 15.0, 13.0, 34.0, hex(0x1D2733u32))
+    let snacks: [u32; 6] = [0xFFD166u32, 0x6FBF8Bu32, 0xE8704Fu32, 0x7CB7FFu32, 0xF4F1EAu32, 0xE58AB0u32]
+    for row in 0..4u64 {
+        let z = 38.5 - row.to_f32() * 7.8
+        p.face_v(u - 10.5, front, 15.0, z - 1.2, 1.2, hex(0x8E99ABu32))
+        for i in 0..3u64 {
+            // Sold out.
+            if row == 2u64 && i == 1u64 { continue }
+            p.face_v(u - 9.4 + i.to_f32() * 4.8, front, 3.4, z, 5.2, hex(snacks[(row * 2u64 + i * 5u64) % 6u64]))
+        }
+    }
+    p.quad(p.at(u - 4.8, front, 24.0), p.at(u - 1.6, front, 22.0), p.at(u - 3.0, front, 17.4), p.at(u - 6.0, front, 19.4), hex(0xFFB52Eu32))
+    p.face_v(u - 9.5, front, 1.4, 16.0, 29.0, ui.Color.from_rgb(0xFFFFFFu32, 0.25))
+    p.face_v(u + 6.0, front, 4.5, 36.0, 4.0, hex(0x8CF0C0u32))
+    for i in 0..6u64 {
+        p.face_v(u + 6.0 + (i % 2u64).to_f32() * 2.5, front, 1.9, 32.0 - (i / 2u64).to_f32() * 3.2, 2.0, hex(paper_WHITE))
+    }
+    p.face_v(u + 7.4, front, 1.6, 18.0, 4.0, ink)
+    p.face_v(u - 9.0, front, 13.0, 4.0, 6.0, ink)
+    p.face_v(u - 8.0, front, 11.0, 7.0, 2.4, hex(0x6A6E78u32))
+    // Out of order, probably.
+    p.face_u(u + 12.0, v - 5.0, 8.0, 28.0, 10.0, hex(0xF2D25Cu32))
+    p.face_u(u + 12.0, v - 3.5, 5.0, 34.0, 1.2, ink)
+    p.face_u(u + 12.0, v - 3.5, 5.0, 31.0, 1.2, ink)
+    true
+}
+
+fn paper_kitchen(mut p: Pen) -> bool {
+    let u = COLS.to_f32() * CELL
+    let ink = hex(paper_INK)
+    let white = hex(paper_WHITE)
+    let front = hex(0xB9A27Cu32)
+    let seam = hex(0x7E6A49u32)
+    // Notes about whose lunch it was.
+    p.face_v(u + 8.0, 0.0, 26.0, 50.0, 24.0, hex(0x8A6433u32))
+    p.face_v(u + 9.5, 0.0, 23.0, 51.5, 21.0, hex(0xC79A66u32))
+    p.face_v(u + 11.0, 0.0, 8.0, 61.0, 9.0, white)
+    p.face_v(u + 12.0, 0.0, 6.0, 66.0, 1.2, hex(paper_RED))
+    p.face_v(u + 12.0, 0.0, 5.0, 63.5, 1.2, hex(paper_RED))
+    p.face_v(u + 21.5, 0.0, 8.0, 63.0, 7.0, hex(0xF2D25Cu32))
+    p.face_v(u + 15.0, 0.0, 7.0, 53.0, 6.0, hex(0xF2A0B0u32))
+    p.face_v(u + 24.0, 0.0, 6.5, 53.0, 8.0, hex(0xA9CDE8u32))
+    // Water cooler.
+    paper_shade(mut p, u + 11.0, 5.0, 22.0, 20.0)
+    p.block(u + 12.0, 4.0, 16.0, 16.0, 0.0, 27.0, white)
+    p.face_v(u + 14.0, 20.0, 12.0, 14.0, 9.0, hex(0x8E99ABu32))
+    p.face_v(u + 15.5, 20.0, 2.5, 20.0, 3.0, hex(0x4C7BE0u32))
+    p.face_v(u + 21.5, 20.0, 2.5, 20.0, 3.0, hex(paper_RED))
+    let water = hex(0x86C5EAu32)
+    let (x, y) = p.at(u + 20.0, 12.0, 27.0)
+    p.rect(x - 4.0, y - 3.0, 8.0, 4.0, shade(water, 0.25))
+    p.disc(x, y - 4.0, 9.0, 4.0, shade(water, 0.18))
+    p.rect(x - 9.0, y - 17.0, 18.0, 13.0, water)
+    p.rect(x + 4.0, y - 17.0, 5.0, 13.0, shade(water, 0.18))
+    p.disc(x, y - 17.0, 9.0, 4.0, tint(water, 0.4))
+    let rise = (p.tick % 4u64).to_f32() * 2.8
+    p.rect(x - 3.5, y - 5.0 - rise, 2.0, 2.0, tint(water, 0.7))
+    // Cupboards and counter.
+    p.block(u + 38.0, 0.0, 64.0, 9.0, 56.0, 19.0, front)
+    p.block(u + 38.0, 3.0, 64.0, 20.0, 0.0, 26.0, front)
+    for i in 1..3u64 {
+        let s = u + 38.0 + i.to_f32() * 21.3
+        p.face_v(s, 9.0, 1.0, 56.0, 19.0, seam)
+        p.face_v(s, 23.0, 1.0, 2.0, 22.0, seam)
+    }
+    for i in 0..3u64 {
+        let s = u + 53.0 + i.to_f32() * 21.3
+        p.face_v(s, 9.0, 3.0, 58.0, 1.6, ink)
+        p.face_v(s, 23.0, 3.0, 20.0, 1.6, ink)
+    }
+    p.block(u + 37.0, 2.0, 66.0, 22.0, 26.0, 3.0, hex(0xE3DCC9u32))
+    // Coffee maker: a frown, and the last cold drop.
+    p.block(u + 42.0, 6.0, 15.0, 11.0, 29.0, 3.0, ink)
+    p.block(u + 42.0, 6.0, 15.0, 4.0, 32.0, 10.0, ink)
+    p.face_v(u + 45.5, 13.0, 8.0, 32.0, 7.0, hex(0xBFD0D8u32))
+    p.face_v(u + 45.5, 13.0, 8.0, 32.0, 1.8, hex(0x5B3A29u32))
+    p.block(u + 42.0, 6.0, 15.0, 11.0, 41.0, 9.0, hex(0x474A56u32))
+    p.face_v(u + 45.0, 17.0, 2.0, 46.0, 2.0, hex(0xFFD166u32))
+    p.face_v(u + 52.0, 17.0, 2.0, 46.0, 2.0, hex(0xFFD166u32))
+    p.face_v(u + 47.0, 17.0, 5.0, 43.8, 1.1, hex(0xFFD166u32))
+    p.face_v(u + 45.8, 17.0, 1.3, 42.6, 1.4, hex(0xFFD166u32))
+    p.face_v(u + 52.0, 17.0, 1.3, 42.6, 1.4, hex(0xFFD166u32))
+    let fall = (p.tick % 4u64).to_f32() * 1.6
+    p.face_v(u + 49.0, 14.0, 1.3, 38.6 - fall, 1.8, hex(0x5B3A29u32))
+    // Microwave, still turning someone's fish.
+    p.block(u + 66.0, 5.0, 27.0, 13.0, 29.0, 16.0, hex(0xD5D8DCu32))
+    p.face_v(u + 68.0, 18.0, 17.0, 31.0, 12.0, ink)
+    p.face_v(u + 69.5, 18.0, 14.0, 32.5, 9.0, hex(0xE8B04Au32))
+    let turn = if p.tick / 2u64 % 2u64 == 0u64 { 0.0 } else { 2.0 }
+    p.face_v(u + 72.0 + turn, 18.0, 6.0, 34.0, 3.0, hex(0x7C8FA3u32))
+    p.face_v(u + 78.0 + turn, 18.0, 1.8, 33.4, 4.2, hex(0x7C8FA3u32))
+    p.face_v(u + 87.0, 18.0, 4.5, 39.5, 3.0, hex(0x6FD3A8u32))
+    p.face_v(u + 87.0, 18.0, 4.5, 36.0, 1.6, hex(0x8E99ABu32))
+    p.face_v(u + 87.0, 18.0, 4.5, 33.0, 1.6, hex(0x8E99ABu32))
+    p.block(u + 96.0, 13.0, 4.0, 4.0, 29.0, 5.0, hex(paper_RED))
+    true
+}
+
+fn paper_door(mut _p: Pen) -> bool {
+    false
+}
+
+fn paper_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}
+
+fn paper_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}

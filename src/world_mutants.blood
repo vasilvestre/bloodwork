@@ -1,0 +1,752 @@
+namespace app
+
+// A school for gifted staff, built around a machine that finds minds.
+
+const MUTANTS_GOLD: u32 = 0xF5C542
+const MUTANTS_STEEL: u32 = 0x9FB2CC
+const MUTANTS_NIGHT: u32 = 0x14203F
+const MUTANTS_GLOW: u32 = 0x6FE8FF
+const MUTANTS_PINK: u32 = 0xFF8FC2
+/// Land on the wall map, 4 units a cell.
+const MUTANTS_MAP: [str; 11] = [
+    "......##........", "...###.#..####..", "..#####..######.", "..####..#######.", "...###...######.", "....#...####.#..",
+    ".....##.####....", ".....###.###..#.", ".....##..##..##.", "......#..#......", "......#........."
+]
+
+fn mutants_skin(dark: bool) -> Skin {
+    Skin {
+        floor: if dark { hex(0x232B40u32) } else { hex(0xA9B6CAu32) }
+        cell: if dark { hex(0x323C57u32) } else { hex(0xCCD6E4u32) }
+        wall: if dark { hex(0x2F62B5u32) } else { hex(0x6BA0E0u32) }
+        nook: hex(0x8C4A55u32)
+        rug: hex(0x27407Fu32)
+        rug_edge: hex(MUTANTS_GOLD)
+        desk: hex(0xC08A55u32)
+        sofa: hex(0xD9A93Au32)
+        sign: hex(0xE0AC2Eu32)
+        board: hex(MUTANTS_NIGHT)
+        letters: hex(0xFFF3C9u32)
+    }
+}
+
+fn mutants_words() -> Words {
+    Words { name: "Mutant School", boss: "The Telepath", fired: "is expelled", hired: "is enrolled again", former: "Expelled students" }
+}
+
+fn mutants_tri(mut p: Pen, a: (f32, f32), b: (f32, f32), c: (f32, f32), ink: ui.Color) {
+    p.quad(a, b, c, c, ink)
+}
+
+/// Screen-space ellipse outline.
+fn mutants_ring(mut p: Pen, x: f32, y: f32, rx: f32, ry: f32, w: f32, ink: ui.Color) {
+    for i in 0..12u64 {
+        let a = DISC[i]
+        let b = DISC[(i + 1u64) % 12u64]
+        p.quad((x + a.0 * rx, y + a.1 * ry), (x + b.0 * rx, y + b.1 * ry), (x + b.0 * (rx - w), y + b.1 * (ry - w)), (x + a.0 * (rx - w), y + a.1 * (ry - w)), ink)
+    }
+}
+
+/// Point at `s` along a plane and `z` up. `left` planes hold `u`, the others hold `v`.
+fn mutants_on(p: Pen, left: bool, plane: f32, s: f32, z: f32) -> (f32, f32) {
+    if left { p.at(plane, s, z) } else { p.at(s, plane, z) }
+}
+
+/// Ellipse lying on an upright plane, in level slices.
+fn mutants_round(mut p: Pen, left: bool, plane: f32, s: f32, z: f32, rs: f32, rz: f32, ink: ui.Color) {
+    let n: u64 = if rs > 20.0 { 12 } else { 6 }
+    for i in 0..n {
+        let a = std.f32.PI * i.to_f32() / n.to_f32()
+        let b = std.f32.PI * (i + 1u64).to_f32() / n.to_f32()
+        let (wa, za) = (std.f32.sin(a) * rs, z + std.f32.cos(a) * rz)
+        let (wb, zb) = (std.f32.sin(b) * rs, z + std.f32.cos(b) * rz)
+        p.quad(mutants_on(p, left, plane, s - wa, za), mutants_on(p, left, plane, s + wa, za), mutants_on(p, left, plane, s + wb, zb), mutants_on(p, left, plane, s - wb, zb), ink)
+    }
+}
+
+/// Upright patch on either wall.
+fn mutants_patch(mut p: Pen, left: bool, s: f32, w: f32, z: f32, h: f32, ink: ui.Color) {
+    if left { p.face_u(0.0, s, w, z, h, ink) } else { p.face_v(s, 0.0, w, z, h, ink) }
+}
+
+/// Curved steel plates, lit from above.
+fn mutants_plates(mut p: Pen, left: bool, length: f32) {
+    let dim = ui.Color.from_rgb(0x0B1230u32, 0.14)
+    let lit = ui.Color.from_rgb(0x8FD0FFu32, 0.1)
+    mutants_patch(mut p, left, 0.0, length, 4.0, 26.0, dim)
+    mutants_patch(mut p, left, 0.0, length, 4.0, 13.0, dim)
+    mutants_patch(mut p, left, 0.0, length, 50.0, 30.0, lit)
+    mutants_patch(mut p, left, 0.0, length, 64.0, 16.0, lit)
+    for i in 1..(length / 29.0).to_u64() {
+        let s = i.to_f32() * 29.0
+        mutants_patch(mut p, left, s, 1.4, 4.0, 76.0, ui.Color.from_rgb(0x0B1230u32, 0.4))
+        mutants_patch(mut p, left, s + 1.4, 1.0, 4.0, 76.0, ui.Color.from_rgb(0xA8D8FFu32, 0.35))
+    }
+    mutants_patch(mut p, left, 0.0, length, 80.0, 2.0, hex(MUTANTS_GLOW))
+}
+
+/// Tall arched window of the old mansion, over the park.
+fn mutants_window(mut p: Pen, left: bool, s: f32) {
+    let stone = hex(0xEFE4CCu32)
+    let sky = if p.dark { hex(0x1B2A5Au32) } else { hex(0xA6DCFFu32) }
+    let hill = if p.dark { hex(0x1F4A4Au32) } else { hex(0x63B87Au32) }
+    mutants_round(mut p, left, 0.0, s, 63.0, 13.0, 14.0, stone)
+    mutants_patch(mut p, left, s - 13.0, 26.0, 31.0, 32.0, stone)
+    mutants_round(mut p, left, 0.0, s, 63.0, 10.0, 11.0, sky)
+    mutants_patch(mut p, left, s - 10.0, 20.0, 34.0, 29.0, sky)
+    if p.dark {
+        mutants_round(mut p, left, 0.0, s + 4.0, 64.0, 3.0, 3.0, hex(0xFFF3C9u32))
+    } else {
+        mutants_patch(mut p, left, s - 7.0, 9.0, 60.0, 2.5, hex(0xFFFFFFu32))
+    }
+    mutants_patch(mut p, left, s - 10.0, 20.0, 34.0, 8.0, hill)
+    mutants_round(mut p, left, 0.0, s - 5.0, 45.0, 4.5, 6.0, shade(hill, 0.2))
+    mutants_patch(mut p, left, s - 0.8, 1.6, 34.0, 39.0, stone)
+    mutants_patch(mut p, left, s - 10.0, 20.0, 53.0, 1.6, stone)
+    if left { p.block(0.0, s - 14.0, 4.0, 28.0, 29.0, 2.5, stone) } else { p.block(s - 14.0, 0.0, 28.0, 4.0, 29.0, 2.5, stone) }
+}
+
+/// Three-cornered school flag.
+fn mutants_pennant(mut p: Pen, left: bool, s: f32, z: f32, ink: ui.Color) {
+    mutants_tri(mut p, mutants_on(p, left, 0.0, s - 6.0, z), mutants_on(p, left, 0.0, s + 6.0, z), mutants_on(p, left, 0.0, s, z - 17.0), ink)
+    mutants_patch(mut p, left, s - 6.0, 12.0, z - 2.5, 2.5, hex(0xFFF3C9u32))
+    mutants_round(mut p, left, 0.0, s, z - 6.5, 1.8, 1.8, hex(0xFFF3C9u32))
+}
+
+/// The wall screen where every found mind is a dot.
+fn mutants_world_map(mut p: Pen, s: f32) {
+    let z: f32 = 44.0
+    mutants_round(mut p, false, 0.0, s, z, 38.0, 37.0, hex(0x26324Fu32))
+    mutants_round(mut p, false, 0.0, s, z, 36.0, 35.0, hex(MUTANTS_STEEL))
+    mutants_round(mut p, false, 0.0, s, z, 33.0, 32.0, hex(0x0E2A55u32))
+    let line = ui.Color.from_rgb(MUTANTS_GLOW, 0.22)
+    for i in 0..3u64 {
+        let up = i.to_f32() * 15.0 - 15.0
+        let half: f32 = if i == 1u64 { 32.5 } else { 28.5 }
+        p.face_v(s - half, 0.0, half * 2.0, z + up, 0.9, line)
+        p.face_v(s + up, 0.0, 0.9, z - half + 1.0, half * 2.0 - 2.0, line)
+    }
+    let land = hex(0x3FB6C9u32)
+    for row in 0..11u64 {
+        let text = MUTANTS_MAP[row]
+        let from = 0u64
+        for col in 0..17u64 {
+            let on = if col < 16u64 { std.text.byte(text, col) == 35u8 } else { false }
+            if on { continue }
+            if col > from {
+                p.face_v(s - 32.0 + from.to_f32() * 4.0, 0.0, (col - from).to_f32() * 4.0, z + 19.0 - row.to_f32() * 4.5, 4.7, land)
+            }
+            from = col + 1u64
+        }
+    }
+    let minds: [(f32, f32); 10] = [(-19.0, 13.0), (-14.0, 5.0), (-9.0, -8.0), (-5.0, -20.0), (4.0, 9.0), (7.0, -6.0), (12.0, 15.0), (18.0, 7.0), (25.0, 11.0), (25.0, -14.0)]
+    for i in 0..10u64 {
+        let (ds, dz) = minds[i]
+        let beat = (p.tick / 2u64 + i * 3u64) % 5u64
+        let ink = if i % 3u64 == 0u64 { hex(MUTANTS_PINK) } else { hex(0xFFE27Au32) }
+        if beat == 0u64 { mutants_round(mut p, false, 0.0, s + ds, z + dz, 4.6, 4.6, ui.Color.from_rgb(0xFFE27Au32, 0.35)) }
+        if beat != 3u64 { p.face_v(s + ds - 1.3, 0.0, 2.6, z + dz - 1.3, 2.6, ink) }
+    }
+}
+
+fn mutants_walls(mut p: Pen) {
+    let gold = hex(MUTANTS_GOLD)
+    let cream = hex(0xFFF3C9u32)
+    let mid = CELL * 0.5
+    mutants_plates(mut p, true, p.r.v)
+    mutants_plates(mut p, false, COLS.to_f32() * CELL)
+    let flags: [u32; 3] = [0xC9484Fu32, 0xF5C542u32, 0x3E6FD0u32]
+    for i in 0..(p.r.v / CELL).to_u64() {
+        let v = i.to_f32() * CELL + mid
+        if i % 2u64 == 0u64 {
+            mutants_window(mut p, true, v - 18.0)
+            mutants_window(mut p, true, v + 18.0)
+        } else {
+            for k in 0..3u64 { mutants_pennant(mut p, true, v - 32.0 + k.to_f32() * 15.0, 74.0, hex(flags[k])) }
+            // Biology chart: a double helix.
+            p.face_u(0.0, v + 14.0, 30.0, 33.0, 43.0, hex(0x5B3A29u32))
+            p.face_u(0.0, v + 16.0, 26.0, 35.0, 39.0, cream)
+            for k in 0..8u64 {
+                let wave: [f32; 8] = [7.0, 5.0, 0.0, -5.0, -7.0, -5.0, 0.0, 5.0]
+                let z = 38.0 + k.to_f32() * 4.3
+                let a = v + 29.0 + wave[k]
+                let b = v + 29.0 - wave[k]
+                p.face_u(0.0, if a < b { a } else { b }, (a - b).abs(), z + 0.7, 1.0, hex(0x9FB2CCu32))
+                p.face_u(0.0, a - 1.5, 3.0, z - 0.3, 3.4, hex(0xC9484Fu32))
+                p.face_u(0.0, b - 1.5, 3.0, z - 0.3, 3.4, hex(0x3E6FD0u32))
+            }
+            // Honours plaque under the flags.
+            p.face_u(0.0, v - 34.0, 34.0, 37.0, 14.0, hex(0x5B3A29u32))
+            for k in 0..6u64 { p.face_u(0.0, v - 31.0 + (k % 3u64).to_f32() * 10.0, 8.0, 45.0 - (k / 3u64).to_f32() * 5.5, 3.2, gold) }
+        }
+    }
+    // Class photo, everyone in uniform, under the school flags.
+    p.face_v(16.0, 0.0, 62.0, 32.0, 32.0, hex(0x5B3A29u32))
+    p.face_v(18.0, 0.0, 58.0, 34.0, 28.0, gold)
+    p.face_v(19.5, 0.0, 55.0, 35.5, 25.0, hex(0xBFD9EEu32))
+    p.face_v(19.5, 0.0, 55.0, 35.5, 6.0, hex(0x6FB37Eu32))
+    let faces: [u32; 6] = [0xF6C9A8u32, 0x8FD6F2u32, 0x8D5A3Bu32, 0xE08A3Cu32, 0xC9D2DEu32, 0xEBB48Cu32]
+    let locks: [u32; 5] = [0x3B2A20u32, 0xF4F1EAu32, 0xC8553Du32, 0x1F2230u32, 0xD9A441u32]
+    for i in 0..7u64 {
+        let front = i >= 4u64
+        let u = if front { 28.5 + (i - 4u64).to_f32() * 14.0 } else { 21.5 + i.to_f32() * 14.0 }
+        let z: f32 = if front { 35.5 } else { 43.5 }
+        p.face_v(u - 1.5, 0.0, 11.0, z, 7.0, if i % 2u64 == 0u64 { hex(0x178F80u32) } else { hex(0x7E5FE0u32) })
+        p.face_v(u + 3.0, 0.0, 2.0, z, 7.0, gold)
+        p.face_v(u + 0.5, 0.0, 7.0, z + 6.0, 6.5, hex(faces[(i * 5u64 + 1u64) % 6u64]))
+        p.face_v(u, 0.0, 8.0, z + 11.0, 3.0, hex(locks[(i * 3u64) % 5u64]))
+        p.face_v(u + 2.0, 0.0, 1.2, z + 8.0, 1.8, hex(0x20222Du32))
+        p.face_v(u + 5.0, 0.0, 1.2, z + 8.0, 1.8, hex(0x20222Du32))
+    }
+    for k in 0..4u64 { mutants_pennant(mut p, false, 90.0 + k.to_f32() * 13.0 - 13.0 * (k / 2u64).to_f32() * 2.0, if k < 2u64 { 76.0 } else { 55.0 }, hex(flags[(k * 2u64) % 3u64])) }
+    mutants_world_map(mut p, CELL + mid)
+    for k in 0..3u64 { mutants_window(mut p, false, CELL * 2.0 + 24.0 + k.to_f32() * 34.0) }
+}
+
+/// The telepath: a hooded figure in a floating chair, wired into a glowing helmet.
+fn mutants_boss(mut p: Pen, u: f32, v: f32, face: (f32, f32), swing: f32) {
+    let (x, y0) = p.at(u, v, 0.0)
+    let m: f32 = if face.0 - face.1 > 0.0 { 1.0 } else { -1.0 }
+    let back = face.0 + face.1 < 0.0
+    let y = y0 - (p.tick / 2u64 % 2u64).to_f32()
+    let robe = hex(0x8E2F5Cu32)
+    let shell = hex(0xE3E9F2u32)
+    let steel = hex(MUTANTS_STEEL)
+    let glow = hex(MUTANTS_GLOW)
+    let gold = hex(MUTANTS_GOLD)
+    let skin = hex(0xD9A07Au32)
+    p.disc(x, y0, 11.0, 5.5, ui.Color.from_rgb(0x000000u32, 0.3))
+    p.disc(x, y0 - 1.0, 7.5 + swing.abs() * 0.5, 3.4, ui.Color.from_rgb(MUTANTS_GLOW, 0.45))
+    // Thought waves leave the helmet one after the other.
+    for i in 0..2u64 {
+        let beat = (p.tick + i * 3u64) % 6u64
+        let r = 10.5 + beat.to_f32() * 1.7
+        mutants_ring(mut p, x, y - 35.0, r, r * 0.86, 1.1, ui.Color.from_rgb(MUTANTS_PINK, 0.75 - beat.to_f32() * 0.11))
+    }
+    p.disc(x, y - 5.0, 6.0, 3.0, glow)
+    p.disc(x, y - 7.5, 9.0, 4.5, shade(steel, 0.45))
+    if !back {
+        p.disc(x - m * 2.0, y - 20.0, 9.5, 11.0, shade(shell, 0.4))
+        p.disc(x - m * 1.5, y - 20.0, 7.5, 9.0, hex(0x2A3357u32))
+    }
+    p.disc(x, y - 11.5, 12.0, 6.0, shade(shell, 0.22))
+    p.disc(x, y - 13.5, 12.0, 5.0, shell)
+    p.disc(x, y - 13.5, 9.5, 3.6, hex(0x2A3357u32))
+    // Robe and sleeves.
+    p.quad((x - 5.0, y - 27.0), (x + 5.0, y - 27.0), (x + 7.5, y - 13.0), (x - 7.5, y - 13.0), robe)
+    if m > 0.0 {
+        p.quad((x + 2.0, y - 27.0), (x + 5.0, y - 27.0), (x + 7.5, y - 13.0), (x + 3.0, y - 13.0), shade(robe, 0.22))
+    } else {
+        p.quad((x - 5.0, y - 27.0), (x - 2.0, y - 27.0), (x - 3.0, y - 13.0), (x - 7.5, y - 13.0), shade(robe, 0.22))
+    }
+    if !back {
+        side(mut p, x, m, 0.2, y - 26.0, 1.6, 12.0, gold)
+        p.disc(x + m * 1.0, y - 24.0, 2.0, 2.0, glow)
+    }
+    for i in 0..2u64 {
+        let d: f32 = if i == 0u64 { 1.0 } else { -1.0 }
+        limb(mut p, (x + d * 5.5, y - 25.0), (x + d * 9.0, y - 17.5), 3.6, shade(robe, 0.1))
+        p.rect(x + d * 9.8 - 3.0, y - 17.0, 6.0, 2.4, shell)
+        if !back { p.rect(x + d * 9.8 - 1.4, y - 19.0, 3.0, 2.4, skin) }
+    }
+    // Hood and face.
+    p.disc(x, y - 31.0, 7.2, 7.4, shade(robe, 0.12))
+    if back {
+        p.disc(x, y - 19.0, 8.6, 10.0, shade(shell, 0.12))
+        p.disc(x, y - 19.0, 6.4, 7.6, shade(shell, 0.3))
+        p.rect(x - 3.5, y - 21.0, 7.0, 1.6, glow)
+        p.rect(x - 3.5, y - 17.5, 7.0, 1.6, gold)
+    } else {
+        p.disc(x + m * 0.8, y - 30.6, 5.2, 5.6, skin)
+        side(mut p, x, m, -1.2, y - 31.4, 2.0, 2.2, hex(0xFFFFFFu32))
+        side(mut p, x, m, 3.0, y - 31.4, 2.0, 2.2, hex(0xFFFFFFu32))
+        side(mut p, x, m, -0.4, y - 31.2, 1.2, 1.8, hex(0x9B3FD0u32))
+        side(mut p, x, m, 3.8, y - 31.2, 1.2, 1.8, hex(0x9B3FD0u32))
+        side(mut p, x, m, 0.2, y - 27.6, 3.4, 0.9, shade(skin, 0.5))
+    }
+    // Cables from the helmet down to the chair.
+    for i in 0..2u64 {
+        let d: f32 = if i == 0u64 { 1.0 } else { -1.0 }
+        let ink = if i == 0u64 { gold } else { hex(MUTANTS_PINK) }
+        limb(mut p, (x + d * 8.0, y - 35.0), (x + d * 11.5, y - 30.0), 1.5, ink)
+        limb(mut p, (x + d * 11.5, y - 30.0), (x + d * 11.0, y - 16.0), 1.5, ink)
+    }
+    // Helmet.
+    p.disc(x, y - 36.0, 9.0, 5.6, shade(steel, 0.3))
+    p.disc(x, y - 37.0, 8.6, 5.6, steel)
+    p.disc(x - 2.4, y - 38.8, 4.2, 2.4, shell)
+    p.rect(x - 9.2, y - 36.0, 18.4, 2.8, shade(steel, 0.6))
+    p.rect(x - 8.4, y - 35.3, 16.8, 1.5, glow)
+    for i in 0..2u64 {
+        let d: f32 = if i == 0u64 { 1.0 } else { -1.0 }
+        p.disc(x + d * 8.6, y - 34.6, 2.4, 3.2, shell)
+        p.disc(x + d * 8.6, y - 34.6, 1.3, 1.8, hex(MUTANTS_PINK))
+    }
+    p.rect(x - 0.8, y - 45.5, 1.6, 4.0, steel)
+    p.disc(x, y - 46.0, 2.0, 2.0, glow)
+}
+
+fn mutants_eyes(mut p: Pen, x: f32, y: f32, m: f32, ink: ui.Color) {
+    side(mut p, x, m, -1.2, y, 1.8, 2.2, ink)
+    side(mut p, x, m, 3.0, y, 1.8, 2.2, ink)
+}
+
+/// Repaints a bun or long hair, so it matches a costume that covers the head.
+fn mutants_mane(mut p: Pen, x: f32, y: f32, style: Hair, m: f32, back: bool, ink: ui.Color) {
+    if style == .Bun { p.disc(x - m * 3.0, y - 8.5, 3.8, 3.6, shade(ink, 0.15)) }
+    if style != .Long { return }
+    if back {
+        side(mut p, x, m, -6.8, y - 1.0, 10.5, 11.0, shade(ink, 0.15))
+    } else {
+        p.rect(x - 6.7, y - 1.0, 2.0, 9.2, shade(ink, 0.15))
+        p.rect(x + 4.7, y - 1.0, 2.0, 9.2, shade(ink, 0.15))
+    }
+}
+
+fn mutants_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let ink = hex(0x20222Du32)
+    match look.seed % 6u64 {
+        0 => {
+            // One-piece visor.
+            let ray = hex(0xB6FF5Cu32)
+            if back {
+                p.rect(x - 6.2, y - 1.6, 12.4, 2.8, ink)
+                side(mut p, x, m, 3.6, y - 2.0, 3.4, 3.6, ray)
+            } else {
+                p.rect(x - 6.4, y - 1.8, 12.8, 5.0, ink)
+                side(mut p, x, m, -3.4, y - 0.8, 10.2, 3.0, ray)
+                side(mut p, x, m, 0.0, y - 0.8, 3.0, 1.2, hex(0xF4FFE0u32))
+            }
+        }
+        1 => {
+            // Wild mane and two small horns.
+            let mane = hex(0xD6336Cu32)
+            mutants_mane(mut p, x, y, look.style, m, back, mane)
+            let horn = hex(0xFFF0CFu32)
+            p.disc(x - m * 0.6, y - 4.4, 7.4, 4.6, mane)
+            if back { p.disc(x - m * 0.8, y - 0.5, 7.0, 6.6, mane) }
+            let tips: [(f32, f32); 6] = [(-10.5, -1.0), (-9.8, -7.0), (-3.4, -12.0), (3.4, -12.0), (9.8, -7.0), (10.5, -1.0)]
+            for (dx, dy) in tips {
+                let k = if dy < -10.0 { 2.4 } else { 0.0 }
+                mutants_tri(mut p, (x + dx, y + dy), (x + dx * 0.45 - k, y - 6.5), (x + dx * 0.45 + k, y - 1.5 - k * 2.0), shade(mane, 0.12))
+            }
+            for i in 0..2u64 {
+                let d: f32 = if i == 0u64 { 1.0 } else { -1.0 }
+                mutants_tri(mut p, (x + d * 3.6, y - 7.2), (x + d * 7.0, y - 5.4), (x + d * 7.6, y - 12.5), horn)
+            }
+        }
+        2 => {
+            // Frozen from the neck up.
+            let ice = hex(0x9FE4FFu32)
+            mutants_mane(mut p, x, y, look.style, m, back, ice)
+            for i in 0..5u64 {
+                let dx = i.to_f32() * 2.8 - 5.6
+                let tall: [f32; 5] = [8.5, 11.5, 13.5, 11.0, 8.0]
+                mutants_tri(mut p, (x + dx - 2.2, y - 3.0), (x + dx + 2.2, y - 3.0), (x + dx * 1.25, y - tall[i]), if i % 2u64 == 0u64 { tint(ice, 0.55) } else { shade(ice, 0.12) })
+            }
+            p.disc(x, y - 1.2, 7.0, 7.6, ice)
+            p.disc(x - m * 2.0, y - 2.0, 3.4, 3.4, tint(ice, 0.6))
+            side(mut p, x, m, 3.4, y + 1.0, 2.0, 4.0, shade(ice, 0.2))
+            if !back { mutants_eyes(mut p, x, y, m, hex(0x1D4E89u32)) }
+        }
+        3 => {
+            // Pointed ears; the tail is on the body.
+            let fur = hex(0xE98A3Au32)
+            mutants_mane(mut p, x, y, look.style, m, back, fur)
+            for i in 0..2u64 {
+                let d: f32 = if i == 0u64 { 1.0 } else { -1.0 }
+                mutants_tri(mut p, (x + d * 1.8, y - 6.0), (x + d * 6.6, y - 1.5), (x + d * 8.0, y - 12.5), fur)
+                if !back { mutants_tri(mut p, (x + d * 3.6, y - 6.0), (x + d * 6.0, y - 3.8), (x + d * 7.0, y - 10.0), hex(0xFFD9C2u32)) }
+            }
+            if back {
+                p.disc(x, y - 1.0, 6.2, 6.4, fur)
+                p.rect(x - 2.6, y - 5.5, 5.2, 1.4, shade(fur, 0.4))
+                p.rect(x - 2.0, y - 2.8, 4.0, 1.4, shade(fur, 0.4))
+            } else {
+                side(mut p, x, m, -6.0, y + 2.6, 3.4, 1.0, shade(fur, 0.35))
+                side(mut p, x, m, 4.0, y + 2.6, 3.4, 1.0, shade(fur, 0.35))
+                side(mut p, x, m, 1.0, y + 2.2, 1.8, 1.2, ink)
+            }
+        }
+        4 => {
+            // Hair standing on end, with a spark that jumps from side to side.
+            let white = hex(0xF7FAFFu32)
+            mutants_mane(mut p, x, y, look.style, m, back, white)
+            p.disc(x - m * 0.4, y - 4.2, 6.6, 4.0, white)
+            if back { p.disc(x - m * 0.8, y - 1.0, 6.2, 6.4, white) }
+            let tufts: [(f32, f32); 5] = [(-9.0, -9.0), (7.8, -10.0), (-5.2, -13.5), (4.2, -14.5), (-0.6, -17.0)]
+            for i in 0..5u64 {
+                let (dx, dy) = tufts[i]
+                mutants_tri(mut p, (x + dx * 0.5 - 2.8, y - 4.5), (x + dx * 0.5 + 2.8, y - 4.5), (x + dx, y + dy), if i < 4u64 && dx > 0.0 { hex(0xC4D3F0u32) } else { white })
+            }
+            let d: f32 = if p.tick / 2u64 % 2u64 == 0u64 { 1.0 } else { -1.0 }
+            let bolt = hex(0xFFE27Au32)
+            limb(mut p, (x + d * 9.0, y - 13.0), (x + d * 7.8, y - 9.5), 1.4, bolt)
+            limb(mut p, (x + d * 7.8, y - 9.5), (x + d * 10.6, y - 9.0), 1.4, bolt)
+            limb(mut p, (x + d * 10.4, y - 9.0), (x + d * 8.8, y - 5.0), 1.4, bolt)
+        }
+        _ => {
+            // Skin of steel, with a riveted crest.
+            let metal = hex(0xA9B8D0u32)
+            mutants_mane(mut p, x, y, look.style, m, back, metal)
+            p.disc(x, y - 1.4, 6.9, 7.7, metal)
+            p.disc(x - m * 2.2, y - 2.6, 3.0, 3.0, hex(0xF2F6FCu32))
+            side(mut p, x, m, 3.4, y - 3.0, 2.4, 6.5, shade(metal, 0.28))
+            p.rect(x - 1.5, y - 10.5, 3.0, if back { 14.0 } else { 6.5 }, shade(metal, 0.45))
+            p.rect(x - 0.7, y - 9.5, 1.4, 1.4, hex(0xF2F6FCu32))
+            p.rect(x - 0.7, y - 6.8, 1.4, 1.4, hex(0xF2F6FCu32))
+            if !back {
+                mutants_eyes(mut p, x, y, m, ink)
+                side(mut p, x, m, 0.0, y + 3.6, 3.6, 0.9, shade(metal, 0.6))
+            }
+        }
+    }
+}
+
+/// School uniform: gold yoke and belt over the agent's own colour.
+fn mutants_body(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let gold = hex(MUTANTS_GOLD)
+    if look.seed % 6u64 == 3u64 {
+        let fur = hex(0xE98A3Au32)
+        limb(mut p, (x - m * 3.0, y + 14.0), (x - m * 11.0, y + 13.0), 2.6, shade(fur, 0.15))
+        limb(mut p, (x - m * 10.5, y + 14.0), (x - m * 13.0, y + 5.0), 2.6, fur)
+        limb(mut p, (x - m * 13.0, y + 5.5), (x - m * 11.5, y + 1.0), 3.2, hex(0xFFF0CFu32))
+    }
+    if back {
+        p.quad((x - 5.0, y + 2.0), (x + 5.0, y + 2.0), (x + 0.8, y + 7.0), (x - 0.8, y + 7.0), gold)
+        p.rect(x - 0.8, y + 6.0, 1.6, 6.0, gold)
+    } else {
+        limb(mut p, (x - 4.2, y + 0.5), (x, y + 6.0), 1.7, gold)
+        limb(mut p, (x + 4.2, y + 0.5), (x, y + 6.0), 1.7, gold)
+    }
+    p.rect(x - 5.0, y + 11.6, 10.0, 2.2, gold)
+    if !back { p.rect(x - 1.4, y + 11.2, 2.8, 3.0, hex(0xFFF3C9u32)) }
+}
+
+/// Practice target on a pole.
+fn mutants_target(mut p: Pen, u: f32, v: f32, z: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    p.disc(x, y, 6.0, 3.0, hex(0x30384Fu32))
+    p.rect(x - 1.0, y - z, 2.0, z, hex(0x6E7D99u32))
+    p.disc(x, y - z, 9.5, 9.5, hex(0xF4F1EAu32))
+    p.disc(x, y - z, 7.4, 7.4, hex(0xD9434Eu32))
+    p.disc(x, y - z, 4.6, 4.6, hex(0xF4F1EAu32))
+    p.disc(x, y - z, 2.2, 2.2, hex(0xD9434Eu32))
+}
+
+/// Training floor: targets behind a laser gate.
+fn mutants_training(mut p: Pen, u: f32, v: f32) {
+    let steel = hex(0x8494B0u32)
+    p.flat(u - 38.0, v - 38.0, 76.0, 76.0, 0.2, hex(MUTANTS_GOLD))
+    p.flat(u - 35.0, v - 35.0, 70.0, 70.0, 0.2, hex(0x1B2744u32))
+    for i in 1..5u64 {
+        let d = i.to_f32() * 14.0 - 35.0
+        p.flat(u - 35.0, v + d, 70.0, 0.8, 0.2, hex(0x3D5890u32))
+        p.flat(u + d, v - 35.0, 0.8, 70.0, 0.2, hex(0x3D5890u32))
+    }
+    mutants_target(mut p, u - 24.0, v - 22.0, 25.0)
+    mutants_target(mut p, u + 2.0, v - 26.0, 34.0)
+    mutants_target(mut p, u + 28.0, v - 22.0, 25.0)
+    p.block(u - 34.0, v + 8.0, 8.0, 8.0, 0.0, 34.0, steel)
+    // Two of the four beams are up at a time.
+    for i in 0..4u64 {
+        let z = 6.0 + i.to_f32() * 7.5
+        if (p.tick / 3u64 + i) % 2u64 == 0u64 {
+            p.face_v(u - 26.0, v + 12.0, 52.0, z - 1.2, 3.6, ui.Color.from_rgb(0xFF4D6Du32, 0.3))
+            p.face_v(u - 26.0, v + 12.0, 52.0, z, 1.2, hex(0xFF9FB0u32))
+        }
+    }
+    p.block(u + 26.0, v + 8.0, 8.0, 8.0, 0.0, 34.0, steel)
+    for i in 0..2u64 {
+        let du = if i == 0u64 { u - 32.0 } else { u + 28.0 }
+        p.face_v(du, v + 16.0, 4.0, 5.0, 24.0, hex(0xD9434Eu32))
+        p.block(du - 1.0, v + 9.0, 6.0, 6.0, 34.0, 3.0, hex(MUTANTS_GOLD))
+    }
+}
+
+/// A row of pupils' desks in front of a low blackboard.
+fn mutants_classroom(mut p: Pen, u: f32, v: f32) {
+    let wood = hex(0xB97F4Au32)
+    let chalk = hex(0xF2F6EFu32)
+    paint_shadow(mut p, u - 32.0, v - 34.0, 66.0, 10.0)
+    p.block(u - 28.0, v - 33.0, 3.0, 4.0, 0.0, 12.0, shade(wood, 0.3))
+    p.block(u + 25.0, v - 33.0, 3.0, 4.0, 0.0, 12.0, shade(wood, 0.3))
+    p.block(u - 32.0, v - 33.0, 64.0, 3.0, 10.0, 31.0, wood)
+    p.face_v(u - 30.0, v - 30.0, 60.0, 12.0, 27.0, hex(0x24604Au32))
+    // Chalk: an atom, a sum, a rising curve.
+    mutants_round(mut p, false, v - 30.0, u - 19.0, 26.0, 8.0, 3.4, chalk)
+    mutants_round(mut p, false, v - 30.0, u - 19.0, 26.0, 6.6, 2.2, hex(0x24604Au32))
+    mutants_round(mut p, false, v - 30.0, u - 19.0, 26.0, 3.0, 8.0, chalk)
+    mutants_round(mut p, false, v - 30.0, u - 19.0, 26.0, 1.8, 6.6, hex(0x24604Au32))
+    mutants_round(mut p, false, v - 30.0, u - 19.0, 26.0, 1.8, 1.8, hex(0xFFE27Au32))
+    for i in 0..3u64 { p.face_v(u - 6.0, v - 30.0, 14.0 - i.to_f32() * 3.5, 33.0 - i.to_f32() * 5.0, 1.6, chalk) }
+    for i in 0..4u64 { p.face_v(u + 12.0 + i.to_f32() * 4.0, v - 30.0, 2.6, 16.0, 4.0 + (i * i).to_f32() * 1.7, hex(MUTANTS_PINK)) }
+    p.block(u - 32.0, v - 30.0, 64.0, 3.0, 9.0, 1.5, wood)
+    for i in 0..4u64 {
+        let du = u - 30.0 + (i % 2u64).to_f32() * 34.0
+        let dv = v - 12.0 + (i / 2u64).to_f32() * 27.0
+        paint_shadow(mut p, du, dv, 26.0, 20.0)
+        p.block(du + 1.0, dv + 1.0, 3.0, 9.0, 0.0, 12.0, hex(0x5C6A85u32))
+        p.block(du + 20.0, dv + 1.0, 3.0, 9.0, 0.0, 12.0, hex(0x5C6A85u32))
+        p.block(du, dv, 24.0, 12.0, 12.0, 2.5, wood)
+        p.flat(du + 4.0, dv + 3.0, 8.0, 6.0, 14.7, chalk)
+        p.flat(du + 14.0, dv + 3.0, 6.0, 7.0, 14.7, hex([0xC9484Fu32, 0x3E6FD0u32, 0xF5C542u32, 0x2BB3A3u32][i]))
+        p.block(du + 7.0, dv + 14.0, 10.0, 7.0, 0.0, 8.0, hex(0x3E6FD0u32))
+    }
+}
+
+/// The mind machine: a living brain under glass at the end of a walkway.
+fn mutants_machine(mut p: Pen, u: f32, v: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    let steel = hex(MUTANTS_STEEL)
+    let glow = hex(MUTANTS_GLOW)
+    p.disc(x, y + 1.0, 42.0, 21.0, ui.Color.from_rgb(0x000000u32, 0.25))
+    p.disc(x, y - 1.0, 38.0, 19.0, shade(steel, 0.5))
+    p.disc(x, y - 5.0, 38.0, 19.0, shade(steel, 0.2))
+    p.disc(x, y - 5.0, 33.0, 16.5, hex(0x22335Cu32))
+    mutants_ring(mut p, x, y - 5.0, 30.0, 15.0, 1.6, glow)
+    // Walkway toward the camera.
+    p.block(u - 7.0, v + 12.0, 14.0, 28.0, 0.0, 6.0, steel)
+    for i in 0..5u64 { p.flat(u - 5.0, v + 14.0 + i.to_f32() * 5.2, 10.0, 2.4, 6.0, hex(0x3A4A70u32)) }
+    p.disc(x, y - 7.0, 21.0, 10.5, shade(steel, 0.55))
+    p.rect(x - 21.0, y - 15.0, 42.0, 8.0, shade(steel, 0.55))
+    p.rect(x - 21.0, y - 15.0, 14.0, 8.0, shade(steel, 0.35))
+    p.disc(x, y - 15.0, 21.0, 10.5, steel)
+    p.disc(x, y - 15.0, 18.0, 9.0, hex(0x1A2850u32))
+    for i in 0..5u64 {
+        let on = (p.tick / 2u64 + i) % 5u64 < 2u64
+        p.rect(x - 15.0 + i.to_f32() * 6.6, y - 3.4 + (if i == 0u64 || i == 4u64 { -2.2 } else { 0.0 }), 3.4, 2.4, if on { hex(0xFFE27Au32) } else { hex(0x4B5C85u32) })
+    }
+    // Glass dome.
+    let glass = ui.Color.from_rgb(MUTANTS_GLOW, 0.2)
+    p.disc(x, y - 35.0, 21.0, 22.0, glass)
+    p.disc(x, y - 35.0, 16.0 + (p.tick / 2u64 % 2u64).to_f32() * 1.6, 15.0 + (p.tick / 2u64 % 2u64).to_f32() * 1.4, ui.Color.from_rgb(MUTANTS_PINK, 0.25))
+    p.rect(x - 1.8, y - 28.0, 3.6, 13.0, hex(0xC9608Fu32))
+    let pink = hex(0xF58DB8u32)
+    p.disc(x, y - 33.0, 13.0, 7.5, shade(pink, 0.25))
+    p.disc(x - 5.5, y - 37.0, 8.2, 7.6, pink)
+    p.disc(x + 5.5, y - 37.0, 8.2, 7.6, shade(pink, 0.1))
+    p.rect(x - 0.6, y - 43.0, 1.2, 12.0, shade(pink, 0.5))
+    let folds: [(f32, f32, f32); 6] = [(-10.5, -39.0, 6.0), (-7.0, -35.0, 5.0), (-9.0, -31.5, 6.0), (3.5, -40.0, 5.5), (5.5, -36.0, 6.0), (3.0, -32.0, 6.0)]
+    for (dx, dy, w) in folds { p.rect(x + dx, y + dy, w, 1.2, shade(pink, 0.42)) }
+    mutants_ring(mut p, x, y - 35.0, 21.0, 22.0, 1.4, ui.Color.from_rgb(0xD8F6FFu32, 0.8))
+    p.quad((x - 15.0, y - 44.0), (x - 10.5, y - 50.0), (x - 8.5, y - 48.5), (x - 13.0, y - 42.0), ui.Color.from_rgb(0xFFFFFFu32, 0.75))
+    p.disc(x, y - 57.0, 6.0, 2.6, steel)
+    p.rect(x - 1.0, y - 66.0, 2.0, 9.0, steel)
+    p.disc(x, y - 66.0, 2.6, 2.6, hex(0xFFE27Au32))
+}
+
+/// Medical bay: a bed sliding through a scanner ring.
+fn mutants_scanner(mut p: Pen, u: f32, v: f32) {
+    let white = hex(0xE9EFF7u32)
+    let glow = hex(MUTANTS_GLOW)
+    paint_shadow(mut p, u - 36.0, v - 14.0, 76.0, 34.0)
+    // Vitals screen at the far side.
+    p.block(u + 16.0, v - 32.0, 3.0, 3.0, 0.0, 26.0, hex(0x6E7D99u32))
+    p.block(u + 4.0, v - 32.0, 28.0, 3.0, 24.0, 21.0, hex(0x30384Fu32))
+    p.face_v(u + 6.0, v - 29.0, 24.0, 26.0, 17.0, hex(0x0E2A3Du32))
+    let pulse: [f32; 8] = [33.0, 33.0, 37.0, 29.0, 41.0, 31.0, 33.0, 33.0]
+    for i in 0..7u64 {
+        let k = (i + p.tick) % 7u64
+        limb(mut p, p.at(u + 7.5 + i.to_f32() * 3.0, v - 29.0, pulse[k]), p.at(u + 10.5 + i.to_f32() * 3.0, v - 29.0, pulse[k + 1u64]), 1.4, hex(0x6FF2A0u32))
+    }
+    let gate = u - 6.0
+    // The far half of the ring goes behind the bed, the near half in front.
+    for half in 0..2u64 {
+        if half == 1u64 {
+            p.block(u - 32.0, v - 7.0, 64.0, 14.0, 0.0, 9.0, hex(0x5C7299u32))
+            p.block(u - 36.0, v - 10.0, 72.0, 20.0, 9.0, 4.0, white)
+            p.flat(u - 34.0, v - 8.0, 68.0, 16.0, 13.0, hex(0x5FC6D6u32))
+            p.block(u - 34.0, v - 7.0, 12.0, 14.0, 13.0, 3.0, hex(0xFFFFFFu32))
+            let sweep = u - 18.0 + (p.tick % 8u64).to_f32() * 6.0
+            p.flat(sweep, v - 8.0, 4.0, 16.0, 13.2, hex(0xE8FFF9u32))
+        }
+        for i in 0..12u64 {
+            let a = DISC[i]
+            let b = DISC[(i + 1u64) % 12u64]
+            if (a.0 + b.0 > 0.0) != (half == 1u64) { continue }
+            let c = v
+            let z: f32 = 22.0
+            let d: f32 = 10.0
+            // Rim, then the face toward the camera.
+            if a.1 + b.1 > 0.0 || a.0 + b.0 > 0.0 {
+                p.quad(p.at(gate, c + a.0 * 24.0, z + a.1 * 24.0), p.at(gate, c + b.0 * 24.0, z + b.1 * 24.0), p.at(gate + d, c + b.0 * 24.0, z + b.1 * 24.0), p.at(gate + d, c + a.0 * 24.0, z + a.1 * 24.0), if a.1 + b.1 > 1.0 { white } else { shade(white, 0.2) })
+            }
+            p.quad(p.at(gate + d, c + a.0 * 24.0, z + a.1 * 24.0), p.at(gate + d, c + b.0 * 24.0, z + b.1 * 24.0), p.at(gate + d, c + b.0 * 17.0, z + b.1 * 17.0), p.at(gate + d, c + a.0 * 17.0, z + a.1 * 17.0), shade(white, 0.32))
+            p.quad(p.at(gate + d, c + a.0 * 19.0, z + a.1 * 19.0), p.at(gate + d, c + b.0 * 19.0, z + b.1 * 19.0), p.at(gate + d, c + b.0 * 17.0, z + b.1 * 17.0), p.at(gate + d, c + a.0 * 17.0, z + a.1 * 17.0), glow)
+        }
+    }
+}
+
+fn mutants_piece(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    match kind {
+        0 => mutants_training(mut p, u, v)
+        1 => mutants_classroom(mut p, u, v)
+        2 => mutants_machine(mut p, u, v)
+        _ => mutants_scanner(mut p, u, v)
+    }
+    true
+}
+
+fn mutants_keepsake(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let gold = hex(MUTANTS_GOLD)
+    let dark = hex(0x2A3357u32)
+    p.disc(x, y, 8.0, 4.0, ui.Color.from_rgb(0x000000u32, 0.25))
+    match kind {
+        0 => {
+            // Spare visor on a stand.
+            p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 4.0, dark)
+            p.rect(x - 1.2, y - 15.0, 2.4, 11.0, hex(MUTANTS_STEEL))
+            p.quad((x - 10.0, y - 21.0), (x + 10.0, y - 21.0), (x + 8.5, y - 14.0), (x - 8.5, y - 14.0), dark)
+            p.quad((x - 8.0, y - 19.4), (x + 8.0, y - 19.4), (x + 7.0, y - 15.8), (x - 7.0, y - 15.8), hex(0xB6FF5Cu32))
+            p.rect(x - 5.0, y - 18.8, 5.0, 1.3, hex(0xF4FFE0u32))
+        }
+        1 => {
+            // Metal ball that nobody is holding.
+            let lift = (p.tick / 2u64 % 2u64).to_f32() * 2.0
+            p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 4.0, dark)
+            mutants_ring(mut p, x, y - 8.0, 7.0, 3.0, 1.2, ui.Color.from_rgb(MUTANTS_GLOW, 0.7))
+            p.disc(x, y - 19.0 - lift, 7.0, 7.0, hex(0x71819Fu32))
+            p.disc(x - 1.0, y - 20.0 - lift, 5.6, 5.6, hex(0xAFBFD8u32))
+            p.disc(x - 2.6, y - 21.8 - lift, 2.0, 2.0, hex(0xFFFFFFu32))
+        }
+        2 => {
+            // Rack of test tubes.
+            let wood = hex(0xA9713Fu32)
+            let fills: [u32; 3] = [0x6FF2A0u32, 0xFF8FC2u32, 0x6FE8FFu32]
+            p.block(u - 9.0, v - 3.0, 18.0, 6.0, 0.0, 3.0, wood)
+            for i in 0..3u64 {
+                let (tx, ty) = p.at(u - 6.0 + i.to_f32() * 6.0, v, 3.0)
+                p.rect(tx - 2.0, ty - 17.0, 4.0, 17.0, hex(0xDCEBF5u32))
+                p.rect(tx - 2.0, ty - 7.0 - i.to_f32() * 2.5, 4.0, 7.0 + i.to_f32() * 2.5, hex(fills[i]))
+                p.rect(tx - 2.6, ty - 18.0, 5.2, 1.6, hex(0xFFFFFFu32))
+            }
+            p.face_v(u - 9.0, v + 3.0, 18.0, 8.0, 2.4, wood)
+        }
+        3 => {
+            // School cup with a star.
+            p.block(u - 5.0, v - 5.0, 10.0, 10.0, 0.0, 6.0, hex(0x5B3A29u32))
+            p.rect(x - 1.5, y - 14.0, 3.0, 8.0, shade(gold, 0.25))
+            mutants_ring(mut p, x, y - 21.0, 9.0, 5.0, 1.8, shade(gold, 0.25))
+            p.quad((x - 6.5, y - 27.0), (x + 6.5, y - 27.0), (x + 3.0, y - 13.0), (x - 3.0, y - 13.0), gold)
+            p.disc(x, y - 27.0, 6.5, 2.2, shade(gold, 0.35))
+            p.disc(x, y - 21.0, 2.4, 2.4, hex(0xC9484Fu32))
+        }
+        4 => {
+            // Plant caught by the frost.
+            let ice = hex(0xA9E6FFu32)
+            p.block(u - 4.5, v - 4.5, 9.0, 9.0, 0.0, 7.0, hex(0xD9703Fu32))
+            p.rect(x - 0.9, y - 20.0, 1.8, 13.0, hex(0x5FA8A0u32))
+            mutants_tri(mut p, (x, y - 10.0), (x - 9.0, y - 18.0), (x - 2.0, y - 17.0), hex(0x7CCFC6u32))
+            mutants_tri(mut p, (x, y - 12.0), (x + 9.0, y - 21.0), (x + 2.0, y - 19.0), hex(0x7CCFC6u32))
+            mutants_tri(mut p, (x - 3.5, y - 18.0), (x + 3.5, y - 18.0), (x, y - 29.0), ice)
+            p.quad((x - 8.0, y - 29.0), (x + 7.0, y - 29.0), (x + 10.0, y - 8.0), (x - 10.0, y - 8.0), ui.Color.from_rgb(0xA9E6FFu32, 0.4))
+            p.rect(x - 6.0, y - 26.0, 1.8, 10.0, ui.Color.from_rgb(0xFFFFFFu32, 0.8))
+            mutants_tri(mut p, (x - 9.0, y - 8.0), (x - 5.0, y - 8.0), (x - 7.0, y - 2.0), ice)
+            mutants_tri(mut p, (x + 3.0, y - 8.0), (x + 8.0, y - 8.0), (x + 6.0, y - 1.0), ice)
+        }
+        _ => {
+            // Pile of comics.
+            let covers: [u32; 5] = [0x3E6FD0u32, 0xC9484Fu32, 0x2BB3A3u32, 0x8B6FE8u32, 0xF5C542u32]
+            for i in 0..5u64 {
+                let off = (i * 3u64 % 4u64).to_f32() * 0.9
+                p.block(u - 8.0 + off, v - 6.0 - off * 0.5, 14.0, 11.0, i.to_f32() * 2.6, 2.2, hex(covers[i]))
+            }
+            p.flat(u - 3.0, v - 3.0, 9.0, 3.0, 12.8, hex(0xFFF3C9u32))
+            p.flat(u - 2.0, v + 1.0, 6.0, 3.0, 12.8, hex(0xC9484Fu32))
+        }
+    }
+    true
+}
+
+/// Robot sentry, switched off for the holidays.
+fn mutants_totem(mut p: Pen, u: f32, v: f32) -> bool {
+    let plum = hex(0x7D55B8u32)
+    let grey = hex(0x9AA3B5u32)
+    let lamp = if p.tick / 3u64 % 3u64 == 0u64 { hex(0xFFF3C9u32) } else { hex(0xFFB84Du32) }
+    paint_shadow(mut p, u - 11.0, v - 9.0, 26.0, 22.0)
+    p.block(u - 11.0, v - 9.0, 22.0, 18.0, 0.0, 4.0, hex(0x3A4260u32))
+    p.block(u - 8.0, v - 4.0, 6.0, 9.0, 4.0, 5.0, plum)
+    p.block(u + 2.0, v - 4.0, 6.0, 9.0, 4.0, 5.0, plum)
+    p.block(u - 7.0, v - 3.0, 4.5, 6.0, 9.0, 14.0, grey)
+    p.block(u + 2.5, v - 3.0, 4.5, 6.0, 9.0, 14.0, grey)
+    p.block(u - 13.0, v - 3.0, 4.5, 6.0, 20.0, 18.0, grey)
+    p.block(u - 8.0, v - 5.0, 16.0, 10.0, 22.0, 6.0, grey)
+    p.block(u - 9.0, v - 6.0, 18.0, 12.0, 28.0, 17.0, plum)
+    p.face_v(u - 6.0, v + 6.0, 12.0, 32.0, 9.0, hex(0x4A3278u32))
+    p.face_v(u - 3.0, v + 6.0, 6.0, 34.0, 5.0, lamp)
+    p.block(u + 8.5, v - 3.0, 4.5, 6.0, 20.0, 18.0, grey)
+    p.block(u - 15.0, v - 5.0, 7.0, 10.0, 38.0, 7.0, plum)
+    p.block(u + 8.0, v - 5.0, 7.0, 10.0, 38.0, 7.0, plum)
+    p.block(u - 13.5, v - 3.5, 5.5, 7.0, 15.0, 6.0, plum)
+    p.block(u + 8.0, v - 3.5, 5.5, 7.0, 15.0, 6.0, plum)
+    p.block(u - 3.0, v - 3.0, 6.0, 6.0, 45.0, 2.0, hex(0x3A4260u32))
+    p.block(u - 6.0, v - 5.0, 12.0, 10.0, 47.0, 12.0, grey)
+    p.face_v(u - 5.0, v + 5.0, 10.0, 52.0, 4.0, hex(0x262B40u32))
+    p.face_v(u - 4.0, v + 5.0, 8.0, 53.0, 2.0, lamp)
+    p.face_v(u - 2.5, v + 5.0, 5.0, 48.5, 1.4, hex(0x4A3278u32))
+    p.face_u(u + 6.0, v - 2.0, 4.0, 50.0, 6.0, hex(0x4A3278u32))
+    p.block(u - 1.5, v - 5.0, 3.0, 10.0, 59.0, 4.0, plum)
+    true
+}
+
+/// School canteen: tray trolley, serving counter, menu.
+fn mutants_kitchen(mut p: Pen) -> bool {
+    let u = COLS.to_f32() * CELL
+    let steel = hex(0xC3CEDDu32)
+    let cream = hex(0xFFF3C9u32)
+    let trays: [u32; 5] = [0xE0564Fu32, 0xF5C542u32, 0x2BB3A3u32, 0x3E6FD0u32, 0xF08A5Du32]
+    // Trolley, its back and shelves first.
+    p.block(u + 8.0, 3.0, 24.0, 20.0, 0.0, 4.0, hex(0x4A5674u32))
+    p.block(u + 8.0, 3.0, 24.0, 2.0, 4.0, 52.0, shade(steel, 0.3))
+    for i in 0..6u64 {
+        let z = 8.0 + i.to_f32() * 8.0
+        p.block(u + 10.0, 5.0, 20.0, 17.0, z, 1.8, hex(trays[i % 5u64]))
+        if i % 2u64 == 1u64 {
+            p.block(u + 13.0, 12.0, 5.0, 5.0, z + 1.8, 3.0, cream)
+            p.block(u + 22.0, 13.0, 4.0, 4.0, z + 1.8, 4.0, hex(0x9FE4FFu32))
+        }
+    }
+    p.block(u + 8.0, 21.0, 2.0, 2.0, 4.0, 52.0, steel)
+    p.block(u + 30.0, 21.0, 2.0, 2.0, 4.0, 52.0, steel)
+    p.block(u + 8.0, 3.0, 24.0, 20.0, 56.0, 3.0, steel)
+    // Menu.
+    p.face_v(u + 40.0, 0.0, 60.0, 50.0, 28.0, hex(0xB97F4Au32))
+    p.face_v(u + 42.0, 0.0, 56.0, 52.0, 24.0, hex(0x24423Cu32))
+    for i in 0..3u64 {
+        let z = 69.0 - i.to_f32() * 6.5
+        p.face_v(u + 46.0, 0.0, 5.0, z - 1.0, 4.4, hex(trays[i]))
+        p.face_v(u + 54.0, 0.0, 26.0 - i.to_f32() * 5.0, z, 2.0, cream)
+        p.face_v(u + 86.0, 0.0, 8.0, z, 2.0, hex(MUTANTS_GOLD))
+    }
+    // Counter with hot dishes, then the rail for the trays.
+    p.block(u + 38.0, 3.0, 64.0, 17.0, 0.0, 26.0, hex(0x3F5F96u32))
+    for i in 0..4u64 { p.face_v(u + 41.0 + i.to_f32() * 15.5, 20.0, 12.0, 5.0, 16.0, hex(0x5479B8u32)) }
+    p.block(u + 37.0, 2.0, 66.0, 18.0, 26.0, 3.0, steel)
+    let food: [u32; 4] = [0xE8A33Du32, 0x6FBF5Au32, 0xD9534Fu32, 0xF3E3B0u32]
+    for i in 0..4u64 {
+        let du = u + 40.0 + i.to_f32() * 15.5
+        p.flat(du, 5.0, 13.0, 11.0, 29.2, hex(0x5C6A85u32))
+        p.flat(du + 1.5, 6.5, 10.0, 8.0, 29.4, hex(food[i]))
+        p.flat(du + 3.0, 8.0, 4.0, 3.0, 29.6, tint(hex(food[i]), 0.45))
+        p.flat(du + 7.5, 10.5, 3.0, 2.5, 29.6, shade(hex(food[i]), 0.2))
+    }
+    p.block(u + 37.0, 20.0, 66.0, 6.0, 20.0, 1.8, steel)
+    p.block(u + 44.0, 20.5, 14.0, 6.0, 21.8, 1.6, hex(trays[0]))
+    p.block(u + 47.0, 21.5, 4.0, 4.0, 23.4, 3.0, cream)
+    p.block(u + 76.0, 20.5, 14.0, 6.0, 21.8, 1.6, hex(trays[2]))
+    p.block(u + 84.0, 21.5, 3.5, 3.5, 23.4, 5.0, hex(0xFFFFFFu32))
+    true
+}
+
+fn mutants_door(mut _p: Pen) -> bool {
+    false
+}
+
+fn mutants_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}
+
+fn mutants_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}

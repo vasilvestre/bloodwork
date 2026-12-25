@@ -1,0 +1,301 @@
+namespace app
+
+/// `s` once the worker has published `roster` and `crew`.
+fn publish(mut s: State, roster: Vec<Project>, crew: Vec<Session>) {
+    let board = std.sync.Shared.new_mutex(Board { sessions: crew.clone(), roster: roster.clone(), now: s.now })
+    board_read(mut s, board)
+    std.sync.Shared.release_mutex(move board)
+}
+
+fn many_offices(count: u64) -> State {
+    let roster: Vec<Project> = []
+    for i in 0..count { roster.push(worker_at("/w/f$i", "p", 0)) }
+    let s = State { projects: [], roster, now: NOW }
+    arrange(mut s, [])
+    s
+}
+
+test "audit2 two names for one folder keep you at the desk you picked" {
+    let twice: Vec<Project> = [worker_at("/w/a", "one", 0), Project { name: "same", ..worker_at("/w/a", "one", 0) }]
+    let s = State { projects: [], roster: twice.clone(), now: NOW }
+    arrange(mut s, [agent_at(0u64, "x", false)])
+    assert s.selected == 0u64
+    act(mut s, .Char { ch: 'h' })
+    publish(mut s, twice, [agent_at(0u64, "x", false)])
+    assert s.selected == 0u64 && s.draft_for == focus_key(s)
+}
+
+test "audit2 renumbering never doubles an agent" {
+    let old: Vec<Project> = [worker_at("/w/a", "one", 0)]
+    let twice: Vec<Project> = [worker_at("/w/a", "one", 0), Project { name: "same", ..worker_at("/w/a", "one", 0) }]
+    let moved = renumber([agent_at(0u64, "x", false)], old, twice)
+    assert moved.len() == 1u64 && moved[0].project == 0u64
+}
+
+test "audit2 a fired repository that holds others can be hired back" {
+    let roster: Vec<Project> = [Project { office: "/w/multi", ..worker_at("/w", "multi", 0) }, worker_at("/w/multi", "p1", 0), Project { name: "reception", path: "/w/g", office: "/w/g", seen: NOW - 60 }]
+    let s = State { projects: [], roster, now: NOW }
+    arrange(mut s, [])
+    assert names(s.projects) == "multi p1"
+    assert fire(mut s)
+    let list = former_staff(s)
+    assert list.len() == 1u64 && list[0] == 0u64
+    // A reception shows once fired, since only the archive brings it back.
+    enter_office(mut s, 1u64, 0u64)
+    assert names(s.projects) == "reception" && fire(mut s)
+    assert former_staff(s).len() == 2u64
+}
+
+test "audit2 a request that arrived behind another page must stay in view before y works" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        for page in [Page.Archive, Page.Campus] {
+            let s = state_with([agent_session("ses_a", false)])
+            send_msg(mut s, .Turn { page })
+            refresh(mut s, [asking("ses_a", "per_1", "read: /etc/passwd")])
+            for _ in 0..PERM_TICKS + 1u64 { act(mut s, .Tick) }
+            send_msg(mut s, .AllowOnce)
+            assert s.perm_done == ""
+            send_msg(mut s, .Turn { page })
+            assert s.page == .Office
+            send_msg(mut s, .AllowOnce)
+            assert s.perm_done == ""
+            for _ in 0..PERM_TICKS { act(mut s, .Tick) }
+            send_msg(mut s, .AllowOnce)
+            assert s.perm_done != ""
+        }
+    }
+}
+
+test "audit2 two open windows keep each other's decisions" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        let a = company([])
+        let b = company([])
+        step(mut a, .Fire, [])
+        b.selected = 1u64
+        step(mut b, .Fire, [])
+        let saved = parse_staff(read_file("/home/tester/.config/work-os/staff"))
+        assert saved.len() == 2u64
+        // The first window hires back what it fired: its older line must not win.
+        step(mut a, .Turn { page: .Archive }, [])
+        a.cursor = 0u64
+        let who = a.roster[former_staff(a)[0]].path.clone()
+        step(mut a, .HirePicked, [])
+        for d in parse_staff(read_file("/home/tester/.config/work-os/staff")) {
+            assert d.hired == (d.path == who)
+        }
+    }
+}
+
+test "audit2 the last line about a project wins and replaces the others" {
+    let s = company([])
+    s.decisions = parse_staff("hired 5 /w/a/one\nfired ${NOW} /w/a/one\n")
+    arrange(mut s, [])
+    assert names(s.projects) == "two"
+    decide(mut s, "/w/a/one", true, NOW)
+    assert s.decisions.len() == 1u64 && s.decisions[0].hired
+}
+
+test "audit2 folders Claude cannot tell apart are both active" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/.claude/projects/-w-my-app")?
+        std.sys.write_text("/h/.claude/projects/-w-my-app/x.jsonl", "")?
+        std.sys.Fs.set_times("/h/.claude/projects/-w-my-app/x.jsonl", .Omit, .At { value: std.time.Timestamp { ns: NOW * 1_000_000_000 } })?
+        let list: Vec<Project> = [Project { name: "a", path: "/w/my.app" }, Project { name: "b", path: "/w/my-app" }, Project { name: "c", path: "/w/my" }]
+        mark_claude(mut list, "/h")
+        assert list[0].seen == NOW && list[1].seen == NOW && list[2].seen == 0
+    }
+}
+
+test "audit2 a trailing slash in the config changes nothing" {
+    provide { std.sys.MemFs } {
+        seed_config("/h", "a = /w/a/\nroot = /\nspaced = /w/b c/ \n")?
+        let (list, _) = projects_of("/h")
+        assert list[0].path == "/w/a" && list[0].office == "/w"
+        assert list[1].path == "/"
+        assert list[2].path == "/w/b c"
+    }
+}
+
+test "audit2 the archive cursor follows a list that shrinks" {
+    let s = company([])
+    act(mut s, .Turn { page: .Archive })
+    act(mut s, .Move { cols: 0, rows: 1 })
+    assert s.cursor == 1u64
+    // Its agent comes back to work.
+    publish(mut s, s.roster.clone(), [agent_at(2u64, "x", false)])
+    assert former_staff(s).len() == 1u64 && s.cursor == 0u64
+}
+
+test "audit2 keys for offices that are not on screen do nothing" {
+    let s = company([])
+    act(mut s, .Turn { page: .Campus })
+    act(mut s, .Select { index: 8u64 })
+    assert s.page == .Campus
+    act(mut s, .Select { index: 1u64 })
+    assert s.page == .Office && s.office == "/w/b"
+    act(mut s, .Turn { page: .Archive })
+    act(mut s, .StepOffice { right: true })
+    assert s.page == .Archive && s.office == "/w/b"
+}
+
+test "audit2 holding f fires one project" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        let s = company([])
+        for _ in 0..20u64 {
+            send_msg(mut s, .Fire)
+            act(mut s, .Tick)
+        }
+        assert s.decisions.len() == 1u64
+        for _ in 0..PERM_TICKS { act(mut s, .Tick) }
+        send_msg(mut s, .Fire)
+        assert s.decisions.len() == 2u64
+        // Another key in between makes the next f a new press.
+        send_msg(mut s, .Move { cols: 0, rows: 1 })
+        send_msg(mut s, .Fire)
+        assert s.decisions.len() == 3u64
+    }
+}
+
+test "audit2 holding Enter in the archive does not open the editor" {
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        for page in [Page.Archive, Page.Campus] {
+            let s = company([])
+            send_msg(mut s, .Turn { page })
+            send_msg(mut s, if page is .Archive { Msg.HirePicked } else { Msg.EnterOffice { index: 0u64 } })
+            assert s.page == .Office
+            for _ in 0..20u64 {
+                send_msg(mut s, .Open)
+                act(mut s, .Tick)
+            }
+            assert !s.status.contains("editor")
+            for _ in 0..PERM_TICKS { act(mut s, .Tick) }
+            send_msg(mut s, .Open)
+            assert s.status.contains("editor")
+        }
+    }
+}
+
+test "audit2 tabs of many offices stay off the wall" {
+    for count in [2u64, 5u64, 12u64, 40u64] {
+        for (w, h) in [window_size(1u64), (WIN_W, WIN_H), (WIN_MAX_W, WIN_MAX_H), (640.0, 480.0)] {
+            let s = many_offices(count)
+            let scene = ui.Scene.open<Msg>(1024, w, h)
+            let sh = ui.FakeShell {}
+            let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_ui)
+            let fit = fit_scene(1u64, w, h)
+            let r = room(1u64)
+            let tiles = ui.key("root").child("tiles")
+            let .Some(hud) = ui.Scene.rect_of(scene, tiles.child("hud").child("working")) else { assert false; return }
+            let shown = 0u64
+            for i in 0..count {
+                let .Some(tab) = ui.Scene.rect_of(scene, tiles.child("tab_at_$i").child("tab_$i")) else { continue }
+                shown = shown + 1u64
+                let right = tab.x + tab.w - ROOT_PAD
+                // Foot of the left wall, at the tab's right end.
+                let (x0, y0) = project_uv(r, 0.0, 0.0, 0.0)
+                let foot = fit.dy + fit.k * y0 + (fit.dx + fit.k * x0 - right) * 0.5
+                if right < fit.dx + fit.k * x0 { assert tab.y - ROOT_PAD + tab.h <= foot }
+                assert tab.x + tab.w <= hud.x || tab.y >= hud.y + hud.h
+            }
+            // The offices left out are one click away.
+            assert shown == count || ui.Scene.rect_of(scene, tiles.child("tab_at_more").child("tab_more")) is .Some(_)
+        }
+    }
+}
+
+test "audit2 the footer forgets the opened project once you walk on" {
+    let s = company([])
+    act(mut s, .Open)
+    assert s.opened is .Some(_)
+    act(mut s, .Select { index: 1u64 })
+    assert s.opened is .None
+}
+
+test "audit2 a roster change under a draft never moves the draft to another agent" {
+    let crew: Vec<Session> = [agent_at(1u64, "x", false), agent_at(3u64, "y", false)]
+    let s = company(crew)
+    s.selected = 1u64
+    act(mut s, .Char { ch: 'h' })
+    // New folders come first, and the other office empties.
+    let grown: Vec<Project> = [worker_at("/w/0", "new", 0), worker_at("/w/a", "two", 3), worker_at("/w/a", "one", 0)]
+    publish(mut s, grown, [agent_at(1u64, "x", false), agent_at(0u64, "z", true)])
+    assert s.office == "/w/a" && s.projects[s.selected].name == "two" && s.draft_for == focus_key(s)
+    // Its folder disappears: the draft stays, tied to nobody.
+    publish(mut s, [worker_at("/w/0", "new", 0)], [agent_at(0u64, "z", true)])
+    assert s.draft == "h" && s.status == DRAFT_ORPHAN
+    provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
+        send_msg(mut s, .Send)
+        assert s.draft == "h"
+    }
+}
+
+test "audit2 survey skips links and unreadable folders and reads worktrees" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/app/.git/worktrees/tree/logs")?
+        std.sys.write_text("/p/app/.git/worktrees/tree/logs/HEAD", "")?
+        std.sys.Fs.set_times("/p/app/.git/worktrees/tree/logs/HEAD", .Omit, .At { value: std.time.Timestamp { ns: NOW * 1_000_000_000 } })?
+        std.sys.Fs.make_dir_all("/p/tree")?
+        std.sys.write_text("/p/tree/.git", "gitdir: /p/app/.git/worktrees/tree\n")?
+        std.sys.Fs.symlink("/p", "/p/app/loop")?
+        std.sys.Fs.symlink("/p", "/p/loop")?
+        let list: Vec<Project> = []
+        survey("/p", mut list)
+        assert names(list) == "app tree" && list[1].seen == NOW
+        let none: Vec<Project> = []
+        survey("/absent", mut none)
+        assert none.is_empty()
+    }
+}
+
+test "audit2 clocks that run backwards fire nobody and fired stays fired" {
+    let s = company([])
+    s.roster[1].seen = NOW + 40 * DAY
+    arrange(mut s, [])
+    s.selected = 1u64
+    assert fire(mut s)
+    s.now = NOW - 40 * DAY
+    arrange(mut s, [])
+    assert names(s.projects) == "one old" && former_staff(s).len() == 2u64
+    assert ago(s.now, NOW) == "today"
+}
+
+test "audit2 a project keeps its desk when its agent leaves between two surveys" {
+    let s = company([agent_at(2u64, "x", false)])
+    s.selected = 2u64
+    let projects = s.roster.clone()
+    mark_live(mut projects, s.crew, NOW + 30)
+    publish(mut s, projects, [])
+    assert names(s.projects) == "one two old" && s.selected == 2u64
+    // Fired after that, at the time of the click, it stays fired.
+    s.now = NOW + 40
+    assert fire(mut s)
+    publish(mut s, projects, [])
+    assert names(s.projects) == "one two"
+}
+
+test "audit2 the worker reports a project with an agent as active" {
+    provide { FakeAgents, std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let start: Vec<Project> = [Project { name: "alpha", path: "/p/alpha", office: "/p" }]
+        let board = std.sync.Shared.new_mutex(Board { sessions: [] })
+        let before = std.time.wall_ns() / 1_000_000_000
+        let got = Board {}
+        scope {
+            let worker = fork { discover_worker(board.share(), "/home/tester", start.clone()) }
+            for _ in 0..5_000_000u64 {
+                if std.sync.Shared.try_with_mutex(board, board_snapshot) is .Some(b) {
+                    if !b.sessions.is_empty() {
+                        got = b.clone()
+                        break
+                    }
+                }
+            }
+            std.tasks.Task.cancel(move worker)
+        }
+        std.sync.Shared.release_mutex(move board)
+        assert got.sessions.len() == 1u64 && got.roster.len() == 1u64
+        assert got.roster[0].seen >= before && got.now >= before
+    }
+}

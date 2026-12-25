@@ -1,0 +1,279 @@
+namespace app
+
+// The look of the office. Each world lives in its own `world_*.blood` file and fills the same slots.
+
+@derive(Copy, Eq)
+pub enum World {
+    Office
+    Rings
+    Mutants
+    Heroes
+    Paper
+    Blood
+    Space
+    /// Every office wears another world.
+    Multiverse
+}
+
+const WORLDS: [World; 8] = [.Office, .Rings, .Mutants, .Heroes, .Paper, .Blood, .Space, .Multiverse]
+const WORLD_FILE: str = ".config/work-os/world"
+
+/// Colours of the room itself.
+@derive(Copy)
+struct Skin {
+    floor: ui.Color
+    /// Desk areas, before their own tint.
+    cell: ui.Color
+    /// The left and right walls. Unused in the plain office, where each office has its colour.
+    wall: ui.Color
+    /// The wall behind the kitchen.
+    nook: ui.Color
+    rug: ui.Color
+    rug_edge: ui.Color
+    desk: ui.Color
+    sofa: ui.Color
+    sign: ui.Color
+    board: ui.Color
+    letters: ui.Color
+}
+
+/// What a world calls things. `fired` and `hired` follow a project's name.
+struct Words {
+    name: str
+    boss: str
+    fired: str
+    hired: str
+    former: str
+}
+
+fn office_skin(dark: bool) -> Skin {
+    Skin {
+        floor: if dark { hex(0x2C2E3Eu32) } else { hex(0xB9BFCCu32) }
+        cell: if dark { hex(0x3A3D52u32) } else { hex(0xD3D8E2u32) }
+        wall: hex(0xF9826Cu32)
+        nook: hex(0x4C7BE0u32)
+        rug: hex(0x3565C4u32)
+        rug_edge: hex(0xF2B64Bu32)
+        desk: hex(0xF0953Fu32)
+        sofa: hex(0xF08A5Du32)
+        sign: hex(0xE4572Eu32)
+        board: hex(0x1B2145u32)
+        letters: hex(0xFFF6E3u32)
+    }
+}
+
+fn office_words() -> Words {
+    Words { name: "Office", boss: "You", fired: "is fired", hired: "is back", former: "Former staff" }
+}
+
+/// The world of the office you are in.
+fn world_of(s: State) -> World {
+    office_world(s, s.office)
+}
+
+fn office_world(s: State, path: str) -> World {
+    if s.world != .Multiverse { return s.world }
+    for o in s.offices {
+        if o.path == path { return WORLDS[(o.tone + 1u64) % 7u64] }
+    }
+    .Rings
+}
+
+/// The world behind the door.
+fn next_world(s: State) -> World {
+    if s.offices.is_empty() { return s.world }
+    office_world(s, s.offices[(office_index(s) + 1u64) % s.offices.len()].path)
+}
+
+fn skin_of(world: World, dark: bool) -> Skin {
+    match world {
+        .Rings => rings_skin(dark)
+        .Mutants => mutants_skin(dark)
+        .Heroes => heroes_skin(dark)
+        .Paper => paper_skin(dark)
+        .Blood => blood_skin(dark)
+        .Space => space_skin(dark)
+        _ => office_skin(dark)
+    }
+}
+
+fn words_of(world: World) -> Words {
+    match world {
+        .Rings => rings_words()
+        .Mutants => mutants_words()
+        .Heroes => heroes_words()
+        .Paper => paper_words()
+        .Blood => blood_words()
+        .Space => space_words()
+        .Multiverse => Words { name: "Multiverse", ..office_words() }
+        _ => office_words()
+    }
+}
+
+/// Everything that hangs on or stands out of the two back walls.
+fn dress_walls(mut p: Pen) {
+    match p.world {
+        .Rings => rings_walls(mut p)
+        .Mutants => mutants_walls(mut p)
+        .Heroes => heroes_walls(mut p)
+        .Paper => paper_walls(mut p)
+        .Blood => blood_walls(mut p)
+        .Space => space_walls(mut p)
+        _ => paint_walls(mut p, p.dark)
+    }
+}
+
+/// The boss, feet at `u`, `v`. The footer portrait shows the same drawing from the waist up.
+fn paint_boss(mut p: Pen, u: f32, v: f32, face: (f32, f32), swing: f32) {
+    match p.world {
+        .Rings => rings_boss(mut p, u, v, face, swing)
+        .Mutants => mutants_boss(mut p, u, v, face, swing)
+        .Heroes => heroes_boss(mut p, u, v, face, swing)
+        .Paper => paper_boss(mut p, u, v, face, swing)
+        .Blood => blood_boss(mut p, u, v, face, swing)
+        .Space => space_boss(mut p, u, v, face, swing)
+        _ => paint_stander(mut p, u, v, you_look(palette(p.dark).accent), face, swing, .Clipboard, p.tick)
+    }
+}
+
+/// Hat, mask or ears over a finished head centred on `x`, `y`.
+fn dress_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    match p.world {
+        .Rings => rings_head(mut p, x, y, look, m, back)
+        .Mutants => mutants_head(mut p, x, y, look, m, back)
+        .Heroes => heroes_head(mut p, x, y, look, m, back)
+        .Paper => paper_head(mut p, x, y, look, m, back)
+        .Blood => blood_head(mut p, x, y, look, m, back)
+        .Space => space_head(mut p, x, y, look, m, back)
+        _ => {}
+    }
+}
+
+/// Cape, emblem or armour over a finished torso. `x`, `y` is the neck; the torso is 10 wide and 15 high.
+fn dress_body(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    match p.world {
+        .Rings => rings_body(mut p, x, y, look, m, back)
+        .Mutants => mutants_body(mut p, x, y, look, m, back)
+        .Heroes => heroes_body(mut p, x, y, look, m, back)
+        .Paper => paper_body(mut p, x, y, look, m, back)
+        .Blood => blood_body(mut p, x, y, look, m, back)
+        .Space => space_body(mut p, x, y, look, m, back)
+        _ => {}
+    }
+}
+
+/// Centrepiece of a free area, centred on `u`, `v`. Returns false to keep the plain furniture.
+fn paint_piece(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    match p.world {
+        .Rings => rings_piece(mut p, kind, u, v)
+        .Mutants => mutants_piece(mut p, kind, u, v)
+        .Heroes => heroes_piece(mut p, kind, u, v)
+        .Paper => paper_piece(mut p, kind, u, v)
+        .Blood => blood_piece(mut p, kind, u, v)
+        .Space => space_piece(mut p, kind, u, v)
+        _ => false
+    }
+}
+
+/// The small object beside each desk area. Returns false to keep the plain one.
+fn dress_keepsake(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    match p.world {
+        .Rings => rings_keepsake(mut p, kind, u, v)
+        .Mutants => mutants_keepsake(mut p, kind, u, v)
+        .Heroes => heroes_keepsake(mut p, kind, u, v)
+        .Paper => paper_keepsake(mut p, kind, u, v)
+        .Blood => blood_keepsake(mut p, kind, u, v)
+        .Space => space_keepsake(mut p, kind, u, v)
+        _ => false
+    }
+}
+
+/// Stands where the arcade cabinet is. Returns false to keep the cabinet.
+fn paint_totem(mut p: Pen, u: f32, v: f32) -> bool {
+    match p.world {
+        .Rings => rings_totem(mut p, u, v)
+        .Mutants => mutants_totem(mut p, u, v)
+        .Heroes => heroes_totem(mut p, u, v)
+        .Paper => paper_totem(mut p, u, v)
+        .Blood => blood_totem(mut p, u, v)
+        .Space => space_totem(mut p, u, v)
+        _ => false
+    }
+}
+
+/// Replaces the kitchen. Returns false to keep it.
+fn dress_kitchen(mut p: Pen) -> bool {
+    match p.world {
+        .Rings => rings_kitchen(mut p)
+        .Mutants => mutants_kitchen(mut p)
+        .Heroes => heroes_kitchen(mut p)
+        .Paper => paper_kitchen(mut p)
+        .Blood => blood_kitchen(mut p)
+        .Space => space_kitchen(mut p)
+        _ => false
+    }
+}
+
+/// The way out, on the left wall between v 98 and 122, up to z 70. Returns false to keep the plain door.
+fn dress_door(mut p: Pen) -> bool {
+    match p.world {
+        .Rings => rings_door(mut p)
+        .Mutants => mutants_door(mut p)
+        .Heroes => heroes_door(mut p)
+        .Paper => paper_door(mut p)
+        .Blood => blood_door(mut p)
+        .Space => space_door(mut p)
+        _ => false
+    }
+}
+
+/// The potted plant by the lounge. Returns false to keep it.
+fn dress_plant(mut p: Pen, u: f32, v: f32) -> bool {
+    match p.world {
+        .Rings => rings_plant(mut p, u, v)
+        .Mutants => mutants_plant(mut p, u, v)
+        .Heroes => heroes_plant(mut p, u, v)
+        .Paper => paper_plant(mut p, u, v)
+        .Blood => blood_plant(mut p, u, v)
+        .Space => space_plant(mut p, u, v)
+        _ => false
+    }
+}
+
+/// The low table in front of the sofa. Returns false to keep it.
+fn dress_table(mut p: Pen, u: f32, v: f32) -> bool {
+    match p.world {
+        .Rings => rings_lowtable(mut p, u, v)
+        .Mutants => mutants_lowtable(mut p, u, v)
+        .Heroes => heroes_lowtable(mut p, u, v)
+        .Paper => paper_lowtable(mut p, u, v)
+        .Blood => blood_lowtable(mut p, u, v)
+        .Space => space_lowtable(mut p, u, v)
+        _ => false
+    }
+}
+
+fn world_index(world: World) -> u64 {
+    for i in 0..8u64 {
+        if WORLDS[i] == world { return i }
+    }
+    0u64
+}
+
+/// The saved world, by its name.
+fn parse_world(text: str) -> World {
+    for w in WORLDS {
+        if words_of(w).name == text.trim() { return w }
+    }
+    .Office
+}
+
+fn save_world(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let saved = try {
+        std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
+        std.sys.write_text(std.path.join(home, WORLD_FILE), words_of(s.world).name)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !saved { s.status = "could not write ~/$WORLD_FILE: this lasts until you quit" }
+}

@@ -1,0 +1,1005 @@
+namespace app
+
+const BLOOD_RED: u32 = 0xD4213Du32
+const BLOOD_BONE: u32 = 0xF3E9DCu32
+const BLOOD_GOLD: u32 = 0xE0A93Fu32
+const BLOOD_NIGHT: u32 = 0x2A1A33u32
+const BLOOD_IRON: u32 = 0x35303Fu32
+const BLOOD_OAK: u32 = 0x7A4630u32
+const BLOOD_PALE: u32 = 0xE9E3F2u32
+
+fn blood_skin(dark: bool) -> Skin {
+    Skin {
+        floor: if dark { hex(0x2B2433u32) } else { hex(0xBDB2BDu32) }
+        cell: if dark { hex(0x40364Au32) } else { hex(0xDDD3DAu32) }
+        wall: if dark { hex(0x7C1C34u32) } else { hex(0xA83A50u32) }
+        nook: if dark { hex(0x4B2A5Cu32) } else { hex(0x77518Bu32) }
+        rug: hex(0x8C1A35u32)
+        rug_edge: hex(BLOOD_GOLD)
+        desk: hex(0x9A5A3Cu32)
+        sofa: hex(0x7D3A78u32)
+        sign: hex(0xB01F3Au32)
+        board: hex(0x1D1022u32)
+        letters: hex(0xFFE6DFu32)
+    }
+}
+
+fn blood_words() -> Words {
+    Words { name: "Blood Castle", boss: "The Count", fired: "is staked", hired: "has risen again", former: "The crypt" }
+}
+
+/// Point on the left or right wall, `a` along it.
+fn blood_on(p: Pen, left: bool, a: f32, z: f32) -> (f32, f32) {
+    if left { p.at(0.0, a, z) } else { p.at(a, 0.0, z) }
+}
+
+fn blood_slab(mut p: Pen, left: bool, a: f32, w: f32, z: f32, h: f32, ink: ui.Color) {
+    if left { p.face_u(0.0, a, w, z, h, ink) } else { p.face_v(a, 0.0, w, z, h, ink) }
+}
+
+/// Four-cornered patch on a wall.
+fn blood_patch(mut p: Pen, left: bool, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), ink: ui.Color) {
+    p.quad(blood_on(p, left, a.0, a.1), blood_on(p, left, b.0, b.1), blood_on(p, left, c.0, c.1), blood_on(p, left, d.0, d.1), ink)
+}
+
+/// Circle lying on a wall.
+fn blood_round(mut p: Pen, left: bool, a: f32, z: f32, rad: f32, ink: ui.Color) {
+    for i in 0..5u64 {
+        let b = DISC[i * 2u64 + 1u64]
+        let c = DISC[(i * 2u64 + 2u64) % 12u64]
+        let d = DISC[(i * 2u64 + 3u64) % 12u64]
+        let o = DISC[0]
+        blood_patch(mut p, left, (a + o.0 * rad, z + o.1 * rad), (a + b.0 * rad, z + b.1 * rad), (a + c.0 * rad, z + c.1 * rad), (a + d.0 * rad, z + d.1 * rad), ink)
+    }
+}
+
+/// Pointed arch centred on `a`: `half` wide on each side, straight for `h`, then `rise` to the tip.
+fn blood_arch(mut p: Pen, left: bool, a: f32, half: f32, z: f32, h: f32, rise: f32, ink: ui.Color) {
+    let k = half * 0.66
+    let top = z + h
+    blood_slab(mut p, left, a - half, half * 2.0, z, h, ink)
+    blood_patch(mut p, left, (a - half, top), (a - k, top + rise * 0.58), (a + k, top + rise * 0.58), (a + half, top), ink)
+    blood_patch(mut p, left, (a - k, top + rise * 0.58), (a, top + rise), (a, top + rise), (a + k, top + rise * 0.58), ink)
+}
+
+fn blood_flame(mut p: Pen, x: f32, y: f32, k: f32, beat: u64) {
+    let lean = ((p.tick + beat) % 3u64).to_f32() * 0.7 - 0.7
+    p.disc(x, y - 2.5 * k, 6.0 * k, 6.0 * k, ui.Color.from_rgb(0xFFB84Du32, 0.14))
+    p.quad((x - 1.7 * k, y - 1.8 * k), (x + lean * k, y - 6.4 * k), (x + 1.7 * k, y - 1.8 * k), (x, y), hex(0xFF9A3Du32))
+    p.quad((x - 0.8 * k, y - 1.6 * k), (x + lean * 0.5 * k, y - 4.0 * k), (x + 0.8 * k, y - 1.6 * k), (x, y), hex(0xFFF0B8u32))
+}
+
+/// Candle standing on `x`, `y` in screen space.
+fn blood_candle(mut p: Pen, x: f32, y: f32, h: f32, beat: u64) {
+    p.rect(x - 1.4, y - h, 2.8, h, hex(BLOOD_BONE))
+    p.rect(x + 0.4, y - h, 1.0, h, hex(0xCDBBA6u32))
+    blood_flame(mut p, x, y - h, 1.0, beat)
+}
+
+/// Small bat, wings up on every other beat.
+fn blood_bat(mut p: Pen, x: f32, y: f32, k: f32, beat: u64, ink: ui.Color) {
+    let up: f32 = if (p.tick + beat) % 2u64 == 0u64 { -2.6 } else { 1.0 }
+    for s in 0..2u64 {
+        let m: f32 = if s == 0u64 { k } else { 0.0 - k }
+        p.quad((x, y - 1.2 * k), (x + 4.2 * m, y + (up - 0.6) * k), (x + 3.6 * m, y + 1.6 * k), (x, y + 1.4 * k), ink)
+        p.quad((x + 4.2 * m, y + (up - 0.6) * k), (x + 8.0 * m, y + (up + 1.2) * k), (x + 6.4 * m, y + 2.0 * k), (x + 3.6 * m, y + 1.0 * k), ink)
+        p.quad((x, y - 1.5 * k), (x + 1.5 * m, y - 3.8 * k), (x + 1.7 * m, y - 1.0 * k), (x, y), ink)
+    }
+    p.rect(x - 1.7 * k, y - 2.0 * k, 3.4 * k, 4.6 * k, ink)
+    p.rect(x - 1.1 * k, y - 1.0 * k, 0.8 * k, 0.8 * k, hex(0xFFD166u32))
+    p.rect(x + 0.3 * k, y - 1.0 * k, 0.8 * k, 0.8 * k, hex(0xFFD166u32))
+}
+
+/// Hanging pouch: `x`, `y` is the middle of its top edge.
+fn blood_pouch(mut p: Pen, x: f32, y: f32, k: f32) {
+    let red = hex(BLOOD_RED)
+    p.rect(x - 1.0 * k, y - 1.6 * k, 2.0 * k, 1.8 * k, hex(BLOOD_BONE))
+    p.rect(x - 3.8 * k, y, 7.6 * k, 9.0 * k, red)
+    p.quad((x - 3.8 * k, y + 9.0 * k), (x + 3.8 * k, y + 9.0 * k), (x + 1.6 * k, y + 11.0 * k), (x - 1.6 * k, y + 11.0 * k), shade(red, 0.2))
+    p.rect(x - 3.8 * k, y, 7.6 * k, 1.8 * k, tint(red, 0.55))
+    p.rect(x - 2.4 * k, y + 3.4 * k, 4.8 * k, 4.0 * k, hex(BLOOD_BONE))
+    p.rect(x - 0.7 * k, y + 4.4 * k, 1.4 * k, 1.8 * k, red)
+}
+
+/// Stem glass of something red, standing on `x`, `y`.
+fn blood_goblet(mut p: Pen, x: f32, y: f32, k: f32) {
+    let gold = hex(BLOOD_GOLD)
+    p.rect(x - 2.0 * k, y - 1.0 * k, 4.0 * k, 1.0 * k, gold)
+    p.rect(x - 0.6 * k, y - 4.0 * k, 1.2 * k, 3.4 * k, shade(gold, 0.2))
+    p.quad((x - 2.8 * k, y - 8.0 * k), (x + 2.8 * k, y - 8.0 * k), (x + 1.7 * k, y - 3.6 * k), (x - 1.7 * k, y - 3.6 * k), gold)
+    p.rect(x - 2.8 * k, y - 8.6 * k, 5.6 * k, 1.5 * k, hex(BLOOD_RED))
+}
+
+/// Courses of odd bricks, and the red trim that drips from the top.
+fn blood_masonry(mut p: Pen, left: bool, from: f32, to: f32) {
+    let cols = ((to - from) / 14.0).to_u64()
+    for row in 0..6u64 {
+        for i in 0..cols {
+            let pick = (i * 7u64 + row * 5u64 + i * row) % 6u64
+            if pick > 1u64 { continue }
+            let a = from + i.to_f32() * 14.0 + if row % 2u64 == 0u64 { 0.0 } else { 6.0 }
+            let w: f32 = if a + 12.5 > to { to - a } else { 12.5 }
+            let ink = if pick == 0u64 { ui.Color.from_rgb(0x14060Eu32, 0.24) } else { ui.Color.from_rgb(0xFFC9C0u32, 0.1) }
+            blood_slab(mut p, left, a, w, 7.0 + row.to_f32() * 11.5, 6.5, ink)
+        }
+    }
+    let red = hex(0xE0263Fu32)
+    blood_slab(mut p, left, from, to - from, 79.0, 5.0, red)
+    let drops: [f32; 7] = [4.0, 9.0, 2.5, 6.0, 12.0, 3.0, 7.0]
+    for i in 0..((to - from) / 8.0).to_u64() {
+        let a = from + 1.5 + i.to_f32() * 8.0
+        let h = drops[(i * 3u64 + i / 5u64) % 7u64]
+        blood_patch(mut p, left, (a - 1.4, 79.5), (a + 6.4, 79.5), (a + 4.6, 79.0 - h * 0.6), (a + 0.4, 79.0 - h * 0.6), red)
+        blood_patch(mut p, left, (a + 0.4, 79.0 - h * 0.6), (a + 4.6, 79.0 - h * 0.6), (a + 3.4, 77.5 - h), (a + 1.6, 77.5 - h), red)
+    }
+}
+
+/// Moonlit window between two stained-glass lancets.
+fn blood_window(mut p: Pen, left: bool, a: f32, beat: u64) {
+    let dark = p.dark
+    let stone = if dark { hex(0x8C8296u32) } else { hex(0xE9DFE2u32) }
+    let sky = if dark { hex(0x1B1D4Au32) } else { hex(0xEE9A8Cu32) }
+    blood_arch(mut p, left, a, 20.5, 34.0, 23.0, 19.0, stone)
+    blood_arch(mut p, left, a, 18.0, 36.5, 20.5, 16.0, sky)
+    if dark {
+        blood_round(mut p, left, a, 57.0, 12.0, hex(0x3B3C72u32))
+        blood_round(mut p, left, a, 57.0, 9.8, hex(0xFFF1C9u32))
+        blood_round(mut p, left, a + 3.6, 59.5, 2.0, hex(0xE8D3A0u32))
+        blood_round(mut p, left, a - 3.0, 53.5, 1.5, hex(0xE8D3A0u32))
+    } else {
+        blood_round(mut p, left, a, 54.0, 9.0, hex(0xFFE2C4u32))
+        blood_slab(mut p, left, a - 18.0, 36.0, 47.5, 4.0, ui.Color.from_rgb(0xFFF1EAu32, 0.55))
+        blood_slab(mut p, left, a - 18.0, 36.0, 54.5, 2.0, ui.Color.from_rgb(0xFFF1EAu32, 0.45))
+    }
+    // Hills and a far tower.
+    let far = if dark { hex(0x2E2A5Cu32) } else { hex(0xB9606Bu32) }
+    blood_patch(mut p, left, (a - 18.0, 36.5), (a - 18.0, 45.0), (a - 4.0, 40.0), (a + 4.0, 36.5), far)
+    blood_patch(mut p, left, (a - 2.0, 36.5), (a + 8.0, 42.0), (a + 18.0, 47.0), (a + 18.0, 36.5), far)
+    blood_slab(mut p, left, a + 11.0, 4.0, 42.0, 9.0, far)
+    blood_patch(mut p, left, (a + 10.0, 51.0), (a + 13.0, 56.0), (a + 13.0, 56.0), (a + 16.0, 51.0), far)
+    let ink = if dark { hex(0x120E22u32) } else { hex(0x5A2338u32) }
+    let glide = (p.tick / 2u64 + beat) % 6u64
+    let (x, y) = blood_on(p, left, a - 9.0 + glide.to_f32() * 3.4, 55.0 + (glide % 3u64).to_f32() * 2.0)
+    blood_bat(mut p, x, y, 0.85, beat, ink)
+    let (x2, y2) = blood_on(p, left, a + 8.0 - glide.to_f32() * 1.5, 47.0)
+    blood_bat(mut p, x2, y2, 0.5, beat + 1u64, ink)
+    blood_slab(mut p, left, a - 20.5, 41.0, 33.0, 3.5, tint(stone, 0.25))
+    let panes: [u32; 5] = [0xD4213Du32, 0x7A4FD0u32, 0xF2B64Bu32, 0x2BA38Fu32, 0x3F6FD8u32]
+    for s in 0..2u64 {
+        let c = if s == 0u64 { a - 30.5 } else { a + 30.5 }
+        blood_arch(mut p, left, c, 8.0, 37.0, 21.0, 13.0, stone)
+        blood_arch(mut p, left, c, 6.2, 39.0, 19.0, 10.5, hex(0x20162Bu32))
+        for i in 0..6u64 {
+            let ink = hex(panes[(i * 2u64 + s + i / 2u64) % 5u64])
+            let ink = if dark { shade(ink, 0.12) } else { tint(ink, 0.22) }
+            blood_slab(mut p, left, c - 5.4 + (i % 2u64).to_f32() * 5.7, 5.1, 39.8 + (i / 2u64).to_f32() * 6.2, 5.4, ink)
+        }
+        blood_patch(mut p, left, (c - 5.2, 58.6), (c - 3.2, 64.0), (c, 67.6), (c, 58.6), hex(BLOOD_RED))
+        blood_patch(mut p, left, (c + 0.6, 58.6), (c + 0.6, 67.0), (c + 3.4, 63.8), (c + 5.2, 58.6), hex(BLOOD_GOLD))
+    }
+}
+
+/// Framed ancestor whose eyes follow you around.
+fn blood_portrait(mut p: Pen, left: bool, a: f32, k: f32, kind: u64) {
+    let gold = hex(BLOOD_GOLD)
+    let backs: [u32; 3] = [0x2F4A45u32, 0x4B2B52u32, 0x2E3B66u32]
+    let z: f32 = 55.0
+    blood_slab(mut p, left, a - 12.0 * k, 24.0 * k, z - 16.0 * k, 32.0 * k, shade(gold, 0.3))
+    blood_slab(mut p, left, a - 11.0 * k, 22.0 * k, z - 15.0 * k, 30.0 * k, gold)
+    blood_slab(mut p, left, a - 9.0 * k, 18.0 * k, z - 13.0 * k, 26.0 * k, hex(backs[kind % 3u64]))
+    let black = hex(0x1B1524u32)
+    let cat = kind % 3u64 == 2u64
+    let face = if cat { hex(0x5A5068u32) } else { hex(BLOOD_PALE) }
+    blood_patch(mut p, left, (a - 8.0 * k, z - 13.0 * k), (a - 5.0 * k, z - 5.0 * k), (a + 5.0 * k, z - 5.0 * k), (a + 8.0 * k, z - 13.0 * k), if kind % 3u64 == 1u64 { hex(0xA0305Au32) } else { black })
+    if kind % 3u64 == 1u64 { blood_round(mut p, left, a, z + 5.0 * k, 7.0 * k, hex(0xB9B4C6u32)) }
+    if cat {
+        for s in 0..2u64 {
+            let m = if s == 0u64 { k } else { 0.0 - k }
+            blood_patch(mut p, left, (a + 1.0 * m, z + 5.0 * k), (a + 5.4 * m, z + 10.0 * k), (a + 5.6 * m, z + 2.0 * k), (a + 1.0 * m, z + 2.0 * k), face)
+        }
+    }
+    blood_round(mut p, left, a, z + 1.0 * k, 5.8 * k, face)
+    if kind % 3u64 == 0u64 {
+        blood_patch(mut p, left, (a - 5.8 * k, z + 2.5 * k), (a - 4.0 * k, z + 8.0 * k), (a + 4.0 * k, z + 8.0 * k), (a + 5.8 * k, z + 2.5 * k), black)
+        blood_patch(mut p, left, (a - 5.8 * k, z + 2.5 * k), (a - 2.0 * k, z + 4.8 * k), (a + 2.0 * k, z + 4.8 * k), (a + 5.8 * k, z + 2.5 * k), face)
+        blood_patch(mut p, left, (a - 1.6 * k, z + 5.0 * k), (a, z + 3.0 * k), (a, z + 3.0 * k), (a + 1.6 * k, z + 5.0 * k), black)
+    }
+    let turn: [f32; 4] = [-0.7, 0.0, 0.7, 0.0]
+    let look = turn[(p.tick / 3u64 + kind) % 4u64] * k
+    for s in 0..2u64 {
+        let e = a + if s == 0u64 { -2.4 * k } else { 2.4 * k }
+        blood_slab(mut p, left, e - 1.6 * k, 3.2 * k, z + 0.2 * k, 2.4 * k, if cat { hex(0xFFD166u32) } else { hex(0xFFFFFFu32) })
+        blood_slab(mut p, left, e - 0.7 * k + look, 1.4 * k, z + 0.2 * k, 2.4 * k, black)
+        blood_slab(mut p, left, a - 0.4 * k + if s == 0u64 { -1.4 * k } else { 1.4 * k }, 0.9 * k, z - 3.4 * k, 1.6 * k, hex(0xFFFFFFu32))
+    }
+    blood_slab(mut p, left, a - 2.2 * k, 4.4 * k, z - 1.9 * k, 0.8 * k, hex(0x9C2B45u32))
+}
+
+/// Three-armed candle holder on a wall.
+fn blood_sconce(mut p: Pen, left: bool, a: f32, z: f32) {
+    let gold = hex(BLOOD_GOLD)
+    let (x, y) = blood_on(p, left, a, z)
+    let y = y + 2.0
+    p.quad((x - 2.6, y - 4.0), (x + 2.6, y - 4.0), (x + 1.2, y + 8.0), (x - 1.2, y + 8.0), shade(gold, 0.25))
+    p.rect(x - 8.0, y - 1.0, 16.0, 1.8, gold)
+    for i in 0..3u64 {
+        let cx = x - 7.0 + i.to_f32() * 7.0
+        let cy = y - if i == 1u64 { 5.0 } else { 2.5 }
+        p.rect(cx - 2.2, cy, 4.4, 1.6, gold)
+        blood_candle(mut p, cx, cy, 6.0, i + a.to_u64())
+    }
+}
+
+/// Bat clock: the little door opens now and then.
+fn blood_cuckoo(mut p: Pen, a: f32) {
+    let wood = hex(0x5A3324u32)
+    let (x, y) = p.at(a, 0.0, 41.0)
+    let swing: f32 = if p.tick % 2u64 == 0u64 { -3.0 } else { 3.0 }
+    limb(mut p, (x, y - 4.0), (x + swing, y + 7.0), 1.2, hex(BLOOD_GOLD))
+    p.disc(x + swing, y + 8.0, 2.4, 2.4, hex(BLOOD_GOLD))
+    p.face_v(a - 9.0, 0.0, 18.0, 43.0, 24.0, wood)
+    blood_patch(mut p, false, (a - 13.0, 64.0), (a, 77.0), (a, 77.0), (a + 13.0, 64.0), shade(wood, 0.35))
+    blood_patch(mut p, false, (a - 9.0, 65.0), (a, 74.0), (a, 74.0), (a + 9.0, 65.0), wood)
+    blood_round(mut p, false, a, 52.0, 7.4, hex(BLOOD_GOLD))
+    blood_round(mut p, false, a, 52.0, 6.2, hex(BLOOD_BONE))
+    p.face_v(a - 0.6, 0.0, 1.3, 52.0, 5.0, hex(0x20222Du32))
+    p.face_v(a - 0.6, 0.0, 4.0, 51.4, 1.3, hex(BLOOD_RED))
+    p.face_v(a - 3.5, 0.0, 7.0, 61.5, 7.0, hex(0x1B1019u32))
+    if p.tick % 14u64 < 4u64 {
+        let (bx, by) = p.at(a, 0.0, 63.5)
+        blood_bat(mut p, bx, by + 1.0, 1.1, 0u64, hex(0x8E6BC4u32))
+    } else {
+        p.face_v(a - 3.5, 0.0, 3.2, 61.5, 7.0, shade(wood, 0.2))
+        p.face_v(a + 0.3, 0.0, 3.2, 61.5, 7.0, shade(wood, 0.2))
+    }
+}
+
+/// Pixel letters on the right wall.
+fn blood_letters(mut p: Pen, text: str, u: f32, z: f32, px: f32, ink: ui.Color) {
+    for g in 0..std.text.len(text) {
+        let dots = glyph(std.text.byte(text, g))
+        for up in 0..7u64 {
+            for col in 0..5u64 {
+                if (dots[6u64 - up] >> (4u64 - col).to_u8()) & 1u8 == 0u8 { continue }
+                p.face_v(u + (g.to_f32() * 6.0 + col.to_f32()) * px, 0.0, px, z + up.to_f32() * px, px, ink)
+            }
+        }
+    }
+}
+
+/// The lab's results: a rack of samples, all of them ticked but one.
+fn blood_lab(mut p: Pen, u: f32) {
+    p.face_v(u - 38.0, 0.0, 76.0, 34.0, 42.0, hex(BLOOD_OAK))
+    p.face_v(u - 36.0, 0.0, 72.0, 36.0, 38.0, hex(0xF6EBDDu32))
+    p.face_v(u - 36.0, 0.0, 72.0, 62.0, 12.0, hex(BLOOD_RED))
+    blood_letters(mut p, "BLOOD TEST", u - 32.5, 64.2, 1.1, hex(0xFFF6E3u32))
+    for i in 0..5u64 {
+        let a = u - 32.0 + i.to_f32() * 13.6
+        let level: [f32; 5] = [8.0, 6.0, 9.5, 5.0, 7.5]
+        p.face_v(a, 0.0, 6.0, 39.0, 14.0, hex(0xC9D6E6u32))
+        p.face_v(a + 1.0, 0.0, 4.0, 40.0, level[i], hex(if i == 3u64 { 0x3DBB75u32 } else { BLOOD_RED }))
+        p.face_v(a - 0.6, 0.0, 7.2, 52.0, 2.0, hex(0x4A3A55u32))
+        let ink = hex(if i == 3u64 { 0xE8871Eu32 } else { 0x2B9C5Au32 })
+        if i == 3u64 {
+            p.face_v(a + 2.0, 0.0, 2.0, 57.4, 3.4, ink)
+            p.face_v(a + 2.0, 0.0, 2.0, 55.0, 1.6, ink)
+        } else {
+            blood_patch(mut p, false, (a + 0.4, 58.0), (a + 1.6, 59.2), (a + 3.0, 57.4), (a + 2.6, 55.2), ink)
+            blood_patch(mut p, false, (a + 2.6, 55.2), (a + 2.4, 57.6), (a + 5.6, 61.0), (a + 6.6, 60.0), ink)
+        }
+    }
+    p.block(u - 38.0, 0.0, 76.0, 4.0, 35.0, 3.0, hex(BLOOD_OAK))
+}
+
+fn blood_walls(mut p: Pen) {
+    let office = COLS.to_f32() * CELL
+    blood_masonry(mut p, true, 0.0, p.r.v)
+    blood_masonry(mut p, false, 0.0, office)
+    blood_masonry(mut p, false, office, office + LOUNGE_W)
+    let mid = CELL * 0.5
+    for i in 0..(p.r.v / CELL).to_u64() {
+        let v = i.to_f32() * CELL + mid
+        if i % 2u64 == 0u64 {
+            blood_window(mut p, true, v, i)
+        } else {
+            blood_portrait(mut p, true, v - 32.0, 1.0, i / 2u64)
+            blood_sconce(mut p, true, v - 5.0, 52.0)
+            blood_portrait(mut p, true, v + 22.0, 1.0, i / 2u64 + 1u64)
+        }
+    }
+    blood_lab(mut p, mid - 4.0)
+    blood_cuckoo(mut p, CELL + 1.0)
+    blood_window(mut p, false, CELL + mid + 5.0, 3u64)
+    blood_sconce(mut p, false, CELL * 2.0 + 16.0, 52.0)
+    blood_portrait(mut p, false, CELL * 2.0 + 44.0, 1.18, 0u64)
+    blood_portrait(mut p, false, CELL * 2.0 + 76.0, 1.0, 2u64)
+    blood_sconce(mut p, false, CELL * 2.0 + 102.0, 52.0)
+}
+
+fn blood_boss(mut p: Pen, u: f32, v: f32, face: (f32, f32), swing: f32) {
+    let (x, y) = p.at(u, v, 0.0)
+    let m: f32 = if face.0 - face.1 > 0.0 { 1.0 } else { -1.0 }
+    let back = face.0 + face.1 < 0.0
+    let suit = hex(0x2C2438u32)
+    let cloth = hex(0x3A2547u32)
+    let red = hex(BLOOD_RED)
+    let pale = hex(BLOOD_PALE)
+    let hair = hex(0x1A1522u32)
+    let gold = hex(BLOOD_GOLD)
+    let step = (swing * m, swing * (if back { -0.5 } else { 0.5 }))
+    // The hem lags behind the legs, and stirs a little at rest.
+    let sway = swing * 0.35 + (p.tick % 4u64 / 2u64).to_f32() * 0.8 - 0.4
+    let trail: f32 = if swing == 0.0 { 0.0 } else { 0.0 - m * 1.5 }
+    let hem = (x - 11.0 + sway + trail, x + 11.0 + sway + trail)
+    p.disc(x, y, 10.0, 5.0, ui.Color.from_rgb(0x000000u32, 0.3))
+    if !back {
+        p.quad((x - 6.5, y - 27.0), (x + 6.5, y - 27.0), (hem.1 + 1.2, y - 3.0), (hem.0 - 1.2, y - 3.0), cloth)
+        p.quad((x - 5.5, y - 27.0), (x + 5.5, y - 27.0), (hem.1 - 0.6, y - 4.4), (hem.0 + 0.6, y - 4.4), shade(red, 0.18))
+    }
+    limb(mut p, (x + m * 2.5, y - 13.0), (x + m * 2.5 - step.0, y - 2.5 - step.1), 4.0, shade(suit, 0.3))
+    side(mut p, x - step.0, m, 0.6, y - 3.0 - step.1, 5.4, 2.6, hex(0x15121Cu32))
+    limb(mut p, (x - m * 2.5, y - 13.0), (x - m * 2.5 + step.0, y - 1.5 + step.1), 4.0, suit)
+    side(mut p, x + step.0, m, -4.4, y - 2.0 + step.1, 5.8, 2.6, hex(0x15121Cu32))
+    if back {
+        p.quad((x - 5.5, y - 27.5), (x + 5.5, y - 27.5), (hem.1, y - 4.0), (hem.0, y - 4.0), cloth)
+        p.quad((hem.0, y - 5.4), (hem.1, y - 5.4), (hem.1, y - 3.4), (hem.0, y - 3.4), red)
+        p.quad((x - 2.6, y - 26.0), (x - 1.4, y - 26.0), (hem.0 + 8.0, y - 5.4), (hem.0 + 5.6, y - 5.4), shade(cloth, 0.4))
+        p.quad((x + 1.4, y - 26.0), (x + 2.6, y - 26.0), (hem.1 - 4.6, y - 5.4), (hem.1 - 7.0, y - 5.4), shade(cloth, 0.4))
+        blood_head_slick(mut p, x, y - 32.0, m, true, pale, hair)
+        p.quad((x - 9.0, y - 35.5), (x, y - 31.0), (x + 4.5, y - 25.0), (x - 4.5, y - 25.0), red)
+        p.quad((x + 9.0, y - 35.5), (x + 4.5, y - 25.0), (x - 4.5, y - 25.0), (x, y - 31.0), red)
+        p.quad((x - 7.8, y - 33.4), (x, y - 29.6), (x + 4.5, y - 25.0), (x - 4.5, y - 25.0), cloth)
+        p.quad((x + 7.8, y - 33.4), (x + 4.5, y - 25.0), (x - 4.5, y - 25.0), (x, y - 29.6), cloth)
+        return
+    }
+    p.rect(x - 5.0, y - 26.5, 10.0, 15.5, suit)
+    p.quad((x - 2.8, y - 26.5), (x + 2.8, y - 26.5), (x + 1.8, y - 14.0), (x - 1.8, y - 14.0), hex(0xFBF6F0u32))
+    p.rect(x - 2.2, y - 18.0, 4.4, 5.0, hex(0xA31C38u32))
+    // Tall collar behind the head.
+    p.quad((x - 10.0, y - 37.5), (x - 1.0, y - 30.0), (x - 1.0, y - 24.0), (x - 6.0, y - 25.0), cloth)
+    p.quad((x + 10.0, y - 37.5), (x + 6.0, y - 25.0), (x + 1.0, y - 24.0), (x + 1.0, y - 30.0), cloth)
+    p.quad((x - 8.6, y - 35.2), (x - 1.0, y - 29.0), (x - 1.0, y - 24.4), (x - 5.2, y - 25.6), red)
+    p.quad((x + 8.6, y - 35.2), (x + 5.2, y - 25.6), (x + 1.0, y - 24.4), (x + 1.0, y - 29.0), red)
+    blood_head_slick(mut p, x, y - 32.0, m, false, pale, hair)
+    p.disc(x, y - 24.4, 1.9, 1.9, gold)
+    p.rect(x - 0.8, y - 25.2, 1.6, 1.6, red)
+    // One hand on the hip, one with the goblet.
+    limb(mut p, (x - m * 6.0, y - 25.0), (x - m * 8.6, y - 19.0), 3.0, suit)
+    limb(mut p, (x - m * 8.6, y - 19.0), (x - m * 5.4, y - 15.0), 2.8, suit)
+    let sip: f32 = if swing == 0.0 && p.tick % 10u64 < 2u64 { 2.0 } else { 0.0 }
+    limb(mut p, (x + m * 6.0, y - 24.5), (x + m * 10.0, y - 19.5 - sip), 3.0, suit)
+    blood_goblet(mut p, x + m * 11.0, y - 18.0 - sip, 1.0)
+    p.rect(x + m * 11.0 - 1.6, y - 22.0 - sip, 3.2, 2.8, pale)
+}
+
+/// Pale head with slicked hair, a widow's peak and two fangs.
+fn blood_head_slick(mut p: Pen, x: f32, y: f32, m: f32, back: bool, skin: ui.Color, hair: ui.Color) {
+    if back {
+        p.disc(x, y, 5.5, 6.0, skin)
+        side(mut p, x, m, 4.4, y - 1.0, 2.2, 3.0, skin)
+        p.disc(x - m * 0.8, y - 1.2, 6.0, 6.4, hair)
+        side(mut p, x, m, -3.6, y - 5.6, 3.0, 1.0, tint(hair, 0.35))
+        return
+    }
+    p.disc(x, y - 2.2, 6.3, 5.8, hair)
+    p.quad((x - 7.6, y - 2.6), (x - 4.5, y - 1.0), (x - 4.5, y + 2.0), (x - 5.6, y + 1.6), skin)
+    p.quad((x + 7.6, y - 2.6), (x + 5.6, y + 1.6), (x + 4.5, y + 2.0), (x + 4.5, y - 1.0), skin)
+    p.disc(x, y + 0.8, 5.5, 5.4, skin)
+    let c = x + m * 0.8
+    p.quad((c - 5.2, y - 3.6), (c + 4.4, y - 3.6), (c, y - 0.8), (c - 0.4, y - 0.8), hair)
+    side(mut p, x, m, -3.0, y - 6.2, 4.5, 1.0, tint(hair, 0.35))
+    let ink = hex(0x20222Du32)
+    p.quad((c - 3.6, y - 1.6), (c - 0.8, y - 0.5), (c - 0.8, y + 0.4), (c - 3.6, y - 0.7), ink)
+    p.quad((c + 3.6, y - 1.6), (c + 3.6, y - 0.7), (c + 0.8, y + 0.4), (c + 0.8, y - 0.5), ink)
+    p.rect(c - 2.8, y + 0.4, 1.6, 1.9, hex(0xB01F3Au32))
+    p.rect(c + 1.2, y + 0.4, 1.6, 1.9, hex(0xB01F3Au32))
+    p.rect(c - 2.4, y + 3.3, 4.8, 0.9, hex(0x7A1830u32))
+    p.quad((c - 2.1, y + 3.6), (c - 0.8, y + 3.6), (c - 1.4, y + 5.6), (c - 1.4, y + 5.6), hex(0xFFFFFFu32))
+    p.quad((c + 0.8, y + 3.6), (c + 2.1, y + 3.6), (c + 1.4, y + 5.6), (c + 1.4, y + 5.6), hex(0xFFFFFFu32))
+}
+
+/// 0 vampire, 1 bat, 2 werewolf, 3 mummy, 4 witch, 5 ghost, 6 stitched.
+fn blood_kind(look: Look) -> u64 {
+    // A pompom only fits under a witch hat.
+    if look.style == .Beanie { return 4u64 }
+    let kind = (look.seed >> 3u64) % 7u64
+    // And a bun does not.
+    if look.style == .Bun && kind == 4u64 { 0u64 } else { kind }
+}
+
+/// Repaints whatever hair a costume would leave showing.
+fn blood_cover(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool, ink: ui.Color) {
+    if look.style == .Bun { p.disc(x - m * 3.0, y - 8.5, 3.9, 3.7, ink) }
+    if look.style == .Long && back { side(mut p, x, m, -7.0, y - 1.0, 10.9, 11.2, ink) }
+    if back { return }
+    if look.style == .Long {
+        side(mut p, x, m, -6.7, y - 3.0, 2.4, 11.2, ink)
+        side(mut p, x, m, 4.4, y - 3.0, 2.3, 11.2, ink)
+        p.rect(x - 6.7, y + 5.8, 13.4, 2.4, ink)
+    }
+    side(mut p, x, m, -6.0, y - 3.2, 3.0, 5.0, ink)
+}
+
+fn blood_eyes(mut p: Pen, x: f32, y: f32, m: f32, ink: ui.Color) {
+    side(mut p, x, m, -1.4, y - 0.2, 1.9, 2.5, ink)
+    side(mut p, x, m, 2.8, y - 0.2, 1.9, 2.5, ink)
+}
+
+fn blood_fangs(mut p: Pen, x: f32, y: f32, m: f32) {
+    side(mut p, x, m, -0.4, y + 3.2, 3.8, 0.8, hex(0x7A1830u32))
+    side(mut p, x, m, -0.2, y + 3.6, 1.0, 1.7, hex(0xFFFFFFu32))
+    side(mut p, x, m, 2.2, y + 3.6, 1.0, 1.7, hex(0xFFFFFFu32))
+}
+
+/// Pointed ear on either side of the head.
+fn blood_ears(mut p: Pen, x: f32, y: f32, h: f32, ink: ui.Color, inner: ui.Color) {
+    for s in 0..2u64 {
+        let m: f32 = if s == 0u64 { 1.0 } else { -1.0 }
+        p.quad((x + m * 1.2, y - 4.6), (x + m * 5.4, y - 6.0 - h), (x + m * 6.4, y - 2.0), (x + m * 3.0, y - 1.6), ink)
+        p.quad((x + m * 3.0, y - 5.0), (x + m * 5.0, y - 4.2 - h), (x + m * 5.4, y - 3.2), (x + m * 5.4, y - 3.2), inner)
+    }
+}
+
+fn blood_head(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let night = hex(BLOOD_NIGHT)
+    let bone = hex(BLOOD_BONE)
+    match blood_kind(look) {
+        0 => {
+            let hair = hex(0x1F1A28u32)
+            blood_cover(mut p, x, y, look, m, back, hair)
+            p.disc(x - m * 0.8, y - 4.0, 6.3, 4.4, hair)
+            if back {
+                p.disc(x - m * 1.0, y - 1.0, 5.9, 6.2, hair)
+            } else {
+                p.quad((x + m * 0.4, y - 1.6), (x + m * 3.2, y - 1.6), (x + m * 1.8, y + 0.2), (x + m * 1.8, y + 0.2), hair)
+                blood_fangs(mut p, x, y, m)
+            }
+            side(mut p, x, m, -3.2, y - 6.8, 4.2, 1.0, tint(hair, 0.4))
+        }
+        1 => {
+            blood_cover(mut p, x, y, look, m, back, night)
+            blood_ears(mut p, x, y, 5.0, night, hex(0xD98AA8u32))
+            p.disc(x, y - 4.2, 6.4, 4.0, night)
+            if back { p.disc(x - m * 0.8, y - 0.8, 6.0, 6.2, night) } else { blood_fangs(mut p, x, y, m) }
+        }
+        2 => {
+            let fur = hex(0x8A6248u32)
+            blood_cover(mut p, x, y, look, m, back, fur)
+            blood_ears(mut p, x, y, 3.6, fur, hex(0xE2A98Cu32))
+            p.disc(x, y, 6.4, 6.6, fur)
+            p.quad((x - 5.6, y + 1.0), (x - 8.2, y + 5.6), (x - 3.0, y + 6.0), (x - 2.0, y + 2.0), fur)
+            p.quad((x + 5.6, y + 1.0), (x + 2.0, y + 2.0), (x + 3.0, y + 6.0), (x + 8.2, y + 5.6), fur)
+            if back {
+                p.rect(x - 1.0, y - 5.0, 2.0, 8.0, shade(fur, 0.3))
+            } else {
+                blood_eyes(mut p, x, y - 1.6, m, hex(0x20222Du32))
+                p.disc(x + m * 2.4, y + 2.8, 4.0, 2.8, hex(0xE6C6A2u32))
+                side(mut p, x, m, 2.8, y + 0.4, 2.8, 1.9, hex(0x20222Du32))
+                side(mut p, x, m, 1.6, y + 3.8, 1.0, 1.7, hex(0xFFFFFFu32))
+                side(mut p, x, m, 4.0, y + 3.8, 1.0, 1.7, hex(0xFFFFFFu32))
+            }
+        }
+        3 => {
+            blood_cover(mut p, x, y, look, m, back, bone)
+            p.disc(x, y - 0.4, 6.3, 6.8, bone)
+            let line = hex(0xB9A588u32)
+            p.quad((x - 5.6, y - 4.2), (x + 5.0, y - 5.4), (x + 5.4, y - 4.4), (x - 5.8, y - 3.2), line)
+            p.quad((x - 5.4, y + 2.8), (x + 5.6, y + 4.0), (x + 5.0, y + 5.0), (x - 5.0, y + 3.8), line)
+            // A loose end flutters.
+            let flap = (p.tick % 4u64 / 2u64).to_f32() * 1.6
+            p.quad((x - m * 5.0, y - 1.0), (x - m * 11.0, y + 2.0 - flap), (x - m * 10.4, y + 4.2 - flap), (x - m * 5.0, y + 1.4), bone)
+            if back {
+                p.quad((x - 6.2, y - 0.4), (x + 6.2, y - 1.6), (x + 6.2, y - 0.6), (x - 6.2, y + 0.6), line)
+            } else {
+                side(mut p, x, m, -3.4, y - 1.8, 9.4, 4.0, hex(0x3A2F3Au32))
+                blood_eyes(mut p, x, y - 0.6, m, hex(0xFFD166u32))
+            }
+        }
+        4 => {
+            let felt = hex(0x3B2A55u32)
+            p.disc(x, y - 4.4, 11.0, 3.4, shade(felt, 0.35))
+            p.disc(x, y - 5.0, 10.6, 2.9, felt)
+            p.quad((x - 6.2, y - 5.4), (x - 3.0, y - 13.0), (x + 3.4, y - 12.4), (x + 6.2, y - 5.4), felt)
+            p.quad((x - 3.0, y - 13.0), (x - m * 4.4, y - 19.0), (x - m * 4.4, y - 19.0), (x + 3.4, y - 12.4), tint(felt, 0.12))
+            p.quad((x - 6.2, y - 5.6), (x - 5.4, y - 8.0), (x + 5.4, y - 8.0), (x + 6.2, y - 5.6), look.shirt)
+            side(mut p, x, m, 0.0, y - 8.4, 3.2, 3.0, hex(BLOOD_GOLD))
+        }
+        5 => {
+            let sheet = hex(0xF4F2FAu32)
+            blood_cover(mut p, x, y, look, m, back, sheet)
+            p.disc(x, y - 1.0, 7.2, 7.8, sheet)
+            p.quad((x - 7.2, y - 1.0), (x + 7.2, y - 1.0), (x + 7.8, y + 8.0), (x - 7.8, y + 8.0), sheet)
+            side(mut p, x, m, -7.4, y - 1.0, 2.4, 9.0, hex(0xCFCBE0u32))
+            if !back {
+                p.disc(x + m * 0.2, y + 0.6, 1.4, 2.2, hex(0x20222Du32))
+                p.disc(x + m * 4.4, y + 0.6, 1.4, 2.2, hex(0x20222Du32))
+                p.disc(x + m * 2.4, y + 4.6, 1.3, 1.3, hex(0x20222Du32))
+                side(mut p, x, m, -2.6, y + 2.8, 2.0, 1.2, hex(0xF5A9BEu32))
+            }
+        }
+        _ => {
+            let green = hex(0x8CC274u32)
+            let hair = hex(0x25202Eu32)
+            blood_cover(mut p, x, y, look, m, back, hair)
+            p.rect(x - 8.0, y + 1.6, 16.0, 2.4, hex(0xAEB6C6u32))
+            p.rect(x - 5.8, y - 6.0, 11.6, 12.4, green)
+            if back {
+                p.rect(x - 7.0, y - 8.0, 14.0, 10.6, hair)
+                side(mut p, x, m, -4.0, y + 4.0, 7.0, 0.9, shade(green, 0.5))
+            } else {
+                p.rect(x - 6.2, y - 8.0, 12.4, 4.0, hair)
+                for i in 0..3u64 { p.rect(x - 5.4 + i.to_f32() * 4.2, y - 4.2, 2.4, 1.6, hair) }
+                blood_eyes(mut p, x, y, m, hex(0x20222Du32))
+                side(mut p, x, m, -0.6, y + 4.0, 4.4, 0.9, shade(green, 0.55))
+                side(mut p, x, m, -4.6, y - 1.4, 3.0, 0.8, shade(green, 0.55))
+                side(mut p, x, m, -3.6, y - 2.4, 0.8, 2.8, shade(green, 0.55))
+            }
+        }
+    }
+}
+
+fn blood_body(mut p: Pen, x: f32, y: f32, look: Look, m: f32, back: bool) {
+    let night = hex(BLOOD_NIGHT)
+    let red = hex(BLOOD_RED)
+    let bone = hex(BLOOD_BONE)
+    let shirt = look.shirt
+    let stir = (p.tick % 4u64 / 2u64).to_f32() * 0.8
+    match blood_kind(look) {
+        0 => {
+            // The cape keeps the agent's colour.
+            if back {
+                p.quad((x - 5.5, y), (x + 5.5, y), (x + 8.0 + stir, y + 17.0), (x - 8.0 + stir, y + 17.0), shirt)
+                p.quad((x - 8.0 + stir, y + 15.4), (x + 8.0 + stir, y + 15.4), (x + 8.0 + stir, y + 17.4), (x - 8.0 + stir, y + 17.4), red)
+                p.quad((x - 1.6, y + 1.0), (x - 0.6, y + 1.0), (x - 1.8 + stir, y + 15.4), (x - 3.4 + stir, y + 15.4), shade(shirt, 0.35))
+                p.quad((x + 2.0, y + 1.0), (x + 3.0, y + 1.0), (x + 5.0 + stir, y + 15.4), (x + 3.4 + stir, y + 15.4), shade(shirt, 0.35))
+            } else {
+                p.quad((x - 5.0, y), (x - 3.4, y), (x - 5.6 + stir, y + 19.0), (x - 9.4 + stir, y + 19.0), night)
+                p.quad((x + 3.4, y), (x + 5.0, y), (x + 9.4 + stir, y + 19.0), (x + 5.6 + stir, y + 19.0), night)
+                p.quad((x - 1.4, y + 1.0), (x + 3.2, y + 4.6), (x + 3.2, y + 1.0), (x - 1.4, y + 4.6), red)
+            }
+            p.quad((x - 8.0, y - 5.0), (x - 0.5, y - 0.5), (x - 0.5, y + 2.4), (x - 5.0, y + 2.4), night)
+            p.quad((x + 8.0, y - 5.0), (x + 5.0, y + 2.4), (x + 0.5, y + 2.4), (x + 0.5, y - 0.5), night)
+            p.quad((x - 7.4, y - 4.0), (x - 1.0, y + 0.2), (x - 1.0, y + 1.2), (x - 6.4, y - 1.6), red)
+            p.quad((x + 7.4, y - 4.0), (x + 6.4, y - 1.6), (x + 1.0, y + 1.2), (x + 1.0, y + 0.2), red)
+        }
+        1 => {
+            let up = stir * 2.0
+            for s in 0..2u64 {
+                let k: f32 = if s == 0u64 { 1.0 } else { -1.0 }
+                let root = x + k * if back { 1.6 } else { 5.0 }
+                p.quad((root, y + 3.0), (root + k * 7.0, y - 3.0 - up), (root + k * 8.0, y + 8.0), (root, y + 8.0), hex(0x54386Eu32))
+                p.quad((root + k * 7.0, y - 3.0 - up), (root + k * 13.0, y + 2.0 - up), (root + k * 11.0, y + 10.0 - up), (root + k * 7.6, y + 6.0), hex(0x6B4A8Au32))
+            }
+        }
+        2 => {
+            let fur = hex(0x8A6248u32)
+            if back {
+                p.quad((x + 2.0, y + 12.0), (x + 9.0 + stir * 2.0, y + 7.0), (x + 12.0 + stir * 2.0, y + 9.0), (x + 4.0, y + 16.0), fur)
+                p.quad((x - 5.0, y - 1.0), (x + 5.0, y - 1.0), (x + 2.0, y + 4.0), (x - 2.0, y + 4.0), fur)
+            } else {
+                p.quad((x - 4.0, y), (x + 4.0, y), (x + 0.6, y + 6.5), (x - 0.6, y + 6.5), hex(0xE6C6A2u32))
+            }
+            for i in 0..3u64 {
+                let a = x - 5.0 + i.to_f32() * 3.4
+                p.quad((a, y + 15.6), (a + 1.6, y + 12.4), (a + 3.2, y + 15.6), (a + 3.2, y + 15.6), fur)
+            }
+        }
+        3 => {
+            p.quad((x - 5.0, y + 1.0), (x + 5.0, y + 5.0), (x + 5.4, y + 7.6), (x - 5.0, y + 3.6), bone)
+            p.quad((x - 5.6, y + 11.0), (x + 5.8, y + 8.6), (x + 6.0, y + 11.0), (x - 5.6, y + 13.4), bone)
+        }
+        4 => {
+            let felt = hex(0x3B2A55u32)
+            p.quad((x - 4.6, y - 0.5), (x + 4.6, y - 0.5), (x + 7.0, y + 4.0), (x - 7.0, y + 4.0), felt)
+            p.rect(x - 5.4, y + 10.6, 10.8, 2.6, felt)
+            if !back { side(mut p, x, m, -0.4, y + 10.0, 3.6, 3.8, hex(BLOOD_GOLD)) }
+        }
+        5 => {
+            let sheet = hex(0xF4F2FAu32)
+            p.quad((x - 5.5, y - 1.0), (x + 5.5, y - 1.0), (x + 8.0, y + 5.0), (x - 8.0, y + 5.0), sheet)
+            for i in 0..4u64 {
+                let a = x - 8.0 + i.to_f32() * 4.0
+                p.quad((a, y + 5.0), (a + 4.0, y + 5.0), (a + 2.6, y + 7.6 + stir), (a + 1.4, y + 7.6 + stir), sheet)
+            }
+        }
+        _ => {
+            let coat = hex(0x4A4152u32)
+            if back {
+                p.rect(x - 4.0, y + 4.0, 5.4, 5.4, coat)
+                p.rect(x - 5.0, y + 5.4, 7.4, 0.8, bone)
+                p.rect(x - 5.0, y + 7.6, 7.4, 0.8, bone)
+            } else {
+                p.quad((x - 5.0, y), (x - 1.8, y), (x - 3.0, y + 15.4), (x - 5.0, y + 15.4), coat)
+                p.quad((x + 1.8, y), (x + 5.0, y), (x + 5.0, y + 15.4), (x + 3.0, y + 15.4), coat)
+            }
+        }
+    }
+}
+
+/// Convex six-sided box, corners listed clockwise from above.
+fn blood_prism(mut p: Pen, u: f32, v: f32, pts: [(f32, f32); 6], k: f32, z: f32, h: f32, ink: ui.Color) {
+    for i in 0..6u64 {
+        let a = pts[i]
+        let b = pts[(i + 1u64) % 6u64]
+        // Outward normal is (dv, -du): skip the sides that face away.
+        let nu = b.1 - a.1
+        let nv = a.0 - b.0
+        if nu + nv <= 0.0 { continue }
+        let dim: f32 = if nu > nv { 0.36 } else { 0.18 }
+        p.quad(p.at(u + a.0 * k, v + a.1 * k, z + h), p.at(u + b.0 * k, v + b.1 * k, z + h), p.at(u + b.0 * k, v + b.1 * k, z), p.at(u + a.0 * k, v + a.1 * k, z), shade(ink, dim))
+    }
+    let t = z + h
+    p.quad(p.at(u + pts[0].0 * k, v + pts[0].1 * k, t), p.at(u + pts[1].0 * k, v + pts[1].1 * k, t), p.at(u + pts[2].0 * k, v + pts[2].1 * k, t), p.at(u + pts[3].0 * k, v + pts[3].1 * k, t), ink)
+    p.quad(p.at(u + pts[0].0 * k, v + pts[0].1 * k, t), p.at(u + pts[3].0 * k, v + pts[3].1 * k, t), p.at(u + pts[4].0 * k, v + pts[4].1 * k, t), p.at(u + pts[5].0 * k, v + pts[5].1 * k, t), ink)
+}
+
+const BLOOD_COFFIN: [(f32, f32); 6] = [(-34.0, -8.0), (-16.0, -15.0), (34.0, -8.0), (34.0, 8.0), (-16.0, 15.0), (-34.0, 8.0)]
+
+fn blood_piece_coffin(mut p: Pen, u: f32, v: f32) {
+    let wood = hex(0x8A4B38u32)
+    let gold = hex(BLOOD_GOLD)
+    // The lid lies behind.
+    paint_shadow(mut p, u - 30.0, v - 34.0, 64.0, 26.0)
+    blood_prism(mut p, u + 2.0, v - 22.0, BLOOD_COFFIN, 0.86, 0.0, 4.0, shade(wood, 0.12))
+    let (bx, by) = p.at(u - 10.0, v - 22.0, 4.0)
+    blood_bat(mut p, bx, by, 1.2, 0u64, gold)
+    paint_shadow(mut p, u - 32.0, v - 8.0, 70.0, 28.0)
+    blood_prism(mut p, u, v + 6.0, BLOOD_COFFIN, 1.0, 0.0, 13.0, wood)
+    p.face_v(u - 6.0, v + 18.4, 9.0, 6.0, 2.0, gold)
+    p.face_v(u + 16.0, v + 16.0, 9.0, 6.0, 2.0, gold)
+    blood_prism(mut p, u, v + 6.0, BLOOD_COFFIN, 0.86, 13.0, 0.2, hex(0x9E1D3Au32))
+    p.block(u - 26.0, v - 1.0, 12.0, 14.0, 13.0, 4.0, hex(0xFBF4F0u32))
+    p.flat(u - 23.0, v + 2.0, 5.0, 7.0, 17.1, hex(0xE4DBE6u32))
+    // Patchwork blanket.
+    p.block(u - 8.0, v - 5.0, 37.0, 22.0, 13.0, 3.5, hex(0x6A55A8u32))
+    p.flat(u - 8.0, v - 5.0, 6.0, 22.0, 16.6, hex(0xF3E9DCu32))
+    for i in 0..6u64 {
+        let ink = if i % 2u64 == 0u64 { hex(0x8B74CCu32) } else { hex(0xD98AA8u32) }
+        p.flat(u + 1.0 + (i / 2u64).to_f32() * 9.0, v - 3.0 + ((i + i / 2u64) % 2u64).to_f32() * 10.0, 7.0, 8.0, 16.6, ink)
+    }
+    // Slippers.
+    p.block(u - 18.0, v + 28.0, 8.0, 4.0, 0.0, 3.0, hex(0xF5A9BEu32))
+    p.block(u - 16.0, v + 34.0, 8.0, 4.0, 0.0, 3.0, hex(0xF5A9BEu32))
+    let (cx, cy) = p.at(u + 26.0, v + 32.0, 0.0)
+    p.disc(cx, cy, 5.0, 2.5, gold)
+    blood_candle(mut p, cx, cy, 9.0, 1u64)
+}
+
+fn blood_chair(mut p: Pen, u: f32, v: f32) {
+    let wood = hex(0x5A3040u32)
+    p.block(u - 7.0, v - 8.0, 14.0, 3.0, 0.0, 32.0, wood)
+    p.face_v(u - 5.0, v - 5.0, 10.0, 15.0, 14.0, hex(0xC02643u32))
+    p.block(u - 7.0, v - 5.0, 14.0, 11.0, 0.0, 11.0, wood)
+    p.flat(u - 6.0, v - 5.0, 12.0, 10.0, 11.1, hex(0xC02643u32))
+    for s in 0..2u64 {
+        let (x, y) = p.at(u - 5.5 + s.to_f32() * 11.0, v - 6.0, 32.0)
+        p.disc(x, y - 1.0, 2.0, 2.0, hex(BLOOD_GOLD))
+    }
+}
+
+fn blood_piece_banquet(mut p: Pen, u: f32, v: f32) {
+    let wood = hex(0x86492Fu32)
+    let gold = hex(BLOOD_GOLD)
+    blood_chair(mut p, u - 18.0, v - 20.0)
+    blood_chair(mut p, u + 16.0, v - 20.0)
+    paint_shadow(mut p, u - 34.0, v - 10.0, 74.0, 28.0)
+    p.block(u - 32.0, v - 8.0, 6.0, 18.0, 0.0, 16.0, shade(wood, 0.35))
+    p.block(u + 26.0, v - 8.0, 6.0, 18.0, 0.0, 16.0, shade(wood, 0.35))
+    p.block(u - 37.0, v - 12.0, 74.0, 26.0, 16.0, 3.0, wood)
+    p.flat(u - 37.0, v - 4.0, 74.0, 10.0, 19.1, hex(0xB71F3Bu32))
+    p.face_u(u + 37.0, v - 4.0, 10.0, 9.0, 10.1, hex(0x8C1A35u32))
+    p.face_u(u + 37.0, v - 4.0, 10.0, 8.0, 1.6, gold)
+    for i in 0..4u64 {
+        let a = u - 20.0 + (i % 2u64).to_f32() * 34.0
+        let b = v - 8.0 + (i / 2u64).to_f32() * 18.0
+        let (x, y) = p.at(a, b, 19.2)
+        p.disc(x, y, 5.4, 2.7, hex(BLOOD_BONE))
+        p.disc(x, y, 3.4, 1.7, hex(if i % 3u64 == 0u64 { 0x8E2A46u32 } else { 0xE8871Eu32 }))
+        let (gx, gy) = p.at(a + 9.0, b, 19.2)
+        blood_goblet(mut p, gx, gy, 0.85)
+    }
+    let (x, y) = p.at(u, v + 1.0, 19.2)
+    p.disc(x, y, 6.0, 3.0, shade(gold, 0.2))
+    p.rect(x - 1.1, y - 14.0, 2.2, 14.0, gold)
+    p.rect(x - 11.0, y - 11.0, 22.0, 1.8, gold)
+    for i in 0..3u64 {
+        let cx = x - 10.0 + i.to_f32() * 10.0
+        let cy = y - if i == 1u64 { 14.0 } else { 11.0 }
+        p.rect(cx - 2.6, cy - 1.0, 5.2, 1.8, gold)
+        blood_candle(mut p, cx, cy - 1.0, 8.0, i)
+    }
+    paint_shadow(mut p, u - 20.0, v + 22.0, 14.0, 13.0)
+    paint_shadow(mut p, u + 14.0, v + 22.0, 14.0, 13.0)
+    for i in 0..2u64 {
+        let a = u - 24.0 + i.to_f32() * 34.0
+        p.block(a, v + 20.0, 14.0, 12.0, 0.0, 9.0, hex(0x5A3040u32))
+        p.block(a, v + 20.0, 14.0, 12.0, 9.0, 2.5, hex(0xC02643u32))
+    }
+}
+
+fn blood_piece_cauldron(mut p: Pen, u: f32, v: f32) {
+    let iron = hex(BLOOD_IRON)
+    let brew = hex(0x7BE05Bu32)
+    // Shelf of potions behind the pot.
+    paint_shadow(mut p, u - 34.0, v - 34.0, 68.0, 14.0)
+    p.block(u - 34.0, v - 36.0, 66.0, 11.0, 0.0, 15.0, hex(BLOOD_OAK))
+    p.face_v(u - 31.0, v - 25.0, 28.0, 2.5, 10.0, hex(0x3E2220u32))
+    p.face_v(u + 1.0, v - 25.0, 28.0, 2.5, 10.0, hex(0x3E2220u32))
+    let books: [u32; 6] = [0xB71F3Bu32, 0x6A55A8u32, 0x2BA38Fu32, 0xE0A93Fu32, 0x3F6FD8u32, 0xD98AA8u32]
+    for i in 0..10u64 {
+        let a = u - 30.0 + i.to_f32() * 5.2 + if i > 4u64 { 6.0 } else { 0.0 }
+        p.face_v(a, v - 25.0, 4.2, 2.5, 7.0 + (i * 3u64 % 4u64).to_f32() * 0.8, hex(books[i % 6u64]))
+    }
+    let liquids: [u32; 4] = [0xD4213Du32, 0x5FD6DEu32, 0xB57BEEu32, 0xF2B64Bu32]
+    for i in 0..4u64 {
+        let (x, y) = p.at(u - 26.0 + i.to_f32() * 16.0, v - 30.0, 15.0)
+        p.rect(x - 1.4, y - 10.0, 2.8, 5.0, hex(0xD5E2EAu32))
+        p.rect(x - 1.8, y - 11.4, 3.6, 2.0, hex(0xA9713Fu32))
+        p.disc(x, y - 3.6, 4.4, 4.0, hex(liquids[i]))
+        p.rect(x - 2.6, y - 5.4, 1.4, 2.4, hex(0xFFFFFFu32))
+    }
+    let (x, y) = p.at(u + 2.0, v + 8.0, 0.0)
+    p.disc(x, y + 1.0, 27.0, 13.5, ui.Color.from_rgb(0x000000u32, 0.28))
+    // Embers and logs.
+    limb(mut p, (x - 20.0, y + 4.0), (x + 18.0, y + 9.0), 5.0, hex(0x6B3F2Au32))
+    limb(mut p, (x - 17.0, y + 10.0), (x + 20.0, y + 3.0), 5.0, hex(0x86512Fu32))
+    for i in 0..4u64 { blood_flame(mut p, x - 13.0 + i.to_f32() * 8.6, y + 6.0 - (i % 2u64).to_f32() * 2.0, 1.9, i) }
+    p.disc(x, y - 15.0, 22.0, 17.0, shade(iron, 0.3))
+    p.disc(x - 3.0, y - 16.0, 17.5, 14.0, iron)
+    p.disc(x - 9.0, y - 17.0, 3.0, 6.0, tint(iron, 0.22))
+    p.disc(x, y - 27.0, 21.0, 9.5, tint(iron, 0.18))
+    p.disc(x, y - 27.0, 17.5, 7.4, shade(brew, 0.25))
+    p.disc(x, y - 26.2, 16.0, 6.0, brew)
+    limb(mut p, (x + 7.0, y - 26.0), (x + 17.0, y - 47.0), 2.6, hex(0xA9713Fu32))
+    for i in 0..5u64 {
+        let phase = (p.tick + i * 2u64) % 5u64
+        let bx = x - 12.0 + (i * 7u64 % 5u64).to_f32() * 5.2
+        let by = y - 27.0 - phase.to_f32() * 4.0
+        let size = 3.2 - phase.to_f32() * 0.45
+        p.disc(bx, by, size, size, tint(brew, 0.3))
+        p.rect(bx - size * 0.5, by - size * 0.5, 1.0, 1.0, hex(0xFFFFFFu32))
+    }
+}
+
+fn blood_piece_donor(mut p: Pen, u: f32, v: f32) {
+    let pad = hex(0xC92A48u32)
+    let steel = hex(0xAEB6C6u32)
+    // Pole, pouch and tube.
+    let (x, y) = p.at(u - 20.0, v - 24.0, 0.0)
+    p.disc(x, y, 9.0, 4.5, shade(steel, 0.4))
+    p.rect(x - 1.0, y - 60.0, 2.0, 60.0, steel)
+    p.rect(x - 9.0, y - 60.0, 18.0, 2.0, steel)
+    blood_pouch(mut p, x + 7.0, y - 56.0, 1.5)
+    // Reclining chair, head on the left.
+    paint_shadow(mut p, u - 34.0, v - 10.0, 66.0, 26.0)
+    p.block(u - 22.0, v - 6.0, 34.0, 16.0, 0.0, 9.0, hex(BLOOD_IRON))
+    p.block(u - 18.0, v - 11.0, 36.0, 4.0, 14.0, 9.0, shade(pad, 0.25))
+    let a = (u - 18.0, u - 36.0)
+    p.quad(p.at(a.1, v - 7.0, 38.0), p.at(a.0, v - 7.0, 15.0), p.at(a.0, v + 11.0, 15.0), p.at(a.1, v + 11.0, 38.0), pad)
+    p.quad(p.at(a.1, v + 11.0, 38.0), p.at(a.0, v + 11.0, 15.0), p.at(a.0, v + 11.0, 9.0), p.at(a.1 - 3.0, v + 11.0, 34.0), shade(pad, 0.3))
+    p.quad(p.at(a.1 + 1.6, v - 4.0, 36.2), p.at(a.1 + 7.6, v - 4.0, 28.5), p.at(a.1 + 7.6, v + 8.0, 28.5), p.at(a.1 + 1.6, v + 8.0, 36.2), hex(0xFBF4F0u32))
+    p.block(u - 18.0, v - 7.0, 38.0, 18.0, 9.0, 6.0, pad)
+    p.flat(u - 2.0, v - 7.0, 1.4, 18.0, 15.1, shade(pad, 0.25))
+    p.quad(p.at(u + 20.0, v - 7.0, 15.0), p.at(u + 32.0, v - 7.0, 7.0), p.at(u + 32.0, v + 11.0, 7.0), p.at(u + 20.0, v + 11.0, 15.0), tint(pad, 0.12))
+    p.quad(p.at(u + 20.0, v + 11.0, 15.0), p.at(u + 32.0, v + 11.0, 7.0), p.at(u + 32.0, v + 11.0, 3.0), p.at(u + 20.0, v + 11.0, 9.0), shade(pad, 0.3))
+    p.block(u - 14.0, v + 11.0, 28.0, 5.0, 12.0, 9.0, shade(pad, 0.1))
+    let (tx, ty) = p.at(u + 4.0, v + 13.0, 21.0)
+    let red = hex(BLOOD_RED)
+    limb(mut p, (x + 7.0, y - 39.5), (x + 9.0, y - 26.0), 1.4, red)
+    limb(mut p, (x + 9.0, y - 26.0), (tx, ty), 1.4, red)
+    p.rect(tx - 2.6, ty - 1.4, 5.2, 2.6, hex(BLOOD_BONE))
+    // A reward for the brave: cookies and juice.
+    let t = (u + 16.0, v + 28.0)
+    paint_shadow(mut p, t.0 - 9.0, t.1 - 7.0, 24.0, 20.0)
+    p.block(t.0 - 8.0, t.1 - 6.0, 16.0, 12.0, 0.0, 12.0, shade(hex(BLOOD_OAK), 0.2))
+    p.block(t.0 - 11.0, t.1 - 8.0, 22.0, 16.0, 12.0, 2.0, hex(0xC98645u32))
+    let (cx, cy) = p.at(t.0 - 2.0, t.1 + 1.0, 14.0)
+    p.disc(cx, cy, 9.0, 4.5, hex(0xFFFFFFu32))
+    for i in 0..3u64 {
+        let kx = cx - 4.0 + (i % 2u64).to_f32() * 7.0 - (i / 2u64).to_f32() * -3.0
+        let ky = cy - 0.8 - (i / 2u64).to_f32() * 3.0
+        p.disc(kx, ky + 0.8, 3.9, 2.4, hex(0xA9692Fu32))
+        p.disc(kx, ky, 3.9, 2.4, hex(0xDDA05Au32))
+        p.rect(kx - 1.8, ky - 0.8, 1.2, 1.0, hex(0x4A2A1Eu32))
+        p.rect(kx + 0.8, ky, 1.2, 1.0, hex(0x4A2A1Eu32))
+    }
+    p.block(t.0 + 5.0, t.1 - 6.0, 4.0, 4.0, 14.0, 8.0, hex(0xE8871Eu32))
+}
+
+fn blood_piece(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    match kind {
+        0 => blood_piece_banquet(mut p, u, v)
+        // Low, since it can stand in front of the door.
+        1 => blood_piece_coffin(mut p, u, v)
+        2 => blood_piece_cauldron(mut p, u, v)
+        _ => blood_piece_donor(mut p, u, v)
+    }
+    true
+}
+
+fn blood_keepsake(mut p: Pen, kind: u64, u: f32, v: f32) -> bool {
+    let (x, y) = p.at(u, v, 0.0)
+    let gold = hex(BLOOD_GOLD)
+    let bone = hex(BLOOD_BONE)
+    let black = hex(0x20222Du32)
+    p.disc(x, y, 8.0, 4.0, ui.Color.from_rgb(0x000000u32, 0.25))
+    match kind {
+        0 => {
+            // Garlic under glass, handled with care.
+            p.block(u - 6.0, v - 6.0, 12.0, 12.0, 0.0, 4.0, hex(BLOOD_OAK))
+            p.disc(x, y - 9.0, 5.4, 4.6, hex(0xFBF4F0u32))
+            p.quad((x - 3.4, y - 12.0), (x - 0.8, y - 18.0), (x + 0.8, y - 18.0), (x + 3.4, y - 12.0), hex(0xFBF4F0u32))
+            p.rect(x - 0.5, y - 13.0, 1.0, 8.0, hex(0xCDB9D6u32))
+            p.rect(x + 2.4, y - 11.0, 1.0, 5.0, hex(0xCDB9D6u32))
+            p.rect(x - 8.5, y - 24.0, 17.0, 19.0, ui.Color.from_rgb(0xBFE6FFu32, 0.26))
+            p.disc(x, y - 24.0, 8.5, 4.6, ui.Color.from_rgb(0xBFE6FFu32, 0.38))
+            p.rect(x - 6.4, y - 22.0, 1.6, 12.0, ui.Color.from_rgb(0xFFFFFFu32, 0.6))
+            p.disc(x, y - 29.0, 1.9, 1.9, gold)
+        }
+        1 => {
+            // Carved pumpkin.
+            let orange = hex(0xF0832Bu32)
+            p.disc(x - 4.5, y - 7.0, 6.0, 7.0, shade(orange, 0.2))
+            p.disc(x + 4.5, y - 7.0, 6.0, 7.0, shade(orange, 0.2))
+            p.disc(x, y - 7.0, 6.6, 7.6, orange)
+            p.rect(x - 1.2, y - 18.0, 2.6, 4.4, hex(0x4F8A3Cu32))
+            let lit = if p.tick % 4u64 < 2u64 { hex(0xFFE27Au32) } else { hex(0xFFD158u32) }
+            p.quad((x - 5.4, y - 7.6), (x - 3.4, y - 11.4), (x - 1.4, y - 7.6), (x - 1.4, y - 7.6), lit)
+            p.quad((x + 1.4, y - 7.6), (x + 3.4, y - 11.4), (x + 5.4, y - 7.6), (x + 5.4, y - 7.6), lit)
+            p.quad((x - 6.0, y - 5.4), (x + 6.0, y - 5.4), (x + 3.4, y - 2.0), (x - 3.4, y - 2.0), lit)
+            p.rect(x - 2.4, y - 5.4, 1.8, 1.6, orange)
+            p.rect(x + 1.0, y - 3.6, 1.8, 1.6, orange)
+        }
+        2 => {
+            // Skull that holds a candle.
+            p.block(u - 6.0, v - 6.0, 12.0, 12.0, 0.0, 3.0, hex(0x5A3040u32))
+            p.rect(x - 3.6, y - 8.0, 7.2, 5.0, shade(bone, 0.1))
+            p.disc(x, y - 11.0, 7.0, 6.0, bone)
+            p.disc(x - 2.8, y - 10.4, 1.9, 2.1, black)
+            p.disc(x + 2.8, y - 10.4, 1.9, 2.1, black)
+            p.rect(x - 0.7, y - 8.0, 1.4, 1.4, black)
+            p.rect(x - 1.8, y - 5.4, 0.8, 2.4, black)
+            p.rect(x + 1.0, y - 5.4, 0.8, 2.4, black)
+            p.disc(x, y - 16.6, 3.6, 1.6, hex(BLOOD_RED))
+            p.rect(x - 1.6, y - 23.0, 3.2, 6.5, hex(BLOOD_RED))
+            blood_flame(mut p, x, y - 23.0, 1.1, 0u64)
+        }
+        3 => {
+            // Pouch on its stand.
+            p.disc(x, y - 1.0, 6.0, 3.0, hex(0x8E99ABu32))
+            p.rect(x - 7.0, y - 28.0, 1.8, 27.0, hex(0xAEB6C6u32))
+            p.rect(x - 7.0, y - 28.0, 9.4, 1.8, hex(0xAEB6C6u32))
+            blood_pouch(mut p, x + 1.6, y - 25.0, 1.45)
+        }
+        4 => {
+            // Bat asleep on a perch, upside down.
+            p.disc(x, y - 1.0, 6.0, 3.0, hex(BLOOD_OAK))
+            p.rect(x - 9.0, y - 29.0, 2.0, 28.0, hex(BLOOD_OAK))
+            p.rect(x - 9.0, y - 30.0, 18.0, 2.0, hex(BLOOD_OAK))
+            let fur = hex(0x8E6BC4u32)
+            let doze = (p.tick % 4u64 / 2u64).to_f32() * 0.6
+            p.rect(x - 0.6, y - 29.0, 1.0, 4.0, black)
+            p.rect(x + 2.6, y - 29.0, 1.0, 4.0, black)
+            p.disc(x + 1.5, y - 20.0, 5.6 + doze, 6.6, shade(fur, 0.35))
+            p.disc(x + 1.5, y - 19.0, 3.0, 5.4, fur)
+            p.quad((x - 2.6, y - 11.0), (x - 2.4, y - 4.6), (x + 0.6, y - 9.0), (x + 0.6, y - 9.0), fur)
+            p.quad((x + 5.6, y - 11.0), (x + 5.4, y - 4.6), (x + 2.4, y - 9.0), (x + 2.4, y - 9.0), fur)
+            p.disc(x + 1.5, y - 12.0, 4.4, 4.0, fur)
+            p.rect(x - 0.9, y - 12.4, 1.8, 0.9, black)
+            p.rect(x + 2.3, y - 12.4, 1.8, 0.9, black)
+            p.rect(x + 0.3, y - 15.0, 0.8, 1.5, hex(0xFFFFFFu32))
+            p.rect(x + 2.0, y - 15.0, 0.8, 1.5, hex(0xFFFFFFu32))
+        }
+        _ => {
+            // Black rose.
+            p.block(u - 4.0, v - 4.0, 8.0, 8.0, 0.0, 8.0, hex(BLOOD_PALE))
+            p.face_v(u - 4.0, v + 4.0, 8.0, 3.0, 2.0, hex(BLOOD_RED))
+            p.rect(x - 0.8, y - 21.0, 1.6, 14.0, hex(0x3F8F50u32))
+            p.quad((x, y - 13.0), (x + 7.0, y - 17.0), (x + 6.0, y - 12.0), (x, y - 11.0), hex(0x57A862u32))
+            p.quad((x, y - 15.0), (x - 6.0, y - 18.0), (x - 6.0, y - 14.0), (x, y - 13.0), hex(0x3F8F50u32))
+            p.disc(x, y - 24.0, 6.4, 5.6, hex(0x4A2350u32))
+            p.disc(x, y - 25.4, 4.4, 3.6, hex(0x6B3472u32))
+            p.disc(x + 0.4, y - 26.0, 2.0, 1.6, hex(0xB0487Au32))
+        }
+    }
+    true
+}
+
+fn blood_totem(mut p: Pen, u: f32, v: f32) -> bool {
+    // Pipe organ.
+    let wood = hex(0x6B2E3Du32)
+    let gold = hex(BLOOD_GOLD)
+    paint_shadow(mut p, u - 9.0, v - 9.0, 24.0, 22.0)
+    p.block(u - 11.0, v - 10.0, 22.0, 11.0, 0.0, 28.0, wood)
+    let tall: [f32; 6] = [20.0, 26.0, 31.0, 31.0, 26.0, 20.0]
+    for i in 0..6u64 {
+        let a = u - 10.0 + i.to_f32() * 3.4
+        // Whichever pipe is playing glows a little.
+        let ink = if p.tick % 6u64 == i * 5u64 % 6u64 { tint(gold, 0.45) } else { gold }
+        p.block(a, v - 7.0, 2.7, 5.0, 28.0, tall[i], ink)
+        p.face_v(a + 0.6, v - 2.0, 1.5, 32.0, 3.0, hex(0x3E2220u32))
+    }
+    p.block(u - 11.0, v - 1.0, 22.0, 3.0, 26.0, 3.5, tint(wood, 0.15))
+    p.face_v(u - 6.0, v + 1.0, 12.0, 20.6, 6.0, hex(BLOOD_BONE))
+    p.block(u - 11.0, v + 1.0, 22.0, 8.0, 0.0, 17.0, wood)
+    p.flat(u - 10.0, v + 3.0, 20.0, 5.6, 17.1, hex(0xFBF6F0u32))
+    for i in 0..6u64 { p.flat(u - 8.4 + i.to_f32() * 3.1, v + 3.0, 1.4, 3.4, 17.2, hex(0x20222Du32)) }
+    blood_patch_v(mut p, u, v + 9.0)
+    let (x, y) = p.at(u + 9.0, v - 4.0, 56.0)
+    let rise = (p.tick % 5u64).to_f32() * 2.2
+    let ink = if p.dark { hex(0xFFE3A8u32) } else { hex(0x7A2F5Au32) }
+    p.disc(x + 3.0, y - rise, 2.2, 1.7, ink)
+    p.rect(x + 4.2, y - 7.5 - rise, 1.1, 7.5, ink)
+    p.rect(x + 4.2, y - 7.5 - rise, 4.0, 1.8, ink)
+    true
+}
+
+/// Red panel with a gold rim on the front of the organ.
+fn blood_patch_v(mut p: Pen, u: f32, v: f32) {
+    p.face_v(u - 8.0, v, 16.0, 3.0, 11.0, hex(BLOOD_GOLD))
+    p.face_v(u - 7.0, v, 14.0, 4.0, 9.0, hex(0xA31C38u32))
+}
+
+fn blood_kitchen(mut p: Pen) -> bool {
+    let u = COLS.to_f32() * CELL
+    let wood = hex(0x6B2E3Du32)
+    let gold = hex(BLOOD_GOLD)
+    let steel = hex(0xAEB6C6u32)
+    // Fridge with a glass door.
+    p.block(u + 8.0, 3.0, 24.0, 20.0, 0.0, 62.0, hex(0xD5CFE0u32))
+    p.face_v(u + 10.0, 23.0, 20.0, 5.0, 53.0, hex(0x2B2740u32))
+    p.face_v(u + 11.0, 23.0, 18.0, 6.0, 51.0, hex(0x5E7FA8u32))
+    for i in 0..9u64 {
+        let (x, y) = p.at(u + 14.2 + (i % 3u64).to_f32() * 5.8, 23.0, 54.0 - (i / 3u64).to_f32() * 17.0)
+        blood_pouch(mut p, x, y, 0.72)
+    }
+    for i in 0..3u64 { p.face_v(u + 11.0, 23.0, 18.0, 40.5 - i.to_f32() * 17.0, 1.4, hex(0xE8EEF6u32)) }
+    p.face_v(u + 27.0, 23.0, 1.8, 24.0, 16.0, steel)
+    // Pouches on tap over the bar.
+    p.block(u + 38.0, 0.0, 64.0, 9.0, 68.0, 4.0, wood)
+    for i in 0..4u64 {
+        let a = u + 47.0 + i.to_f32() * 15.0
+        let (x, y) = p.at(a, 9.0, 67.0)
+        blood_pouch(mut p, x, y, 1.15)
+        p.rect(x - 0.6, y + 12.4, 1.2, 9.0, hex(BLOOD_RED))
+    }
+    p.block(u + 38.0, 3.0, 64.0, 20.0, 0.0, 26.0, wood)
+    for i in 0..3u64 {
+        let a = u + 41.0 + i.to_f32() * 20.5
+        p.face_v(a, 23.0, 17.0, 4.0, 18.0, gold)
+        p.face_v(a + 1.0, 23.0, 15.0, 5.0, 16.0, hex(0x9E1D3Au32))
+        let (x, y) = p.at(a + 8.5, 23.0, 12.0)
+        p.disc(x, y, 3.0, 3.0, hex(BLOOD_BONE))
+        p.quad((x - 2.6, y - 1.4), (x, y - 6.4), (x + 2.6, y - 1.4), (x, y), hex(BLOOD_BONE))
+    }
+    p.block(u + 37.0, 2.0, 66.0, 22.0, 26.0, 3.0, hex(0xD9CFDCu32))
+    // Tap rail, one of them dripping into a glass.
+    p.block(u + 43.0, 7.0, 54.0, 4.0, 38.0, 4.0, gold)
+    p.block(u + 44.0, 7.0, 3.0, 4.0, 29.0, 9.0, gold)
+    p.block(u + 93.0, 7.0, 3.0, 4.0, 29.0, 9.0, gold)
+    for i in 0..4u64 {
+        let (x, y) = p.at(u + 47.5 + i.to_f32() * 15.0, 11.0, 40.0)
+        p.rect(x - 1.0, y - 2.0, 2.4, 5.0, steel)
+        p.rect(x - 1.4, y - 7.0, 3.2, 4.0, hex(0x20222Du32))
+    }
+    let (x, y) = p.at(u + 62.5, 11.0, 37.0)
+    let fall = (p.tick % 4u64).to_f32()
+    if fall < 3.0 { p.rect(x - 0.7, y + fall * 1.6, 1.8, 2.0, hex(BLOOD_RED)) }
+    for i in 0..3u64 {
+        let (gx, gy) = p.at(u + 64.0 + i.to_f32() * 13.0, 16.0, 29.0)
+        blood_goblet(mut p, gx, gy, 1.05)
+    }
+    true
+}
+
+fn blood_door(mut _p: Pen) -> bool {
+    false
+}
+
+fn blood_plant(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}
+
+fn blood_lowtable(mut _p: Pen, _u: f32, _v: f32) -> bool {
+    false
+}

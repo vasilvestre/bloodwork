@@ -94,6 +94,9 @@ fn tint(c: ui.Color, amount: f32) -> ui.Color {
 struct Pen {
     r: Room
     out: Vec<ui.engine.TriInst>
+    world: World = .Office
+    dark: bool = true
+    tick: u64 = 0
 }
 
 fn Pen.at(p: Pen, u: f32, v: f32, z: f32) -> (f32, f32) {
@@ -192,10 +195,10 @@ fn you_target(sel: u64) -> (f32, f32) {
 /// Builds the whole office. `you` and `agents` are the animated floor positions.
 fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> Vec<ui.engine.TriInst> {
     let r = room(s.projects.len())
-    let p = Pen { r, out: [] }
-    paint_shell(mut p, s.dark, wall_color(s))
-    paint_walls(mut p, s.dark)
-    if s.offices.len() > 1u64 { paint_door(mut p) }
+    let p = Pen { r, out: [], world: world_of(s), dark: s.dark, tick: s.tick }
+    paint_shell(mut p, wall_color(s))
+    dress_walls(mut p)
+    if s.offices.len() > 1u64 { if s.world == .Multiverse { paint_portal(mut p, next_world(s)) } else { paint_door(mut p) } }
     paint_floor(mut p, s, sel)
 
     let props: Vec<Placed> = []
@@ -216,7 +219,7 @@ fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> 
     }
     if sel != AWAY { props.push(Placed { prop: .You, u: you.0, v: you.1 }) }
     props.push(Placed { prop: .Kitchen, u: COLS.to_f32() * CELL + 50.0, v: 10.0 })
-    furnish(mut props, r, s.projects.len(), head_counts(s.sessions).2)
+    furnish(mut props, r, s.projects.len(), head_counts(s.sessions).2, p.world)
     props.push(Placed { prop: .Plant, u: r.u - 100.0, v: r.v - 12.0 })
     // Painter's order: farther from the camera first.
     props.sort_by_key({ q => ((q.u + q.v) * 16.0).to_u64() })
@@ -275,10 +278,10 @@ fn office_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>) -> 
                 let accent = palette(s.dark).accent
                 let (x, y) = p.at(q.u, q.v, 0.0)
                 p.disc(x, y, 13.0, 6.5, accent)
-                paint_stander(mut p, q.u, q.v, you_look(accent), if moving { heading(you, to) } else { (0.0, 1.0) }, swing, .Clipboard, s.tick)
+                paint_boss(mut p, q.u, q.v, if moving { heading(you, to) } else { (0.0, 1.0) }, swing)
             }
             .Plant => paint_plant(mut p, q.u, q.v)
-            .Kitchen => paint_kitchen(mut p)
+            .Kitchen => { if !dress_kitchen(mut p) { paint_kitchen(mut p) } }
             .Item { item } => paint_item(mut p, item, q.u, q.v)
         }
     }

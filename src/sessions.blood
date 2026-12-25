@@ -581,6 +581,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
         let round = 0u64
         let last: Vec<Session> = []
         while !done && !std.tasks.scope_token().is_cancelled() {
+            let now = std.time.wall_ns() / 1_000_000_000
             if round % SURVEY_ROUNDS == 0u64 {
                 let fresh = take_roll(home)
                 // An unreadable disk is not a reason to fire everyone.
@@ -589,7 +590,6 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
                     last = renumber(last, projects, fresh)
                     projects = fresh
                 }
-                let now = std.time.wall_ns() / 1_000_000_000
                 // Published with the sessions, whose numbers refer to it.
                 std.sync.Shared.with_mutex(board, |mut b| {
                     b.sessions = last.clone()
@@ -601,6 +601,12 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
             let sessions = discover_sessions(projects, Option.None, home, last)
             // A round costs about 0.5 s of CPU in CLI startups, so slow down while nothing changes.
             let pause = if sessions == last { POLL_QUIET_NS } else { POLL_NS }
+            mark_live(mut projects, sessions, now)
+            // Same roster numbering as before, only fresher dates.
+            std.sync.Shared.with_mutex(board, |mut b| {
+                b.roster = projects.clone()
+                b.now = now
+            })
             board_publish(board, sessions)
             last = sessions
             let woken = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), pause)
@@ -629,6 +635,10 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
                 s.now = seen.now
             }
             arrange(mut s, seen.sessions)
+            if s.page is .Archive {
+                let n = former_staff(s).len()
+                if s.cursor >= n { s.cursor = n.saturating_sub(1u64) }
+            }
             if ghost is .Some(sess) { s.sessions.push(Session { project: s.selected, ..sess.clone() }) }
             if draft_form(s) != form { s.form_moved = true }
         }
