@@ -34,7 +34,7 @@ test "notify passes hostile text as one plain argument" {
     assert args.len() == 4u64 && args[1] == "--" && args[2] == "opencode needs you"
     assert args[3] == "-é: $$(id) &lt;b&gt;&amp; \\\\074i\\\\076"
     let long = notify_args(Session { says: std.text.repeat("w", SAYS_MAX), ..agent_session("a", true) })
-    assert std.text.len(long[3]) <= NOTIFY_MAX + 3u64
+    assert long[3] == std.text.concat("a: ", std.text.repeat("w", SAYS_MAX))
 }
 
 // Has no notify-send, and no other command.

@@ -3,7 +3,6 @@ namespace app
 // Desktop notifications for sessions that start waiting. Run by `discover_worker`, never by the window.
 
 const NOTIFY_FILE: str = ".config/work-os/notify"
-const NOTIFY_MAX: u64 = 200
 
 /// What each agent already waited for. `None` until it first answered: that round only takes note.
 struct Waits {
@@ -64,6 +63,11 @@ fn plain_body(text: str) -> str {
     no_controls(text).replace("\\", "\\\\").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
+/// Flattened only: the notification shows the whole message, so nothing is clipped.
+fn one_line(text: str) -> str {
+    std.text.join(std.text.split_whitespace(clean_markdown(text)), " ")
+}
+
 /// Agent text goes in the last argument only, after `--`, so it is never read as an option.
 fn notify_args(sess: Session) -> Vec<str> {
     let who = match sess.agent {
@@ -71,7 +75,7 @@ fn notify_args(sess: Session) -> Vec<str> {
         .Claude => "Claude needs you"
     }
     let text = if sess.says.is_empty() { sess.title.clone() } else { "${sess.title}: ${sess.says}" }
-    ["--app-name=Work OS", "--", who, plain_body(one_line_truncate(text, NOTIFY_MAX))]
+    ["--app-name=Work OS", "--", who, plain_body(one_line(text))]
 }
 
 fn notify_on(home: str) -> bool needs { std.sys.Fs } {
