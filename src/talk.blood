@@ -30,7 +30,7 @@ const TALK_CHECK_NS: u64 = 100_000_000
 const TALK_ROUNDS: u64 = 15
 const TALK_W: f32 = 860.0
 const TALK_PAD: f32 = 14.0
-const TALK_HEAD: f32 = 104.0
+const TALK_HEAD: f32 = 140.0
 const BUBBLE_PAD: f32 = 12.0
 /// How far a bubble reaches above its first line and below its last.
 const BUBBLE_EDGE: f32 = 6.0
@@ -545,6 +545,14 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
                 let doing = if sess.attention { "waiting for you" } else if sess.busy { "working" } else { "idle" }
                 let help = if at > 0 { "End: latest" } else { "wheel or arrows: older" }
                 v.text("about", fit_text(mut v, "$name in ${s.projects[sess.project].name}, $doing  |  $help  |  Esc closes", small, inner), quiet)
+                let where = session_place(sess.clone(), s.projects[sess.project].name.clone())
+                if !where.is_empty() {
+                    v.text("where", fit_text(mut v, where, small, inner), quiet)
+                }
+                if !sess.collision.is_empty() {
+                    let alarm = v.style(ui.Style { color: .Some(hex(ALERT)), font: small })
+                    v.text("warn", fit_text(mut v, "! ${sess.collision}", small, inner), alarm)
+                }
                 let asked = last_asked(s.talk_log)
                 if !asked.is_empty() {
                     v.text("asked", fit_text(mut v, one_line_truncate("You asked: ${asked.replace("# ", "")}", SAY_MAX), font, inner * SPEECH_LINES), ink)

@@ -38,6 +38,8 @@ Work OS asks the `opencode` and `claude` commands which sessions exist. Neither 
 
 A session sits at the project whose folder it was started in, or the closest one above. Sessions outside your projects are not shown.
 
+A session's discussion header and panel show the repository and the worktree or branch it is really editing. When two active agents share one checkout, or two checkouts of one repository write the same file, both carry a warning marker and the panel says why. Only file writes in the agent's transcript count: changes made through shell commands are missed.
+
 ### Discussions
 
 Click an agent in its office, or its panel at the bottom, on the map too, to read your discussion with it: its last messages, and, while it works, what it thinks and does. In an office, `Enter` opens it as well. Meanwhile the arrows leave the office alone. `Tab` and `Space` go on to another agent's discussion, and `Esc` closes it.
