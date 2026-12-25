@@ -36,6 +36,13 @@ fn crowd(count: u64, world: World, dark: bool) -> State {
     s
 }
 
+/// The world a fresh start puts on when `text` was saved.
+fn worn_after(text: str) -> World {
+    let s = State { projects: [] }
+    wear_named(mut s, text)
+    s.world
+}
+
 test "worlds are saved by name and read back" {
     provide { std.sys.Env.Test, std.sys.Process.Test, std.sys.MemFs } {
         std.sys.Env.Test.set("HOME", "/home/tester")
@@ -45,11 +52,12 @@ test "worlds are saved by name and read back" {
             step(mut s, .Turn { page: .Worlds }, [])
             step(mut s, .Select { index: i }, [])
             assert s.page == .Office && s.world == WORLDS[i]
-            assert parse_world(read_file("/home/tester/.config/work-os/world")) == WORLDS[i]
+            assert read_file("/home/tester/.config/work-os/world") == words_of(WORLDS[i]).name
+            assert worn_after(read_file("/home/tester/.config/work-os/world")) == WORLDS[i]
         }
     }
-    for text in ["", "nonsense", "office", "\n", "Office Office"] { assert parse_world(text) == .Office }
-    assert parse_world("  Multiverse\n") == .Multiverse
+    for text in ["", "nonsense", "office", "\n", "Office Office"] { assert worn_after(text) == .Office }
+    assert worn_after("  Multiverse\n") == .Multiverse
 }
 
 test "worlds have distinct names, or a saved one would come back as another" {
@@ -90,7 +98,7 @@ test "worlds draw every room in both themes within budget" {
                 assert finite(mesh)
                 assert mesh.len() < 12000u64
             }
-            let preview = preview_mesh(world, dark, 164.0, 140.0)
+            let preview = preview_mesh(plain_world(world), dark, 164.0, 140.0)
             assert finite(preview) && preview.len() < 40000u64
             assert finite(portrait_mesh(you_look(palette(dark).accent), true, 72.0, world, dark, 3u64))
         }

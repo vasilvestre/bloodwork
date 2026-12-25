@@ -108,6 +108,11 @@ pub struct State {
     pub opened: Option<str> = Option.None
     pub dark: bool = true
     pub world: World = .Office
+    /// Your own world, when you wear one. `world` is then the one it builds on.
+    worn: Option<OwnWorld> = Option.None
+    own: Vec<OwnWorld> = []
+    /// World files that were left out, and why.
+    own_problems: Vec<str> = []
     pub music: bool = false
     pub sessions: Vec<Session> = []
     pub draft: str = ""
@@ -147,6 +152,8 @@ pub enum Msg {
     PickRoot { index: u64 }
     /// Puts on another world.
     Wear { index: u64 }
+    /// Shows the next page of worlds, then the first again.
+    MoreWorlds
     Poll
     Char { ch: u32 }
     Backspace
@@ -169,6 +176,7 @@ pub enum Msg {
 const COLS: u64 = 3
 const ARCHIVE_ROWS: u64 = 18
 const WORLD_COLS: u64 = 4
+const WORLD_PAGE: u64 = 8
 const TILE_W: f32 = 116.0
 const TILE_H: f32 = 116.0
 const WALKER_W: f32 = 16.0
@@ -205,7 +213,9 @@ fn state() -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     mark_claude(mut roster, home)
     let decisions = parse_staff(read_file(std.path.join(home, STAFF_FILE)))
-    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), world: parse_world(read_file(std.path.join(home, WORLD_FILE))), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", now: std.time.wall_ns() / 1_000_000_000 }
+    let (own, own_problems) = load_own(home)
+    let s = State { projects: [], roster, problem, decisions, idle_days: idle_days(home), rest_hours: rest_hours(home), dark: read_file(std.path.join(home, THEME_FILE)).trim() != "light", roots: roots_of(home), found: find_roots(home), own, own_problems, status: own_note(own_problems), music: read_file(std.path.join(home, MUSIC_FILE)).trim() == "on", now: std.time.wall_ns() / 1_000_000_000 }
+    wear_named(mut s, read_file(std.path.join(home, WORLD_FILE)))
     arrange(mut s, [])
     for o in s.offices {
         if o.desks.len() > s.window_desks { s.window_desks = o.desks.len() }
@@ -311,7 +321,8 @@ fn update(mut s: State, move msg: Msg) {
             if s.page is .Campus {
                 if index < s.offices.len() { update(mut s, .EnterOffice { index }) }
             } else if s.page is .Worlds {
-                if index < 8u64 { update(mut s, .Wear { index }) }
+                let at = worlds_top(s.cursor) + index
+                if index < WORLD_PAGE && at < world_count(s) { update(mut s, .Wear { index: at }) }
             } else if s.page is .Office && index < s.projects.len() && s.selected != index {
                 s.selected = index
                 drop_focus(mut s)
@@ -324,8 +335,7 @@ fn update(mut s: State, move msg: Msg) {
                 let next = s.cursor.to_i64() + rows + cols * ARCHIVE_ROWS.to_i64()
                 if next >= 0 && next < n { s.cursor = next.to_u64() }
             } else if s.page is .Worlds {
-                let next = s.cursor.to_i64() + cols + rows * WORLD_COLS.to_i64()
-                if next >= 0 && next < 8 { s.cursor = next.to_u64() }
+                s.cursor = world_step(s, cols, rows)
             } else if s.page is .Folders {
                 let next = s.cursor.to_i64() + rows + cols * FOLDER_ROWS.to_i64()
                 if next >= 0 && next < s.found.len().to_i64() { s.cursor = next.to_u64() }
@@ -355,9 +365,13 @@ fn update(mut s: State, move msg: Msg) {
             s.status = if s.music { "music on, m turns it off" } else { "music off" }
         }
         .Wear { index } => {
-            s.world = WORLDS[index % 8u64]
+            wear(mut s, index)
             if s.page is .Worlds { s.page = .Office }
-            s.status = "World: ${words_of(s.world).name}"
+            s.status = "World: ${world_name(s)}"
+        }
+        .MoreWorlds => {
+            let next = worlds_top(s.cursor) + WORLD_PAGE
+            s.cursor = if next < world_count(s) { next } else { 0u64 }
         }
         .Char { ch } => {
             if printable(ch) {
@@ -395,7 +409,7 @@ fn update(mut s: State, move msg: Msg) {
         .Turn { page } => {
             if may_leave(mut s) {
                 s.page = if s.page == page { Page.Office } else { page }
-                s.cursor = if s.page is .Worlds { world_index(s.world) } else { 0u64 }
+                s.cursor = if s.page is .Worlds { worn_index(s) } else { 0u64 }
                 s.status = ""
             }
         }
@@ -554,11 +568,11 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
     }
     // Enter held down to pick must not open the editor next.
     if msg is .EnterOffice { .. } || msg is .Wear { .. } { s.enter_tick = s.tick + PERM_TICKS }
-    let worn = s.world
+    let worn = world_name(s)
     let heard = s.music
     let setting = s.page is .Settings || s.page is .Folders
     apply(mut s, move msg, mut cmds)
-    if s.world != worn { save_world(mut s) }
+    if world_name(s) != worn { save_world(mut s) }
     if s.music != heard { save_music(s) }
     if setting && !(s.page is .Settings || s.page is .Folders) {
         s.welcome = false

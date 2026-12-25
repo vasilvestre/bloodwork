@@ -74,7 +74,7 @@ fn world_of(s: State) -> World {
 fn office_world(s: State, path: str) -> World {
     if s.world != .Multiverse { return s.world }
     for o in s.offices {
-        if o.path == path { return WORLDS[(o.tone + 1u64) % 7u64] }
+        if o.path == path { return WORLDS[(o.tone + 1u64) % (WORLDS.len() - 1u64)] }
     }
     .Rings
 }
@@ -255,25 +255,25 @@ fn dress_table(mut p: Pen, u: f32, v: f32) -> bool {
 }
 
 fn world_index(world: World) -> u64 {
-    for i in 0..8u64 {
+    for i in 0..WORLDS.len() {
         if WORLDS[i] == world { return i }
     }
     0u64
 }
 
-/// The saved world, by its name.
-fn parse_world(text: str) -> World {
+/// The built-in world of that name.
+fn named_world(name: str) -> Option<World> {
     for w in WORLDS {
-        if words_of(w).name == text.trim() { return w }
+        if words_of(w).name == name { return .Some(w) }
     }
-    .Office
+    .None
 }
 
 fn save_world(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     let saved = try {
         std.sys.Fs.make_dir_all(std.path.join(home, ".config/work-os"))?
-        std.sys.write_text(std.path.join(home, WORLD_FILE), words_of(s.world).name)?
+        std.sys.write_text(std.path.join(home, WORLD_FILE), world_name(s))?
         true
     } catch { std.sys.IoError { .. } => false }
     if !saved { s.status = "could not write ~/$WORLD_FILE: this lasts until you quit" }
