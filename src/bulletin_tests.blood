@@ -35,24 +35,24 @@ test "bulletin the messenger waits until read, and comes back for something new"
     assert s.page == .Bulletin && !has_news(s)
 }
 
-test "bulletin the worker publishes what the command says" {
+test "bulletin what the command says reaches the window" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let home = (run_capture("mktemp", ["-d"], CMD_TIMEOUT_NS) ?? "").trim().clone()
         assert !home.is_empty()
         let _ = run_capture("sh", ["-c", "mkdir -p \"$$1/.config/work-os\" && echo \"echo '- disk full'\" > \"$$1/$BULLETIN_FILE\"", "sh", home.clone()], CMD_TIMEOUT_NS)
         let board = std.sync.Shared.new_mutex(Board {})
-        let got: Option<Vec<str>> = Option.None
+        let s = State { projects: [] }
         scope {
             let worker = fork { bulletin_worker(board.share(), home.clone()) }
             for _ in 0..100u64 {
-                got = std.sync.Shared.with_mutex(board, |mut b| b.bulletin.clone())
-                if got is .Some(_) { break }
+                board_read(mut s, board)
+                if has_news(s) { break }
                 let _ = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), 50_000_000u64)
             }
             std.tasks.Task.cancel(move worker)
         }
         std.sync.Shared.release_mutex(move board)
         let _ = run_capture("rm", ["-r", home.clone()], CMD_TIMEOUT_NS)
-        assert std.text.join(got ?? [], "|") == "disk full"
+        assert std.text.join(s.bulletin ?? [], "|") == "disk full"
     }
 }
