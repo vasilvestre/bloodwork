@@ -574,6 +574,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         } else if s.page is .News {
             draw_news(s, mut v, wide, space)
             draw_note(s, mut v, if s.update.version.is_empty() { "u or Esc goes back" } else { "Enter restarts on ${s.update.version}  |  u or Esc goes back" })
+        } else if s.page is .Bulletin {
+            draw_bulletin(s, mut v, wide, space)
+            draw_note(s, mut v, "b or Esc goes back")
         } else if s.page is .Settings {
             draw_settings(s, mut v, wide, space)
             draw_note(s, mut v, if s.cursor == 0u64 && !s.welcome { "up and down pick  |  Enter chooses folders  |  Esc saves and goes on  |  q quit" } else { "up and down pick  |  left and right change  |  Enter or Esc saves and goes on  |  q quit" })
@@ -665,6 +668,7 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                         draw_thought(mut v, thought_of(s, world_of(s), s.sessions[i].busy), x, y, fit.k, fit.w, fit.h)
                     }
                 }
+                draw_messenger(s, mut v, fit.w, fit.h)
                 if focused is .Some(fi) {
                     if talking(s) { draw_talk(s, mut v, fi, fit.w, fit.h) }
                 }
@@ -703,6 +707,7 @@ fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
     v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods {}, .Turn { page: .Campus })
     v.key(ui.KeyIn.Char { ch: 'h' }, ui.Mods {}, .Turn { page: .Archive })
     v.key(ui.KeyIn.Char { ch: 'u' }, ui.Mods {}, .Turn { page: .News })
+    v.key(ui.KeyIn.Char { ch: 'b' }, ui.Mods {}, .Turn { page: .Bulletin })
     v.key(ui.KeyIn.Space, ui.Mods {}, .NextWaiting)
     if s.page is .Archive {
         v.key(ui.KeyIn.Enter, ui.Mods {}, .HirePicked)
@@ -711,6 +716,10 @@ fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
     }
     if s.page is .News {
         v.key(ui.KeyIn.Enter, ui.Mods {}, .Update)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
+        return
+    }
+    if s.page is .Bulletin {
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Turn { page: .Office })
         return
     }

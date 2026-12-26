@@ -2,6 +2,7 @@
 
 - [Offices and desks](#offices-and-desks)
 - [Agents](#agents)
+- [The messenger](#the-messenger)
 - [Keys](#keys)
 - [Hiring and firing](#hiring-and-firing)
 - [Worlds and music](#worlds-and-music)
@@ -61,6 +62,15 @@ A message holds up to 2,000 characters. `+ file`, or `Ctrl+O` in the reply box, 
 
 `y` allows an opencode permission once, and only for file reads and external folders shown in full. Shell commands and edits must be allowed in the agent's own terminal, because opencode may not report all of what they do. `n` rejects any of them.
 
+## The messenger
+
+A messenger can bring you what your agents do not say: a backup that failed, a disk that fills up. Write one shell command in `~/.config/work-os/bulletin`, for example `~/bin/bulletin`. Work OS runs it at startup, every 10 minutes, and as soon as the file changes.
+
+- Each line of its output that starts with `- ` is one thing to know. The rest is ignored.
+- With something new, the messenger walks in and waits at the bottom left. Click him, or press `b`, to read it: he then stays away until another line appears.
+- With nothing to say, he does not come.
+- If the command fails or takes more than 30 seconds, he comes to say so. It must exit with 0 even when it reports a problem.
+
 ## Keys
 
 On the map and in an office:
@@ -82,6 +92,7 @@ On the map and in an office:
 | `w` / `m` | worlds / music |
 | `t` | dark or light |
 | `u` | what changed, and restart on the update |
+| `b` | what the messenger brought |
 | `r` | show the latest news now rather than within 2 seconds |
 | `Esc` | drop the reply you were typing, close the discussion, go back to the map, then to the settings: one at a time |
 | `q` | quit |
@@ -153,7 +164,7 @@ sh ~/.local/share/work-os/VERSION/update.sh apply VERSION
 
 ## Files
 
-Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme`, `notify`, `thoughts` and `channel`.
+Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects`, `bulletin` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme`, `notify`, `thoughts` and `channel`.
 
 | File | Holds | Without it |
 |---|---|---|
@@ -167,6 +178,7 @@ Everything is plain text in `~/.config/work-os/`. Every file is optional, and th
 | [`worlds/`](#your-own-world) | your own worlds, one file each | the built-in ones |
 | `music` | `on` or `off` | `off` |
 | `notify` | `on` or `off`, read each time an agent starts waiting | `on` |
+| [`bulletin`](#the-messenger) | a command whose output the messenger brings, reread every 2 seconds | no messenger |
 | `thoughts` | `off`, `jokes`, `claude` or `opencode` | `jokes` |
 | `channel` | `stable` or `unstable` | `stable` |
 

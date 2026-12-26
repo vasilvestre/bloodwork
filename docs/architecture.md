@@ -45,7 +45,7 @@ Two timers send messages: `poll` every 2 seconds, and `tick` every 450 ms, which
 
 ## Workers and the board
 
-Agent commands can take a second each, so the window never waits for them. `main` forks six workers, and they share one `Board` behind a mutex:
+Agent commands can take a second each, so the window never waits for them. `main` forks eight workers, and they share one `Board` behind a mutex:
 
 | Worker | Reads from the board | Writes to the board |
 |---|---|---|
@@ -54,12 +54,14 @@ Agent commands can take a second each, so the window never waits for them. `main
 | `music_worker` | the world whose music should play | |
 | `talk_worker` | the discussion that is open | its last messages, and what the agent is doing |
 | `update_worker` | | the version that is downloaded and ready |
+| `bulletin_worker` | | what your own command reports |
 | `muse_worker` | who writes the thoughts | what they wrote, whether they failed |
 
 - `discover_worker` asks the agents, publishes, then waits 2 seconds, or 5 when nothing changed. When a session begins to wait, it sends the desktop notification. Every 12 rounds, or as soon as the `root` file changes, it searches the disk again.
 - `send_worker` looks for something to send every 30 ms. Only one reply or answer is on its way at a time.
 - `talk_worker` looks for a newly opened discussion every 100 ms, and reads the open one again every 1.5 seconds. It skips a Claude Code transcript whose size did not change, and reads only its last 8 MB.
 - `update_worker` runs `update.sh fetch` every 6 hours, 10 minutes after a failure, or as soon as the channel changes. It does nothing in a copy built from source.
+- `bulletin_worker` runs the command in the `bulletin` file every 10 minutes, or as soon as the file changes. A failure is reported like news.
 - `muse_worker` does nothing unless the settings name an AI. Then it asks for thoughts once a day, or an hour after a failure.
 - `board_read` uses `try_with_mutex`: if a worker holds the board, the window keeps what it has and tries again on the next message.
 - When an agent command fails, its previous sessions stay. A failure is not the same as nobody there.

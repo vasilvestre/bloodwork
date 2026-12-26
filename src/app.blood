@@ -22,6 +22,8 @@ pub enum Page {
     Folders
     /// The changelog of the update, or of this version.
     News
+    /// What the messenger brought.
+    Bulletin
 }
 
 /// Not a desk: what `selected` holds in an office you are not in.
@@ -102,6 +104,8 @@ struct Board {
     closing: bool = false
     /// Downloaded and ready, empty when there is none.
     update: Release = Release {}
+    /// What your command reports, none without one.
+    bulletin: Option<Vec<str>> = Option.None
 }
 
 pub struct State {
@@ -161,6 +165,9 @@ pub struct State {
     /// This version, empty for a build from source.
     here: Release = Release {}
     update: Release = Release {}
+    /// What the messenger brings, and the lines you have read.
+    bulletin: Option<Vec<str>> = Option.None
+    heard: Vec<str> = []
     pub music: bool = false
     /// Desktop notifications when a session starts waiting.
     pub notify: bool = true
@@ -450,7 +457,7 @@ fn update(mut s: State, move msg: Msg) {
             } else if s.page is .Settings {
                 let next = s.cursor.to_i64() + rows
                 if cols != 0 { adjust(mut s, s.cursor, cols > 0) } else if next >= 0 && next < SETTINGS.to_i64() { s.cursor = next.to_u64() }
-            } else if s.draft.is_empty() && !(s.page is .News) {
+            } else if s.draft.is_empty() && !(s.page is .News || s.page is .Bulletin) {
                 let index = neighbour(s, cols, rows)
                 // Walking off the side of the room leads to the next office.
                 if index == s.selected {
@@ -576,6 +583,7 @@ fn update(mut s: State, move msg: Msg) {
         .Turn { page } => {
             if may_leave(mut s) {
                 s.talk = ""
+                if page is .Bulletin || s.page is .Bulletin { s.heard = s.bulletin.clone() ?? [] }
                 if page is .Campus { s.floor = !(s.page is .Campus) }
                 s.page = if page is .Campus || page is .Office || s.page == page { ground(s) } else { page }
                 s.cursor = if s.page is .Worlds { worn_index(s) } else { 0u64 }
@@ -818,6 +826,7 @@ pub fn main() -> u8 {
                 let reader = fork { talk_worker(board.share(), home.clone()) }
                 let picker = fork { pick_worker(board.share(), home.clone()) }
                 let updater = fork { update_worker(board.share(), home.clone()) }
+                let messenger = fork { bulletin_worker(board.share(), home.clone()) }
                 let muser = fork { muse_worker(board.share(), home.clone()) }
                 board_read(mut s, board)
                 let running = true
@@ -834,6 +843,7 @@ pub fn main() -> u8 {
                 std.tasks.Task.cancel(move reader)
                 std.tasks.Task.cancel(move picker)
                 std.tasks.Task.cancel(move updater)
+                std.tasks.Task.cancel(move messenger)
                 std.tasks.Task.cancel(move muser)
                 std.tasks.Task.cancel(move worker)
                 r.close()

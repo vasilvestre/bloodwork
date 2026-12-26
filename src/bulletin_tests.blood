@@ -1,0 +1,58 @@
+namespace app
+
+test "bulletin only marked lines are news" {
+    assert std.text.join(bulletin_lines("Hello\n- One\n\n- Two \nAll good.\n"), "|") == "One|Two"
+    assert bulletin_lines("Rien à signaler.\n").is_empty()
+}
+
+test "bulletin a failing command is news, a quiet one is not" {
+    provide { std.sys.Host } {
+        assert run_bulletin("echo all good").is_empty()
+        assert std.text.join(run_bulletin("echo '- disk full'"), "|") == "disk full"
+        let broken = run_bulletin("echo '- half'; exit 3")
+        assert broken.len() == 1u64 && broken[0].contains("failed")
+    }
+}
+
+test "bulletin the messenger waits until read, and comes back for something new" {
+    let s = projects_state(3u64)
+    let label = ui.key("root").child("tiles").child("messenger").child("at").child("label")
+    assert ui.Scene.rect_of(hud_scene(s), label) is .None
+    s.bulletin = Option.Some(["disk full", "backup failed"])
+    let w = hud_scene(s)
+    let .Some(at) = ui.Scene.rect_of(w, label) else { assert false; return }
+    tap_card(mut w, mut s, at)
+    assert s.page == .Bulletin && !has_news(s)
+    tap(mut w, mut s, .Escape)
+    assert s.page == .Office
+    assert ui.Scene.rect_of(hud_scene(s), label) is .None
+    // Fewer lines is no news, another one is.
+    s.bulletin = Option.Some(["disk full"])
+    assert !has_news(s)
+    s.bulletin = Option.Some(["disk full", "mail failed"])
+    assert has_news(s)
+    tap(mut w, mut s, .Char { ch: 'b' })
+    assert s.page == .Bulletin && !has_news(s)
+}
+
+test "bulletin the worker publishes what the command says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let home = (run_capture("mktemp", ["-d"], CMD_TIMEOUT_NS) ?? "").trim().clone()
+        assert !home.is_empty()
+        let _ = run_capture("sh", ["-c", "mkdir -p \"$$1/.config/work-os\" && echo \"echo '- disk full'\" > \"$$1/$BULLETIN_FILE\"", "sh", home.clone()], CMD_TIMEOUT_NS)
+        let board = std.sync.Shared.new_mutex(Board {})
+        let got: Option<Vec<str>> = Option.None
+        scope {
+            let worker = fork { bulletin_worker(board.share(), home.clone()) }
+            for _ in 0..100u64 {
+                got = std.sync.Shared.with_mutex(board, |mut b| b.bulletin.clone())
+                if got is .Some(_) { break }
+                let _ = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), 50_000_000u64)
+            }
+            std.tasks.Task.cancel(move worker)
+        }
+        std.sync.Shared.release_mutex(move board)
+        let _ = run_capture("rm", ["-r", home.clone()], CMD_TIMEOUT_NS)
+        assert std.text.join(got ?? [], "|") == "disk full"
+    }
+}

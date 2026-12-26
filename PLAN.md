@@ -82,6 +82,11 @@ The UI runs on `ui.app.Runner` with a `Shell.every("poll", ...)` timer re-declar
 - [x] Whole messages with notifications, and the guide with CI: one branch each, merged one at a time.
 - Limit: agents of the offices you are not in stand at their place, without walking.
 
+## Phase 10: the messenger
+
+- [x] A command of yours in `~/.config/work-os/bulletin`: each `- ` line it prints is brought by a messenger, who waits until you read it (`bulletin.blood`). Work OS knows nothing about what is reported.
+- Limit: what you have read is forgotten when the app closes, so he comes back at each launch while something is wrong.
+
 ## Settled decisions
 
 - Sprites are procedural shapes (no PNG files; `pkg/image` is not needed).

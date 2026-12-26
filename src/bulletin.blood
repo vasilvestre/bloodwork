@@ -1,0 +1,102 @@
+namespace app
+
+// The messenger: runs your own command and brings what it says. Knows nothing about what it reports.
+
+const BULLETIN_FILE: str = ".config/work-os/bulletin"
+/// Between two runs: 10 minutes, or at once when the file changes.
+const BULLETIN_ROUNDS: u64 = 300
+const BULLETIN_TIMEOUT_NS: u64 = 30_000_000_000
+const MESSENGER_K: f32 = 1.5
+const MESSENGER_X: f32 = 26.0
+
+/// The lines starting with "- ", without the mark. Anything else is for people reading a terminal.
+fn bulletin_lines(out: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for raw in out.lines() {
+        let line = clean_text(raw)
+        if line.starts_with("- ") { lines.push(line[2..].trim().clone()) }
+    }
+    lines
+}
+
+/// What the command reports. A command that fails is news too: silence must mean that all is well.
+fn run_bulletin(command: str) -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    for a in ["-c", command.clone()] { std.sys.arg(mut cmd, a) }
+    let .Some(out) = capture_slow(cmd, BULLETIN_TIMEOUT_NS) else { return ["The bulletin itself failed: $command"] }
+    bulletin_lines(out)
+}
+
+fn bulletin_worker(move board: Shared<Mutex<Board>>, home: str) needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    scope {
+        let done = false
+        let asked = ""
+        let left = 0u64
+        while !done {
+            let command = read_file(std.path.join(home, BULLETIN_FILE)).trim().clone()
+            if left == 0u64 || command != asked {
+                asked = command.clone()
+                left = BULLETIN_ROUNDS
+                let got: Option<Vec<str>> = if command.is_empty() { Option.None } else { Option.Some(run_bulletin(command)) }
+                // Stopped by the closing window, which is not a failure.
+                if !cancelled_now() { std.sync.Shared.with_mutex(board, |mut b| { b.bulletin = got.clone() }) }
+            }
+            left = left - 1u64
+            if std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), UPDATE_POLL_NS) { done = true }
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}
+
+/// Something in the bulletin you have not read yet.
+fn has_news(s: State) -> bool {
+    for line in s.bulletin ?? [] {
+        if !s.heard.contains(line) { return true }
+    }
+    false
+}
+
+/// Walks in from the left with a parcel, and waits in the corner until you read it.
+fn draw_messenger(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let pace = ui.motion.Spring { duration: 1.6, bounce: 0.0 }
+    let to = if has_news(s) { MESSENGER_X } else { -60.0 }
+    // Always followed, so that he starts from outside.
+    let x = v.spring("messenger", to, ui.motion.Token { enter: pace, exit: pace })
+    if !has_news(s) { return }
+    let p = Pen { r: Room { u: 0.0, v: 0.0, ox: 0.0, oy: 0.0 }, out: [], world: world_of(s), dark: s.dark, tick: s.tick }
+    let look = Look { shirt: hex(0x3C6FD1u32), hair: hex(0x5B3A29u32), skin: hex(0xF2C9A1u32), style: .Cap, hat: hex(ALERT), glasses: false, phones: false }
+    paint_stander(mut p, 0.0, 0.0, look, (1.0, 0.0), stride((x, 0.0), (to, 0.0)).1, .Carry, s.tick)
+    let foot = h - 8.0
+    let count = (s.bulletin ?? []).len()
+    let font = ui.Font { scale: 0.85, face: ui.FACE_SEMIBOLD, ..ui.Font.body() }
+    let label = if count == 1u64 { "1 thing to know (b)" } else { "$count things to know (b)" }
+    let bw = v.measure_text(label, font) + 20.0
+    let ghost = v.style(ui.Style {})
+    let box = v.style(ui.Style { bg: .Some(palette(s.dark).accent), border_w: 2.0, border: .Some(frame(s.dark).edge), corners: .Sharp, color: .Some(hex(0x20222Du32)), font })
+    v.stack("messenger", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.tris(move_mesh(p.out, MESSENGER_K, x, foot))
+        v.row("at", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 4.0, align: .End, pad: ui.Insets { left: 0.0, top: foot - 72.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+            v.stack("body", ui.Box { w: .Fixed(66.0), h: .Fixed(72.0), style: ghost }) { mut v => v.on_click(.Turn { page: .Bulletin }) }
+            v.row("label", ui.Box { w: .Fixed(bw), h: .Fixed(24.0), align: .Center, justify: .Center, style: box }) { mut v =>
+                v.on_click(.Turn { page: .Bulletin })
+                v.text("text", label, box)
+            }
+        }
+    }
+}
+
+fn draw_bulletin(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let look = frame(s.dark)
+    let font = ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() }
+    let small = ui.Font { scale: 0.9, ..ui.Font.body() }
+    let panel = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, clip_children: true })
+    let strong = v.style(ui.Style { color: .Some(look.text), font })
+    let text = v.style(ui.Style { color: .Some(look.text), font: small })
+    let quiet = v.style(ui.Style { color: .Some(look.quiet), font: small })
+    let lines = news_lines(std.text.join(s.bulletin ?? [], "\n"))
+    v.col("bulletin", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 9.0, pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 0.0 }, style: panel }) { mut v =>
+        v.text("title", if lines.is_empty() { "Nothing to report" } else { "The messenger says" }, strong)
+        if s.bulletin is .None { v.text("setup", "He has no bulletin to bring. Put a command in ~/$BULLETIN_FILE.", quiet) }
+        for i in 0..lines.len() { v.text("line_$i", fit_text(mut v, lines[i], small, w - 48.0), text) }
+    }
+}

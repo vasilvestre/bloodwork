@@ -1202,6 +1202,7 @@ fn board_read(mut s: State, board: Shared<Mutex<Board>>) {
             result = seen.result.clone()
             picked = seen.picked.clone()
             s.update = seen.update.clone()
+            s.bulletin = seen.bulletin.clone()
             s.musings = seen.musings.clone()
             s.muse_failed = seen.muse_failed
         }

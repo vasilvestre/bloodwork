@@ -184,6 +184,7 @@ fn draw_campus(s: State, mut v: ui.View<Msg>, w: f32, h: f32, zoom: f32, live: V
         }
         if zoom >= 0.98 { draw_map_thought(s, mut v, plan, cam, top, w, h) }
         draw_hud(s, mut v, w)
+        draw_messenger(s, mut v, w, h)
         let hidden = former_staff(s).len()
         if hidden > 0u64 {
             let text = "$hidden inactive, hidden"
