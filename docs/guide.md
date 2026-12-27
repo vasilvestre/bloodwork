@@ -226,7 +226,7 @@ fired 1798196786 /home/you/projects/old-site
 
 ### `GNU-style inline assembly is disabled`
 
-`BLOOD_CC` is not set. Blood 0.0.22 passes a flag that its own UI package does not compile with, and the wrapper removes it. From the root of the repository:
+`BLOOD_CC` is not set. Blood 0.0.23 passes a flag that its own UI package does not compile with, and the wrapper removes it. From the root of the repository:
 
 ```sh
 export BLOOD_CC=$PWD/scripts/blood-cc.sh
