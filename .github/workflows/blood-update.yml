@@ -1,0 +1,65 @@
+name: blood-update
+
+# Renovate-style update: bumps Blood, refreshes the lockfiles, runs the checks, opens a PR.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Blood version to update to (default: latest)'
+        required: false
+      dry_run:
+        description: Update and run checks without pushing or opening a pull request
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: blood-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # A PAT in BLOOD_UPDATE_TOKEN makes GitHub run pull_request checks on the PR.
+      # With the default token, the script runs the checks before opening the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.BLOOD_UPDATE_TOKEN || github.token }}
+
+      - name: Install the system libraries
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends clang-19 lld-19 libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip"
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/webgpu" /usr/local/include/
+          sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+          sudo ldconfig
+
+      - name: Update Blood
+        env:
+          GH_TOKEN: ${{ secrets.BLOOD_UPDATE_TOKEN || github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+          BLOOD_CC: ${{ github.workspace }}/scripts/blood-cc.sh
+          BLOOD_UPDATE_CHECKS: |
+            blood pkg fetch
+            blood check
+            blood lint
+            blood test
+            scripts/update-test.sh
+            scripts/guide-test.sh
+            (cd video && blood pkg fetch && blood check && blood test)
+            blood build -o "$RUNNER_TEMP/work-os"
+        run: bash .github/scripts/blood-update.sh

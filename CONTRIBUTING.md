@@ -1,12 +1,12 @@
 # Contributing
 
-Blood is pre-alpha and changes with each version. Use 0.0.22, and read `blood guide` rather than trusting memory. [AGENTS.md](AGENTS.md) lists what surprises people about the language and its UI package, and [docs/architecture.md](docs/architecture.md) explains the code.
+Blood is pre-alpha and changes with each version. Use 0.0.23, and read `blood guide` rather than trusting memory. [AGENTS.md](AGENTS.md) lists what surprises people about the language and its UI package, and [docs/architecture.md](docs/architecture.md) explains the code.
 
 ## Setup
 
 You need Linux, and:
 
-- [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22). The installer puts it in `~/.blood`. Add `~/.blood/bin` to your `PATH`.
+- [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). The installer puts it in `~/.blood`. Add `~/.blood/bin` to your `PATH`.
 - Clang 19, as the command `clang-19`
 - a Vulkan driver
 - the dev packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig
@@ -36,7 +36,7 @@ From the root of the repository:
 export BLOOD_CC=$PWD/scripts/blood-cc.sh
 ```
 
-Blood 0.0.22 passes a compiler flag that its own UI package does not compile with. The wrapper removes it. Without it, `blood build`, `blood test` and `blood run` fail.
+Blood 0.0.23 passes a compiler flag that its own UI package does not compile with. The wrapper removes it. Without it, `blood build`, `blood test` and `blood run` fail.
 
 Run `blood pkg fetch` once before anything else.
 

@@ -18,8 +18,6 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 env:
-  BLOOD_VERSION: 0.0.22
-  BLOOD_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
   WGPU_VERSION: v29.0.1.1
   WGPU_SHA256: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
 
@@ -43,6 +41,10 @@ jobs:
         if: github.ref_type == 'tag'
         run: git merge-base --is-ancestor HEAD origin/main
 
+      - name: Resolve Blood version
+        id: blood
+        run: echo "version=$(sed -nE 's/.*toolchain:[[:space:]]*\"([^\"]+)\".*/\1/p' package.blood | head -n 1)" >> "$GITHUB_OUTPUT"
+
       - name: Restore the toolchain
         id: tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -50,19 +52,24 @@ jobs:
           path: |
             ~/.blood
             ~/wgpu
-          key: tools-${{ env.BLOOD_VERSION }}-${{ env.WGPU_VERSION }}
+          key: tools-${{ steps.blood.outputs.version }}-${{ env.WGPU_VERSION }}
 
       - name: Download the toolchain
         if: steps.tools.outputs.cache-hit != 'true'
         run: |
-          get() { curl -fsSL --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum -c; }
-          get "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz" "$RUNNER_TEMP/blood.tar.gz" "$BLOOD_SHA256" &
-          get "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_VERSION/wgpu-linux-x86_64-release.zip" "$RUNNER_TEMP/wgpu.zip" "$WGPU_SHA256"
-          wait $!
-          dir=~/.blood/toolchains/v$BLOOD_VERSION
+          version=${{ steps.blood.outputs.version }}
+          get() { curl -fsSL --retry 3 -o "$2" "$1"; }
+          asset="blood-$version-linux-x86_64.tar.gz"
+          base="https://github.com/anomalyco/blood/releases/download/v$version"
+          get "$base/$asset" "$RUNNER_TEMP/$asset"
+          get "$base/SHA256SUMS.txt" "$RUNNER_TEMP/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP" && awk -v asset="$asset" '$2 == asset' SHA256SUMS.txt | sha256sum -c -)
+          get "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_VERSION/wgpu-linux-x86_64-release.zip" "$RUNNER_TEMP/wgpu.zip"
+          echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
+          dir=~/.blood/toolchains/v$version
           mkdir -p "$dir" ~/.blood/bin
-          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$dir"
-          ln -s "toolchains/v$BLOOD_VERSION" ~/.blood/default
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$dir"
+          ln -s "toolchains/v$version" ~/.blood/default
           ln -s ../default/blood ~/.blood/bin/blood
           unzip -q "$RUNNER_TEMP/wgpu.zip" -d ~/wgpu
 
@@ -73,7 +80,7 @@ jobs:
           path: |
             .blood
             ~/.cache/blood
-          key: deps-${{ matrix.task }}-${{ env.BLOOD_VERSION }}-${{ env.WGPU_VERSION }}-${{ hashFiles('package.lock', 'scripts/blood-cc.sh') }}
+          key: deps-${{ matrix.task }}-${{ steps.blood.outputs.version }}-${{ env.WGPU_VERSION }}-${{ hashFiles('package.lock', 'scripts/blood-cc.sh') }}
 
       # Mesa gives the tests a Vulkan driver.
       - name: Install the system libraries

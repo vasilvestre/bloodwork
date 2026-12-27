@@ -12,7 +12,7 @@ Every opencode or Claude Code session is an employee at its project's desk. Work
 
 **[Try the demo in your browser](https://vasilvestre.dev/bloodwork/)**: fake data, mouse only. The arrow keys and `Ctrl` shortcuts need the desktop app ([limits](web/README.md#limits)).
 
-Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.22, which is pre-alpha itself.
+Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.23, which is pre-alpha itself.
 
 ## Install
 
@@ -26,10 +26,10 @@ Work OS then looks for a new version when it starts and every 6 hours, downloads
 
 ## Build
 
-You need Blood 0.0.22, Clang 19, a Vulkan driver, wgpu-native v29, and the dev packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig. [CONTRIBUTING.md](CONTRIBUTING.md#setup) says how to get them.
+You need Blood 0.0.23, Clang 19, a Vulkan driver, wgpu-native v29, and the dev packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig. [CONTRIBUTING.md](CONTRIBUTING.md#setup) says how to get them.
 
 ```sh
-export BLOOD_CC=$PWD/scripts/blood-cc.sh   # works around a compiler flag in 0.0.22
+export BLOOD_CC=$PWD/scripts/blood-cc.sh   # works around a compiler flag in 0.0.23
 blood pkg fetch                            # once
 blood run app.main
 ```
