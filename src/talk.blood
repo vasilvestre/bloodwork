@@ -559,7 +559,7 @@ fn draw_talk(s: State, mut v: ui.View<Msg>, fi: u64, w: f32, h: f32) {
     let pale = v.style(ui.Style { color: .Some(hex(0xF4F1EAu32)), font })
     let bare = v.style(ui.Style {})
     let clip = v.style(ui.Style { clip_children: true })
-    let name = if sess.agent is .Claude { "claude" } else { "opencode" }
+    let name = "${full_name(sess.id, world_of(s))} (${agent_word(sess.agent)})"
     v.col("talk_dim", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, style: bare }) { mut v =>
         // Past its own box, to the edges of the window. The footer comes after and stays bright.
         v.paint_rect(ui.PaintRect { at: ui.Rect { x: -ROOT_PAD, y: -ROOT_PAD, w: w + 2.0 * ROOT_PAD, h: h + FOOTER_H + GAP + 2.0 * ROOT_PAD }, fill: ui.Color.from_rgb(0x0B0D16u32, 0.72) })

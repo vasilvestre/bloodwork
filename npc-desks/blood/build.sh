@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes the five Blood programs of the trial desk in blood/bin. Every version is pinned.
-# sanguine-core/ is a copy of the sources, taken on 27 December 2026 with the change for Blood 0.0.23.
+# sanguine-core/ is a copy of the sources, taken on 27 December 2026 with the change for Blood 0.0.23 and the one of ../sanguine.patch.
 set -euo pipefail
 cd "$(dirname "$0")"; mkdir -p bin
 docker build -q -t npc-forge - >/dev/null <<'D'

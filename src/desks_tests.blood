@@ -2,12 +2,22 @@ namespace app
 
 test "a contained employee sits at its own desk and is asked in its container" {
     let roster: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
-    for d in desks_of("npc2\nnpc1\n\n") { roster.push(d.clone()) }
+    for d in desks_of("npc2\t\nnpc1\n\n", []) { roster.push(d.clone()) }
     assert roster.len() == 3u64 && roster[1].box == "npc1" && roster[2].box == "npc2"
     assert leaf(roster[1].office) == "NPC"
     let (mine, _) = opencode_command("", ["api"])
     let (theirs, args) = opencode_command("npc1", ["api", "GET", "/x"])
     assert mine == "opencode" && theirs == "docker" && std.text.join(args, " ") == "exec npc1 opencode-native api GET /x"
+}
+
+test "a contained employee sits in the office of its project" {
+    let yours: Vec<Project> = [Project { name: "alpha", path: "/p/alpha", office: "/p" }, Project { name: "beta", path: "/q/beta", office: "/q" }]
+    let got = desks_of("npc1\t/p/alpha\nnpc2\t/q/beta/src\nnpc3\t/gone\nnpc4\t\n", yours)
+    assert got[0].office == "/p" && got[0].name == "npc1: alpha"
+    assert got[1].office == "/q" && got[1].name == "npc2: beta"
+    assert got[2].office == DESKS && got[2].name == "npc3" && got[3].office == DESKS
+    // Its sessions still find it by its container, not by the project's folder.
+    assert got[0].path == "$DESKS/npc1" && got[0].box == "npc1"
 }
 
 test "the last session is the one touched last, and bad answers give none" {
@@ -44,7 +54,7 @@ layer FakeDesk: std.sys.Process {
 }
 
 test "a done employee stays at its desk, never at the folder its container names" {
-    let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }, desk_project("npc1"), desk_project("npc2")]
+    let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }, desk_project("npc1", "", []), desk_project("npc2", "", [])]
     provide { FakeDesk, std.sys.MemFs, std.tasks.PoolTasks } {
         let got = discover_desks(projects, [], 0u64)
         assert got.len() == 1u64 && got[0].project == 1u64 && got[0].box == "npc1" && !got[0].busy

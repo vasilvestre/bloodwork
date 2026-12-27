@@ -54,3 +54,10 @@ test "the cookie is found among others" {
     assert cookie_of("a=1; sanguine=abc; b=2") == "abc"
     assert cookie_of("xsanguine=abc") == ""
 }
+
+test "a full path of the workspace is the same file" {
+    assert from_root("/desk", "/desk/hello/report.md") == "hello/report.md"
+    assert from_root("/desk", "hello/report.md") == "hello/report.md"
+    assert from_root("/desk", "/desktop/x") == "/desktop/x"
+    assert is_image("a/B.PNG") && !is_image("png")
+}

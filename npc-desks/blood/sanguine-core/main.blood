@@ -144,7 +144,7 @@ fn serve(folder: str) -> u8 needs { Os, std.sys.Signals, std.sys.Random } fails 
     }
     d.load_settings()
     d.load_journal()
-    for a in ["terminal", "files", "journal"] { let _ = try d.open(a, "toi", "", false) }
+    for a in (std.sys.Env.var("SANGUINE_OPEN") ?? "terminal,files,journal").split(",") { let _ = try d.open(a, "toi", "", false) }
 
     let w = std.json.Writer.new()
     w.begin_object()

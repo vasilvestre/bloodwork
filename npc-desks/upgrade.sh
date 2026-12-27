@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"; [[ ${1:-} =~ ^[1-9]$ ]] || { sed -n 2p "$0"; exit 1; }
 D=npc$1; K=backups/$D-$(date +%s); mkdir -p "$K"
+# What the desk was started with stays, unless you say otherwise.
+export NPC_LANGUAGE="${NPC_LANGUAGE:-$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$D" | sed -n 's/^NPC_LANGUAGE=//p' | tail -1)}"
+export NPC_PROJECT="${NPC_PROJECT:-$(docker inspect -f '{{index .Config.Labels "npc-desk.project"}}' "$D")}"
+[[ -d $NPC_PROJECT ]] || NPC_PROJECT=
 docker stop -t 5 "$D" >/dev/null
 docker cp -q "$D:/desk" "$K/"; docker cp -q "$D:/home/npc/.local/share/opencode" "$K/"
 rm -f "$K/desk/.sanguine/server.json"; test -d "$K/desk/.sanguine"

@@ -27,7 +27,7 @@ test "watch what is no picture is left out" {
 }
 
 test "watch only a contained employee has a desk to show" {
-    let s = State { projects: [desk_project("npc1"), Project { name: "a", path: "/a" }] }
+    let s = State { projects: [desk_project("npc1", "", []), Project { name: "a", path: "/a" }] }
     update(mut s, .Watch)
     assert(s.page is .Desk)
     assert(s.watching == "npc1")

@@ -156,6 +156,8 @@ fn Pen.block(mut p: Pen, u: f32, v: f32, w: f32, d: f32, z: f32, h: f32, ink: ui
 enum Prop {
     Desk { project: u64, seat: u64 }
     Agent { index: u64 }
+    /// One piece of the container around a contained employee.
+    Panel { project: u64, side: u64, panel: u64 }
     /// The chair of someone still walking to it.
     Seat
     You
@@ -222,6 +224,15 @@ fn crowd_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>, leav
             let (u, v) = desk_uv(i, seat)
             props.push(Placed { prop: .Desk { project: i, seat }, u: u + 20.0, v: v + 9.0 })
         }
+        if s.projects[i].box.is_empty() { continue }
+        for side in 0..4u64 {
+            for panel in 0..PANELS {
+                // The way in, beside the spot where you stand.
+                if side == 3u64 && panel == 1u64 { continue }
+                let (u, v) = panel_uv(i, side, panel)
+                props.push(Placed { prop: .Panel { project: i, side, panel }, u, v })
+            }
+        }
     }
     for i in 0..agents.len() {
         let (u, v) = agents[i]
@@ -287,6 +298,7 @@ fn crowd_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>, leav
                     p.rect(x - 3.0, y - 50.0, 2.0, 3.0, hex(ALERT))
                 }
             }
+            .Panel { project, side, panel } => paint_panel(mut p, q.u, q.v, side, panel, paint_of_box(s.projects[project].box))
             .Seat => {
                 paint_chair_seat(mut p, q.u, q.v)
                 paint_chair_back(mut p, q.u, q.v)

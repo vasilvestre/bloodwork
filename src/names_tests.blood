@@ -1,0 +1,23 @@
+namespace app
+
+test "an agent keeps its name in a world and gets another in the next" {
+    let seen: Vec<str> = []
+    for world in WORLDS {
+        let (name, title) = name_of("ses_1", world)
+        assert full_name("ses_1", world) == "$name $title"
+        if world != .Multiverse { seen.push(name) }
+    }
+    seen.sort()
+    for i in 1..seen.len() { assert seen[i] != seen[i - 1u64] }
+}
+
+test "names are varied" {
+    for world in WORLDS {
+        let seen: Vec<str> = []
+        for i in 0..40u64 {
+            let name = full_name("ses_$i", world)
+            if !seen.contains(name) { seen.push(name) }
+        }
+        assert seen.len() >= 38u64
+    }
+}

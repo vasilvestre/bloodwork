@@ -1,6 +1,9 @@
 #!/bin/bash
 # ./desk.sh start [how many, 1-9] | one <desk> | blood <desk> | list | mission <desk> <file> [folder] | rerun <desk> <folder> | link <desk> | reports <desk> <mission> | events [desk] | news | log <desk> | stop <desk>
 set -euo pipefail
+# The project the desk works for, only for Work OS to know where to seat it. The desk cannot see the folder.
+PROJECT=
+if [[ -n ${NPC_PROJECT:-} ]]; then [[ -d $NPC_PROJECT ]] || { echo "NPC_PROJECT: no folder $NPC_PROJECT" >&2; exit 1; }; PROJECT=$(realpath -s "$NPC_PROJECT"); export NPC_PROJECT=$PROJECT; fi
 cd "$(dirname "$0")"
 ALLOW="opencode.ai models.dev github.com api.github.com raw.githubusercontent.com codeload.github.com github.githubassets.com avatars.githubusercontent.com registry.npmjs.org cache.nixos.org"
 # NPC_ONLY_MODEL=1 makes a desk that reaches the model and nothing else: no page, no package.
@@ -32,7 +35,7 @@ up() {
   # Every allowed name points to the gate; any other name does not resolve.
   local hosts=(--add-host "counter:$NET.2") h; for h in $ALLOW; do hosts+=(--add-host "$h:$NET.2"); done
   # Work OS finds the desks by this label, whose value is the address your browser opens.
-  docker run -d --init --name "$D" --label "npc-desk.url=http://$HOST" "${WALLS[@]}" --memory 3g --cpus 4 --network "$D" --ip $NET.3 "${hosts[@]}" -e PORT=$PORT -e DESK_HOST="$HOST" ${NPC_MODEL:+-e NPC_MODEL="$NPC_MODEL"} ${NPC_TUI:+-e NPC_TUI="$NPC_TUI"} -e NPC_LANGUAGE="$NPC_LANGUAGE" "${IMAGE:-npc-desk}" >/dev/null
+  docker run -d --init --name "$D" --label "npc-desk.url=http://$HOST" --label "npc-desk.project=$PROJECT" "${WALLS[@]}" --memory 3g --cpus 4 --network "$D" --ip $NET.3 "${hosts[@]}" -e PORT=$PORT -e DESK_HOST="$HOST" ${NPC_MODEL:+-e NPC_MODEL="$NPC_MODEL"} ${NPC_TUI:+-e NPC_TUI="$NPC_TUI"} -e NPC_LANGUAGE="$NPC_LANGUAGE" "${IMAGE:-npc-desk}" >/dev/null
   for _ in $(seq 50); do [[ -n $("$0" link "$N") ]] && break; sleep .2; done
   "$0" link "$N"
 }

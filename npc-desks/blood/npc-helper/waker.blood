@@ -70,7 +70,7 @@ fn run_body(terminal: std.json.Value, command: str) -> str {
 
 /// Opens a terminal you can see and starts a command in it. Answers the terminal.
 fn in_terminal(command: str) -> std.json.Value needs { std.sys.Fs, std.sys.Net } fails { Oops } {
-    let got = desk("open", one("app", "terminal"), "npc")?
+    let got = desk("open", "{\"app\":\"terminal\",\"space\":1}", "npc")?
     let t = got.get_view("terminal") ?? fail oops("no terminal")
     let _ = desk("run", run_body(t, command), "npc")?
     t.to_owned()
@@ -78,6 +78,11 @@ fn in_terminal(command: str) -> std.json.Value needs { std.sys.Fs, std.sys.Net }
 
 fn open_mission(name: str) needs { Os } fails { Oops } {
     if !is_name(name) { fail oops("usage: mission <name>") }
+    // One opencode on screen: the last one, unless another mission still runs.
+    let events = lines_of(FILE)
+    let busy = false
+    for s in sessions(lines_of(SESSIONS)) { if last_event(events, s.1) == "started" { busy = true } }
+    if !busy { let _ = desk("tidy", "{}", "npc")? }
     let t = in_terminal("employee $name")?
     std.sys.Stdio.write_out(std.bytes.of_str("${t.encode()}\n")) ?? ()
 }
