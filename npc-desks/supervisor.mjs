@@ -147,7 +147,8 @@ async function run(requests) {
   const free = []
   for (const n of pool) if (!await idOf(n) || await ours(n)) free.push(n); else console.log(`npc${n} is not mine, I leave it alone`)
   if (!free.length) throw new Error("No desk for me: give me other numbers in NPC_POOL")
-  try { await call("docker", ["image", "inspect", "npc-desk"]) } catch { console.log("Building the desk image, a few minutes"); await call("docker", ["build", "-q", "-t", "npc-desk", "."]) }
+  // As desk.sh does: at once when nothing changed, a few minutes the first time.
+  console.log("Building the desk image if it changed"); await call("docker", ["build", "-q", "-t", "npc-desk", "."])
   fs.writeFileSync(PID, `${process.pid}\n`)
 
   const waiting = [], used = new Set()
