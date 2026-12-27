@@ -69,13 +69,21 @@ Two more commands serve such tools. `./desk.sh mission 1 fix-login.md some-folde
 `supervisor.mjs` hands out topics, checks the work and only brings you what matters. It needs Node 24 or later on this machine.
 
 ```sh
-./supervisor.mjs run fix-login.md faq.md   # one file per topic, in your own words
+./supervisor.mjs ask "Compare these two packages, then write the script with the better one"
+./supervisor.mjs run fix-login.md faq.md   # topics you split yourself, one file each
 ./supervisor.mjs status                    # every desk, every topic
 ./supervisor.mjs news                      # results, and who needs you
 ./supervisor.mjs stop                      # stops its employees, keeps their desks to look at
 ```
 
-For each topic:
+`ask` takes a whole request:
+
+1. An employee, the lead, splits it into 1 to 6 topics, and says which ones need the result of another. Its desk reaches the model and nothing else, so its plan comes from your words and not from a web page.
+2. The topics go out, several at once where they can. A topic gets the files of those it needs, and is not started if one of them did not hold.
+3. Each one is checked as below.
+4. A last employee writes one answer for you from the results, in `reports/<request>-1-answer/report.md`. Nobody checks that text: the reports it names are beside it in `reports/`.
+
+For each topic, with `ask` or `run`:
 
 1. An employee does the work, and leaves a `check.sh` that proves it.
 2. The supervisor runs `check.sh` itself on a new desk. If it fails, the topic goes back with what it printed.
@@ -88,8 +96,9 @@ For each topic:
 | a colleague agrees, but no script proves it | confirmed, without a `check.sh` |
 | could not be checked | the second employee could not tell, or failed |
 | did not hold | every round was refuted or failed |
+| not started | a topic it needed did not hold |
 
-**No model gives orders.** The supervisor is a program with fixed rules. From an employee it takes one word out of three, an exit code and the checked events; the rest goes to the next desk as files. A trapped employee can still lie in its files, and the next one can believe it: "it holds" is a strong hint, so read before you publish. Your topic does go into the missions as it is, so do not paste a stranger's text in it.
+**Only the plan comes from a model.** The rest of the supervisor is a program with fixed rules. The plan is checked field by field, and can only name topics for contained desks. From any other employee it takes one word out of three, an exit code and the checked events; the rest goes to the next desk as files. A trapped employee can still lie in its files, and the next one can believe it: "it holds" is a strong hint, so read before you publish. What you ask does go into the missions as it is, so do not paste a stranger's text in it.
 
 It sees every desk but only erases those it made itself. Settings, with their defaults: `NPC_POOL="6 7 8"` (desk numbers it may take), `NPC_ROUNDS=3`, `NPC_MISSIONS_PER_DAY=20` (days in UTC), `NPC_MINUTES=45` for one mission, `NPC_CHECKER_MODEL`. An employee who asks you something keeps its desk until you answer in its journal. It writes what it did in `supervisor/log.jsonl`. A topic cut by a crash is not taken up again: rename its file and run it.
 

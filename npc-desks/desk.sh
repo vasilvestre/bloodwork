@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ALLOW="opencode.ai models.dev github.com api.github.com raw.githubusercontent.com codeload.github.com github.githubassets.com avatars.githubusercontent.com registry.npmjs.org cache.nixos.org"
+# NPC_ONLY_MODEL=1 makes a desk that reaches the model and nothing else: no page, no package.
+[[ -z ${NPC_ONLY_MODEL:-} ]] || ALLOW="opencode.ai models.dev"
 WALLS=(--cap-drop ALL --security-opt no-new-privileges --pids-limit 1024)
 # An opencode Go key, one line, readable by you only. Without it the desks use the free models, which have a small quota.
 KEY=${NPC_KEY_FILE:-$HOME/.config/npc-desks/go.key}
