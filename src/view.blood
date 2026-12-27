@@ -558,10 +558,10 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         let wide = v.width() - 2.0 * ROOT_PAD
         let space = v.height() - 2.0 * ROOT_PAD - GAP - FOOTER_H
         // Opening the map pulls the camera back; walking in brings it down again.
-        let pull = ui.motion.Spring { duration: 0.6, bounce: 0.0 }
+        let pull = motion.Spring { duration: 0.6, bounce: 0.0 }
         // Pages opened from the map leave the camera up there.
         let up = s.page is .Campus || s.floor && !(s.page is .Office)
-        let zoom = v.spring("zoom", if up { 1.0 } else { 0.0 }, ui.motion.Token { enter: pull, exit: pull })
+        let zoom = v.spring("zoom", if up { 1.0 } else { 0.0 }, motion.Token { enter: pull, exit: pull })
         if s.page is .Archive {
             draw_archive(s, mut v, wide, space)
             draw_note(s, mut v, "arrows pick  |  Enter or click hires back  |  h or Esc goes back")
@@ -589,8 +589,8 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
             let sel = if s.selected < s.projects.len() { s.selected } else { 0u64 }
             // The camera slides from one office to the next.
             let here = office_index(s)
-            let glide = ui.motion.Spring { duration: 0.5, bounce: 0.0 }
-            let cam = v.spring("camera", here.to_f32(), ui.motion.Token { enter: glide, exit: glide })
+            let glide = motion.Spring { duration: 0.5, bounce: 0.0 }
+            let cam = v.spring("camera", here.to_f32(), motion.Token { enter: glide, exit: glide })
             let away = here.to_f32() - cam
             let zooming = zoom > 0.01 && !s.offices.is_empty()
             let sliding = away.abs() > 0.004 || zooming
