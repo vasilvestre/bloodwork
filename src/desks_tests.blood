@@ -10,12 +10,12 @@ test "a contained employee sits at its own desk and is asked in its container" {
     assert mine == "opencode" && theirs == "docker" && std.text.join(args, " ") == "exec npc1 opencode-native api GET /x"
 }
 
-test "a contained employee sits in the office of its project, and is marked" {
+test "a contained employee sits in the office of its project" {
     let yours: Vec<Project> = [Project { name: "alpha", path: "/p/alpha", office: "/p" }, Project { name: "beta", path: "/q/beta", office: "/q" }]
     let got = desks_of("npc1\t/p/alpha\nnpc2\t/q/beta/src\nnpc3\t/gone\nnpc4\t\n", yours)
-    assert got[0].office == "/p" && got[0].name == "contained npc1: alpha"
-    assert got[1].office == "/q" && got[1].name == "contained npc2: beta"
-    assert got[2].office == DESKS && got[2].name == "contained npc3" && got[3].office == DESKS
+    assert got[0].office == "/p" && got[0].name == "npc1: alpha"
+    assert got[1].office == "/q" && got[1].name == "npc2: beta"
+    assert got[2].office == DESKS && got[2].name == "npc3" && got[3].office == DESKS
     // Its sessions still find it by its container, not by the project's folder.
     assert got[0].path == "$DESKS/npc1" && got[0].box == "npc1"
 }

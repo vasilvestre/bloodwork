@@ -114,6 +114,11 @@ fn paint_floor(mut p: Pen, s: State, sel: u64) {
         if i == sel {
             p.flat(u + 2.0, v + 2.0, CELL - 4.0, CELL - 4.0, 0.0, accent)
             p.flat(u + 5.0, v + 5.0, CELL - 10.0, CELL - 10.0, 0.0, ui.Color.mix_srgb(base, accent, 0.18))
+        }
+        if i < s.projects.len() && !s.projects[i].box.is_empty() {
+            paint_box_floor(mut p, u, v, paint_of_box(s.projects[i].box))
+        } else if i == sel {
+            continue
         } else if i < s.projects.len() {
             p.flat(u + 4.0, v + 4.0, CELL - 8.0, CELL - 8.0, 0.0, ui.Color.mix_srgb(base, own, wash))
             let trim = ui.Color.mix_srgb(base, own, 0.45)
@@ -131,6 +136,74 @@ fn paint_floor(mut p: Pen, s: State, sel: u64) {
     p.flat(lounge + 14.0, 54.0, LOUNGE_W - 28.0, p.r.v - 74.0, 0.0, blue)
     p.flat(lounge + 18.0, 58.0, LOUNGE_W - 36.0, p.r.v - 82.0, 0.0, tint(blue, 0.18))
     p.flat(lounge + 20.0, 60.0, LOUNGE_W - 40.0, p.r.v - 86.0, 0.0, blue)
+}
+
+/// Shipping containers come in the colours of a port.
+const STEELS: [u32; 4] = [0xD9542Bu32, 0x2F7FC1u32, 0x3E9B62u32, 0xC9A227u32]
+const BOX_H: f32 = 30.0
+/// Each side is drawn in pieces, so that people pass in front of some and behind others.
+const PANELS: u64 = 4
+
+fn paint_of_box(name: str) -> ui.Color {
+    let sum = 0u64
+    for i in 0..std.text.len(name) { sum = sum + std.text.byte(name, i).to_u64() }
+    hex(STEELS[sum % 4u64])
+}
+
+/// The plywood floor of a container, in its steel frame.
+fn paint_box_floor(mut p: Pen, u: f32, v: f32, steel: ui.Color) {
+    let wood = shade(hex(0xB58A5Au32), if p.dark { 0.5 } else { 0.12 })
+    p.flat(u + 6.0, v + 6.0, CELL - 12.0, CELL - 12.0, 0.0, shade(steel, 0.25))
+    p.flat(u + 9.0, v + 9.0, CELL - 18.0, CELL - 18.0, 0.0, wood)
+    for i in 1..7u64 { p.flat(u + 9.0, v + 9.0 + i.to_f32() * 14.0, CELL - 18.0, 1.0, 0.0, shade(wood, 0.3)) }
+}
+
+/// Where the middle of a panel stands. Sides 0 and 1 are the steel ones at the back, 2 and 3 the glass ones in front.
+fn panel_uv(project: u64, side: u64, panel: u64) -> (f32, f32) {
+    let (u, v) = cell_uv(project)
+    let along = 6.0 + (panel.to_f32() + 0.5) * (CELL - 12.0) / PANELS.to_f32()
+    match side {
+        0 => (u + along, v + 6.0)
+        1 => (u + 6.0, v + along)
+        2 => (u + along, v + CELL - 6.0)
+        _ => (u + CELL - 6.0, v + along)
+    }
+}
+
+fn paint_panel(mut p: Pen, u: f32, v: f32, side: u64, panel: u64, steel: ui.Color) {
+    let w = (CELL - 12.0) / PANELS.to_f32()
+    let along_u = side % 2u64 == 0u64
+    let (a, b) = if along_u { (u - w * 0.5, v) } else { (u, v - w * 0.5) }
+    if side < 2u64 {
+        // Corrugated steel, under a rail.
+        let tone = if along_u { shade(steel, 0.1) } else { shade(steel, 0.3) }
+        if along_u { p.face_v(a, b, w, 0.0, BOX_H, tone) } else { p.face_u(a, b, w, 0.0, BOX_H, tone) }
+        for i in 0..4u64 {
+            let at = (i.to_f32() + 0.55) * w * 0.25
+            if along_u { p.face_v(a + at, b, 2.4, 2.0, BOX_H - 4.0, shade(tone, 0.28)) } else { p.face_u(a, b + at, 2.4, 2.0, BOX_H - 4.0, shade(tone, 0.28)) }
+        }
+        if along_u { p.block(a, b - 2.0, w, 2.0, BOX_H, 2.0, tint(steel, 0.12)) } else { p.block(a - 2.0, b, 2.0, w, BOX_H, 2.0, tint(steel, 0.12)) }
+        return
+    }
+    // Glass, so that you see who works inside, in a frame of the same steel.
+    let glass = ui.Color.from_rgb(0xBFE9FFu32, if p.dark { 0.26 } else { 0.42 })
+    let shine = ui.Color.from_rgb(0xFFFFFFu32, 0.3)
+    let last = panel == PANELS - 1u64
+    if along_u {
+        p.face_v(a, b, w, 0.0, BOX_H, glass)
+        p.quad(p.at(a + 12.0, b, BOX_H - 3.0), p.at(a + 17.0, b, BOX_H - 3.0), p.at(a + 10.0, b, 4.0), p.at(a + 5.0, b, 4.0), shine)
+        p.face_v(a, b, w, 0.0, 3.0, steel)
+        if panel == 0u64 { p.block(a - 2.0, b - 2.0, 4.0, 4.0, 0.0, BOX_H + 3.0, steel) }
+        p.block(a, b - 1.0, w, 2.0, BOX_H, 1.6, steel)
+    } else {
+        p.face_u(a, b, w, 0.0, BOX_H, glass)
+        p.quad(p.at(a, b + 12.0, BOX_H - 3.0), p.at(a, b + 17.0, BOX_H - 3.0), p.at(a, b + 10.0, 4.0), p.at(a, b + 5.0, 4.0), shine)
+        p.face_u(a, b, w, 0.0, 3.0, shade(steel, 0.2))
+        if panel == 0u64 { p.block(a - 2.0, b - 2.0, 4.0, 4.0, 0.0, BOX_H + 3.0, steel) }
+        p.block(a - 1.0, b, 2.0, w, BOX_H, 1.6, steel)
+        // The front corner, over the end of both sides.
+        if last { p.block(a - 2.0, b + w - 2.0, 4.0, 4.0, 0.0, BOX_H + 3.0, steel) }
+    }
 }
 
 @derive(Copy, Eq)

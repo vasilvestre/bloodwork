@@ -43,7 +43,7 @@ A session's discussion header and panel show the repository and the worktree or 
 
 ### Employees in a container
 
-An agent can also work in a Docker container, on a [Sanguine](https://github.com/vasilvestre/sanguine) desk of its own. [npc-desks](../npc-desks/README.md) makes such containers, and Work OS works without them. Every running container with the label `npc-desk.url` gets a desk, whose sign starts with `contained`. It is in the office of the project named by the label `npc-desk.project`, a folder of yours, and else in an office named NPC. The value of `npc-desk.url` is the address of its Sanguine, such as `http://npc1.localhost:7401`.
+An agent can also work in a Docker container, on a [Sanguine](https://github.com/vasilvestre/sanguine) desk of its own. [npc-desks](../npc-desks/README.md) makes such containers, and Work OS works without them. Every running container with the label `npc-desk.url` gets a desk inside a shipping container with a glass front: this employee sees none of your files. It is in the office of the project named by the label `npc-desk.project`, a folder of yours, and else in an office named NPC. The value of `npc-desk.url` is the address of its Sanguine, such as `http://npc1.localhost:7401`.
 
 - Work OS asks the `opencode-native` inside the container, the Rust client of opencode. It shares none of your files with it, and never looks up a path the container reports.
 - `v` shows the employee's desk inside the window, where your keys and mouse act on it. `F10` or a click on `Back` returns to the office; every other key goes to the desk. The container needs the program `/opt/npc/viewer.mjs`.

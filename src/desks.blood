@@ -17,12 +17,12 @@ const DESK_OPENCODE: str = "opencode-native"
 const VISIT: str = "command -v xdg-open >/dev/null || exit 127; url=$$(docker inspect -f '{{index .Config.Labels \"$DESK_LABEL\"}}' \"$$1\" | grep -xE 'https?://[A-Za-z0-9.:-]+') || exit 1; token=$$(docker logs \"$$1\" 2>&1 | grep -oE '[?]token=[A-Za-z0-9_-]+' | tail -n 1); test -n \"$$token\" || exit 1; xdg-open \"$$url/$$token\" >/dev/null 2>&1 &"
 
 /// The desk of container `name`, in the office of the project at `folder` when it is one of `yours`.
-/// Its name says first that it is contained: it sees none of your files, unlike its neighbours.
+/// The room is drawn as a container there: this employee sees none of your files, unlike its neighbours.
 fn desk_project(name: str, folder: str, yours: Vec<Project>) -> Project {
-    let desk = Project { name: "contained $name", path: "$DESKS/$name", office: DESKS, pinned: true, box: name.clone() }
+    let desk = Project { name: name.clone(), path: "$DESKS/$name", office: DESKS, pinned: true, box: name.clone() }
     if map_project(yours, folder) is .Some(i) {
         if yours[i].box.is_empty() {
-            desk.name = "contained $name: ${yours[i].name}"
+            desk.name = "$name: ${yours[i].name}"
             desk.office = yours[i].office.clone()
         }
     }
