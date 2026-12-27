@@ -144,6 +144,30 @@ fn files_read(root: str, rel: str) -> std.bytes.Bytes needs { std.sys.Fs } fails
     w.finish_bytes()
 }
 
+/// A path of the workspace, given in full or not.
+fn from_root(root: str, p: str) -> str { if p.starts_with("$root/") { p[root.len() + 1..p.len()].clone() } else { p.clone() } }
+
+fn is_image(p: str) -> bool {
+    let low = std.text.lower(p)
+    for e in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif"] { if low.ends_with(e) { return true } }
+    false
+}
+
+/// Refuses what the window could only show empty. An agent often gives the full path of a file of the workspace.
+fn shown(root: str, app: str, path: str) -> str needs { std.sys.Fs } fails { Oops } {
+    if path.is_empty() {
+        if app == "editor" { fail oops(400, "Which file? Give its path") }
+        return ""
+    }
+    let p = from_root(root, path)
+    if app == "editor" && !is_image(p) {
+        let _ = files_read(root, p)?
+    } else if stat(inside(root, p)?).is_none() {
+        fail oops(404, "Not found")
+    }
+    p
+}
+
 fn mtime_body(p: str) -> std.bytes.Bytes needs { std.sys.Fs } {
     let w = std.json.Writer.new()
     w.begin_object()

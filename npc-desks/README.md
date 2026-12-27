@@ -27,6 +27,8 @@ From this folder:
 
 Write in the journal of a desk to talk to its employee, even when its mission is over. With no mission yet, your message starts one.
 
+On screen: the journal on the left, opencode beside it, and the files the employee shows you below. A new mission closes the opencode of the last one and sends its files to the `Agents` workspace, unless that mission still runs.
+
 `NPC_LANGUAGE=French ./desk.sh start` makes new desks whose employees write to you in French. English is the default.
 
 ## Missions and reports
