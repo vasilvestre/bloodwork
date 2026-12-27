@@ -1,5 +1,5 @@
 #!/bin/sh
-# Blood 0.0.23 passes -fno-gnu-inline-asm; pkg/ui 0.0.23 Linux host emits ELF
+# Blood 0.0.25 passes -fno-gnu-inline-asm; pkg/ui 0.0.25 Linux host emits ELF
 # .deplibs records with inline asm. Strip that one flag so the ui package builds.
 n=$#
 i=0
