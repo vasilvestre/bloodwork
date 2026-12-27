@@ -1,0 +1,282 @@
+namespace app
+
+// The desk of a contained employee, inside the window.
+// A browser that runs in the container sends pictures, and gets your keys and clicks as lines of text. Nothing it sends is run or opened here.
+
+/// The program in the container, which speaks through a pipe.
+const VIEWER: str = "/opt/npc/viewer.mjs"
+const BAR_H: f32 = 30.0
+/// A picture bigger than this is not one of ours.
+const PICTURE_MAX: u64 = 8_000_000
+const PIXELS_MAX: u64 = 12_000_000
+/// How long the worker listens before it passes on what you typed.
+const WATCH_TURN_NS: u64 = 15_000_000
+const WATCH_CHECK_NS: u64 = 60_000_000
+const WATCH_MS: i64 = 40
+/// Beyond this many keys and clicks the desk has stopped listening.
+const GESTURES_MAX: u64 = 1000
+
+struct Picture {
+    w: u64 = 0
+    h: u64 = 0
+    rgba: Vec<u8> = []
+}
+
+/// The picture on screen, and its size.
+struct Sight {
+    image: ui.ImageId = ui.ImageId.none()
+    w: u64 = 0
+    h: u64 = 0
+}
+
+@derive(Eq)
+struct WatchAsk {
+    box: str = ""
+    w: u64 = 0
+    h: u64 = 0
+}
+
+fn sight_id() -> ui.Id {
+    ui.key("root").child("sight")
+}
+
+fn mods_bits(m: ui.Mods) -> u64 {
+    // The window reports Ctrl as `cmd` on Linux, and Super as `ctrl`.
+    let bits = 0u64
+    if m.opt { bits += 1u64 }
+    if m.cmd { bits += 2u64 }
+    if m.shift { bits += 8u64 }
+    bits
+}
+
+fn key_name(key: ui.KeyIn) -> str {
+    match key {
+        .Tab => "Tab"
+        .Enter => "Enter"
+        .Escape => "Escape"
+        .Backspace => "Backspace"
+        .Space => "Space"
+        .Delete => "Delete"
+        .Insert => "Insert"
+        .Home => "Home"
+        .End => "End"
+        .PageUp => "PageUp"
+        .PageDown => "PageDown"
+        .Left => "Left"
+        .Right => "Right"
+        .Up => "Up"
+        .Down => "Down"
+        .F { n } => "F$n"
+        .Char { ch } => std.text.from_scalar(ch)
+        .Hotkey { .. } => ""
+    }
+}
+
+fn button_name(b: ui.Button) -> str {
+    match b {
+        .Left => "left"
+        .Right => "right"
+        .Middle => "middle"
+    }
+}
+
+/// The line that tells the desk about a key, a click or some text, "" for what it need not know.
+fn gesture_line(e: ui.InputEvent) -> str {
+    let at = "${e.x.to_i64()} ${e.y.to_i64()}"
+    match e.kind {
+        .Down { button, clicks } => "down $at ${button_name(button)} $clicks"
+        .Up { button } => "up $at ${button_name(button)} 1"
+        .Move => "move $at"
+        .Wheel { dx, dy, .. } => "wheel $at ${dx.to_i64()} ${dy.to_i64()}"
+        // Printable keys without a chord come as Text.
+        .Key { key: .Char { ch }, .. } if !(e.mods.cmd || e.mods.opt) => if printable(ch) { "text ${std.text.from_scalar(ch)}" } else { "" }
+        .Key { key, .. } => {
+            let name = key_name(key)
+            if name.is_empty() { "" } else { "key $name ${mods_bits(e.mods)}" }
+        }
+        // One line each: a line break would start another command.
+        .Text { text } => if text.is_empty() { "" } else { "text ${text.replace("\r", "").replace("\n", " ")}" }
+        _ => ""
+    }
+}
+
+fn sight_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    // The one key the desk never gets, so that you can always leave.
+    if e.kind is .Key { key: .F { n: 10 }, .. } { return .Send(.StopWatching) }
+    let line = gesture_line(e)
+    if line.is_empty() { .Take } else { .Send(.Gesture { line }) }
+}
+
+fn draw_watch(s: State, mut v: ui.View<Msg>, wide: f32, high: f32) {
+    let look = frame(s.dark)
+    let t = palette(s.dark)
+    let bar = v.style(ui.Style { bg: .Some(look.bg), border_w: 2.0, border: .Some(look.edge), corners: .Sharp, color: .Some(look.text), pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0 } })
+    let quiet = v.style(ui.Style { color: .Some(t.text) })
+    v.row("watch_bar", ui.Box { w: .Fixed(wide), h: .Fixed(BAR_H), gap: 14.0, align: .Center, style: bar }) { mut v =>
+        v.col("back", ui.Box { w: .Hug, h: .Fixed(BAR_H - 4.0), justify: .Center }) { mut v =>
+            v.on_click(.StopWatching)
+            v.text("label", "< Back (F10)", quiet)
+        }
+        v.text("whose", "Desk of ${s.watching}", quiet)
+        if !s.status.is_empty() { v.text("why", one_line_truncate(s.status, STATUS_MAX), quiet) }
+    }
+    v.stack("sight", ui.Box { w: .Fixed(wide), h: .Fixed(high) }) { mut v =>
+        if s.sight.w == 0u64 {
+            v.text("wait", if s.status.is_empty() { "Opening the desk..." } else { "" }, quiet)
+        } else {
+            // At its own size: for a moment after a resize, it is the size of the window before.
+            v.image("picture", ui.Size { w: s.sight.w.to_f32(), h: s.sight.h.to_f32() }, s.sight.image)
+        }
+    }
+    v.on_input(sight_input)
+}
+
+/// Takes one whole picture off the front of what was read. An empty one means wait, `None` that this is no viewer.
+fn next_jpeg(mut from: Vec<u8>) -> Option<Vec<u8>> {
+    if from.len() < 4u64 { return .Some([]) }
+    let size = 0u64
+    for i in 0..4 { size = size * 256u64 + from[i].to_u64() }
+    if size == 0u64 || size > PICTURE_MAX { return .None }
+    if from.len() < 4u64 + size { return .Some([]) }
+    let out: Vec<u8> = []
+    for i in 0..size { out.push(from[4u64 + i]) }
+    let rest: Vec<u8> = []
+    for i in 4u64 + size..from.len() { rest.push(from[i]) }
+    from = rest
+    .Some(out)
+}
+
+fn decode_picture(jpeg: Vec<u8>) -> Option<Picture> {
+    let rgba: Vec<u8> = []
+    let caps = image.Caps { max_pixels: PIXELS_MAX, ..image.Caps.default() }
+    let size = try { Option.Some(image.decode_jpeg_into(jpeg, caps, image.JpegOptions {}, mut rgba)?) } catch {
+        // A desk sends what it wants: a picture that cannot be read is no picture.
+        image.Error.Malformed => .None
+        image.Error.Unsupported => .None
+        image.Error.PixelLimit { .. } => .None
+    }
+    let .Some(got) = size else { return .None }
+    .Some(Picture { w: got.0.to_u64(), h: got.1.to_u64(), rgba })
+}
+
+/// Tells the worker which desk to show and how big, and puts its last picture on screen.
+fn watch_sync(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, board: Shared<Mutex<Board>>) needs { ui.WindowHost } {
+    let ask = WatchAsk {}
+    if s.page is .Desk {
+        if r.window(ui.app.MAIN) is .Some(info) { ask = watch_ask(s.watching, info.w, info.h) }
+    }
+    if ask.box.is_empty() && s.sight.w == 0u64 && !(s.page is .Desk) {
+        std.sync.Shared.with_mutex(board, |mut b| { b.watch = WatchAsk {} })
+        return
+    }
+    let fresh: Option<Picture> = Option.None
+    let why = ""
+    std.sync.Shared.with_mutex(board, |mut b| {
+        if b.watch.box != ask.box {
+            b.gestures = []
+            b.picture = Option.None
+            b.watch_failed = ""
+        }
+        b.watch = ask.clone()
+        fresh = b.picture.take()
+        why = b.watch_failed.clone()
+    })
+    if !(s.page is .Desk) {
+        let old = s.sight.image
+        let _ = r.with_window(ui.app.MAIN, |mut w| { w.release_image(old) })
+        s.sight = Sight {}
+        return
+    }
+    if s.status != why {
+        s.status = why
+        r.invalidate(ui.app.MAIN)
+    }
+    if fresh is .Some(p) {
+        let id = s.sight.image
+        let _ = r.with_window(ui.app.MAIN, |mut w| { id = w.replace_image(id, p.rgba, p.w, p.h) })
+        s.sight = Sight { image: id, w: p.w, h: p.h }
+        r.invalidate(ui.app.MAIN)
+    }
+}
+
+fn watch_ask(box: str, w: f32, h: f32) -> WatchAsk {
+    let wide = w - 2.0 * ROOT_PAD
+    let high = h - 2.0 * ROOT_PAD - GAP - BAR_H
+    WatchAsk { box: box.clone(), w: wide.max(200.0).to_u64(), h: high.max(150.0).to_u64() }
+}
+
+fn watch_worker(move board: Shared<Mutex<Board>>) needs { std.tasks.Tasks, std.sys.Process } {
+    scope {
+        let done = false
+        while !done {
+            let ask = std.sync.Shared.with_mutex(board, |mut b| b.watch.clone())
+            if !ask.box.is_empty() {
+                let why = show_desk(ask, board)
+                std.sync.Shared.with_mutex(board, |mut b| { if b.watch.box == ask.box { b.watch_failed = why.clone() } })
+                // A desk that is closed is asked again, but not without rest.
+                if !why.is_empty() { done = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), 1_000_000_000u64) }
+            }
+            if !done { done = std.tasks.CancelToken.wait_timeout(std.tasks.scope_token(), WATCH_CHECK_NS) }
+        }
+    }
+    std.sync.Shared.release_mutex(move board)
+}
+
+/// Shows one desk until you leave it. Returns why it stopped by itself, "" when you left.
+fn show_desk(first: WatchAsk, board: Shared<Mutex<Board>>) -> str needs { std.tasks.Tasks, std.sys.Process } {
+    let cmd = std.sys.command("docker")
+    for a in ["exec", "-i", first.box.clone(), "node", VIEWER, "${first.w}", "${first.h}"] { std.sys.arg(mut cmd, a) }
+    let started = try { Option.Some(std.sys.spawn_stdin(cmd)?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(child) = move started else { return "docker not found" }
+    let size = first.clone()
+    let held: Vec<u8> = []
+    let why = ""
+    while true {
+        if cancelled_now() { break }
+        let ask = WatchAsk {}
+        let lines: Vec<str> = []
+        std.sync.Shared.with_mutex(board, |mut b| {
+            ask = b.watch.clone()
+            lines = b.gestures.clone()
+            b.gestures = []
+        })
+        if ask.box != first.box { break }
+        if ask != size {
+            lines.push("size ${ask.w} ${ask.h}")
+            size = ask
+        }
+        let alive = true
+        if !lines.is_empty() {
+            lines.push("")
+            let text = std.text.join(lines, "\n")
+            alive = try { child.write_all(std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+        }
+        let chunk = std.bytes.Bytes.new()
+        let more = try { child.read_within(mut chunk, WATCH_TURN_NS)? > 0u64 } catch { std.sys.IoError { kind: .TimedOut, .. } => true, std.sys.IoError { .. } => false }
+        for byte in chunk.view_of() { held.push(byte) }
+        // Only the newest picture is worth decoding.
+        let newest: Vec<u8> = []
+        while true {
+            let .Some(jpeg) = next_jpeg(mut held) else {
+                alive = false
+                break
+            }
+            if jpeg.is_empty() { break }
+            newest = jpeg
+        }
+        if !newest.is_empty() {
+            if decode_picture(newest) is .Some(p) {
+                std.sync.Shared.with_mutex(board, |mut b| {
+                    b.picture = Option.Some(p.clone())
+                    b.watch_failed = ""
+                })
+            }
+        }
+        if !alive || !more {
+            why = "could not show the desk of ${first.box}: is it still running?"
+            break
+        }
+    }
+    child.abort()
+    why
+}

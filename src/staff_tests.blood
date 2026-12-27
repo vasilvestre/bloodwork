@@ -64,7 +64,7 @@ test "staff an unsent reply blocks every way out of the office" {
     let s = company([agent_at(0u64, "x", false)])
     update(mut s, .Char { ch: 'h' })
     for msg in [Msg.StepOffice { right: true }, Msg.EnterOffice { index: 1u64 }, Msg.NextWaiting, Msg.Turn { page: .Archive }, Msg.Move { cols: 0, rows: 1 }] {
-        update(mut s, msg)
+        update(mut s, msg.clone())
         assert s.office == "/w/a" && s.page == .Office && s.draft == "h"
     }
 }

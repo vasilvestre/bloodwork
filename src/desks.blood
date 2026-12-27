@@ -1,0 +1,102 @@
+namespace app
+
+// Employees who work in a container, each on a Sanguine desk of their own.
+// Work OS asks the opencode inside each container. Nothing of yours is shared with it, and no path it reports is looked up here.
+
+/// The office of the contained desks. Not a folder: real ones are absolute.
+const DESKS: str = "docker/NPC"
+/// The label that marks a desk. Its value is the address of its Sanguine, set by whoever started it.
+const DESK_LABEL: str = "npc-desk.url"
+
+// The Rust client on every desk: it answers in 10 ms where `opencode` takes 130 ms.
+const DESK_OPENCODE: str = "opencode-native"
+
+// The token is all that is taken from the container's log: a hostile desk cannot choose what your browser opens.
+const VISIT: str = "command -v xdg-open >/dev/null || exit 127; url=$$(docker inspect -f '{{index .Config.Labels \"$DESK_LABEL\"}}' \"$$1\" | grep -xE 'https?://[A-Za-z0-9.:-]+') || exit 1; token=$$(docker logs \"$$1\" 2>&1 | grep -oE '[?]token=[A-Za-z0-9_-]+' | tail -n 1); test -n \"$$token\" || exit 1; xdg-open \"$$url/$$token\" >/dev/null 2>&1 &"
+
+fn desk_project(name: str) -> Project {
+    Project { name: name.clone(), path: "$DESKS/$name", office: DESKS, pinned: true, box: name.clone() }
+}
+
+fn desks_of(out: str) -> Vec<Project> {
+    let list: Vec<Project> = []
+    for raw in out.lines() {
+        let name = raw.trim()
+        if !name.is_empty() { list.push(desk_project(name)) }
+    }
+    list.sort_by_key({ p => p.name.clone() })
+    list
+}
+
+/// The desks that are open now, none without docker.
+fn open_desks() -> Vec<Project> needs { std.sys.Process } {
+    let args: Vec<str> = ["ps", "--filter", "label=$DESK_LABEL", "--format", "{{.Names}}"]
+    desks_of(run_capture("docker", args, CMD_TIMEOUT_NS) ?? "")
+}
+
+/// The program and arguments that ask opencode: yours, or the one in container `box`.
+fn opencode_command(box: str, args: Vec<str>) -> (str, Vec<str>) {
+    if box.is_empty() { return ("opencode", args.clone()) }
+    let all: Vec<str> = ["exec", box.clone(), DESK_OPENCODE]
+    for a in args { all.push(a.clone()) }
+    ("docker", all)
+}
+
+fn ask_opencode(box: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let (program, all) = opencode_command(box, args)
+    run_capture(program, all, CMD_TIMEOUT_NS)
+}
+
+/// The session opencode touched last, "" when there is none.
+fn last_session(text: str) -> str {
+    let parsed = try { Option.Some(std.json.Doc.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(doc) = parsed else { return "" }
+    let .Some(data) = doc.root().get("data") else { return "" }
+    if !data.is_array() { return "" }
+    let best = ""
+    let best_at: i64 = -1
+    for i in 0..data.len() {
+        let .Some(item) = data.at(i) else { continue }
+        let .Some(time) = item.get("time") else { continue }
+        let .Some(node) = time.get("updated") else { continue }
+        let at = node.as_i64() ?? 0
+        if at > best_at {
+            best = node_str(item, "id")
+            best_at = at
+        }
+    }
+    best
+}
+
+/// Asks one desk per round, in turn, and keeps what the others last said.
+/// ponytail: a desk takes a few tenths of a second to ask, so with many of them the news gets old; ask in parallel then.
+fn discover_desks(projects: Vec<Project>, prev: Vec<Session>, round: u64) -> Vec<Session> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let desks: Vec<str> = []
+    for p in projects { if !p.box.is_empty() { desks.push(p.box.clone()) } }
+    let out: Vec<Session> = []
+    for i in 0..desks.len() {
+        let before = of_box(prev, desks[i])
+        let now = if round % desks.len() == i { discover_opencode(projects, Option.None, before, desks[i]) ?? before } else { before }
+        for sess in now { out.push(sess.clone()) }
+    }
+    out
+}
+
+fn of_box(list: Vec<Session>, box: str) -> Vec<Session> {
+    let out: Vec<Session> = []
+    for sess in list { if sess.box == box { out.push(sess.clone()) } }
+    out
+}
+
+/// Opens the desk in your browser. Returns the reason when it could not.
+fn visit_desk(box: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    for a in ["-c", VISIT, "sh", box.clone()] { std.sys.arg(mut cmd, a) }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true }
+    let exit = try { Option.Some(std.sys.IoChild.wait(std.sys.spawn_io(cmd, opts)?)?) } catch { std.sys.IoError { .. } => .None }
+    match exit {
+        .Some(.Code { code: 0 }) => .None
+        .Some(.Code { code: 127 }) => .Some("xdg-open not found")
+        _ => .Some("could not open the desk of $box: is it still running?")
+    }
+}

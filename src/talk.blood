@@ -17,6 +17,7 @@ struct TalkAsk {
     /// opencode session id, or the claude one its transcript is named after.
     id: str
     cwd: str
+    box: str = ""
 }
 
 const TALK_MAX: u64 = 40
@@ -60,7 +61,7 @@ fn talk_ask(s: State) -> Option<TalkAsk> {
     let .Some(fi) = focus_index(s) else { return Option.None }
     let sess = s.sessions[fi].clone()
     let id = if sess.agent is .Claude { sess.resume_id.clone() } else { sess.id.clone() }
-    Option.Some(TalkAsk { key: s.talk.clone(), agent: sess.agent, id, cwd: sess.cwd.clone() })
+    Option.Some(TalkAsk { key: s.talk.clone(), agent: sess.agent, id, cwd: sess.cwd.clone(), box: sess.box.clone() })
 }
 
 /// What the tools add to the user's side is not something the user said.
@@ -346,7 +347,7 @@ fn read_talk(ask: TalkAsk, home: str) -> Option<Vec<Say>> needs { std.sys.Proces
         let tail = read_tail(talk_path(ask, home), TALK_TAIL)
         return if tail.is_empty() { Option.None } else { Option.Some(and_doing(claude_talk(tail), claude_doing(tail))) }
     }
-    let .Some(raw) = run_capture("opencode", ["api", "GET", "/api/session/${ask.id}/message"], CMD_TIMEOUT_NS) else { return Option.None }
+    let .Some(raw) = ask_opencode(ask.box, ["api", "GET", "/api/session/${ask.id}/message"]) else { return Option.None }
     if reply_ok(raw) { Option.Some(and_doing(opencode_talk(raw), opencode_doing(raw))) } else { Option.None }
 }
 
