@@ -473,10 +473,8 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
             v.tris(portrait_mesh(person, focused is .None, inner, world_of(s), s.dark, s.tick))
         }
         if focused is .Some(fi) {
-            let kind = match s.sessions[fi].agent {
-                .Opencode => "opencode"
-                .Claude => "claude"
-            }
+            let kind = agent_word(s.sessions[fi].agent)
+            let who = name_of(s.sessions[fi].id, world_of(s)).0
             v.col("speech_box", ui.Box { w: .Fixed(speech_w), h: .Fixed(inner), justify: .SpaceBetween }) { mut v =>
                 v.on_click(.Talk)
                 v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -484,11 +482,13 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
                     let tag = v.style(ui.Style { bg: .Some(agent_color(s.sessions[fi].agent, s.dark)), color: .Some(hex(0x14151Fu32)), radius: 2.0, font: tag_font })
                     let tag_w = v.measure_text(kind, tag_font) + 12.0
                     let mark = warning_shown(s.sessions[fi].clone())
-                    let title_w = speech_w - tag_w - 8.0 - if mark { 23.0 } else { 0.0 }
+                    let name_w = v.measure_text(who, title_font) + 2.0
+                    let title_w = speech_w - tag_w - name_w - 16.0 - if mark { 23.0 } else { 0.0 }
                     v.col("tag", ui.Box { w: .Fixed(tag_w), h: .Fixed(16.0), justify: .Center, style: tag }) { mut v =>
                         v.text_box("kind", kind, ui.Sizing.Fixed { pt: tag_w }, ui.Sizing.Fixed { pt: 14.0 }, tag)
                     }
-                    v.text("title", fit_text(mut v, s.sessions[fi].title, title_font, title_w), strong)
+                    v.text("person", who, strong)
+                    v.text("title", fit_text(mut v, s.sessions[fi].title, ui.Font.body(), title_w), text)
                     if mark {
                         let warn_font = ui.Font { scale: 0.8, face: ui.FACE_BOLD, align: .Center, ..ui.Font.body() }
                         let warn = v.style(ui.Style { bg: .Some(hex(ALERT)), border_w: 1.0, border: .Some(hex(0xFFFFFFu32)), radius: 2.0, color: .Some(hex(0xFFFFFFu32)), font: warn_font })
@@ -512,7 +512,7 @@ fn draw_footer(s: State, mut v: ui.View<Msg>, focused: Option<u64>, panel_w: f32
             }
             v.col("reply", ui.Box { w: .Fixed(reply_w), h: .Fixed(inner), style: field }) { mut v =>
                 if s.draft.is_empty() {
-                    v.text("draft", "Reply to $kind...", quiet)
+                    v.text("draft", "Reply to $who...", quiet)
                 } else {
                     v.text("draft", std.text.concat(draft_tail(s.draft.replace("\n", " "), (DRAFT_TAIL.to_f32() * reply_w / REPLY_W).to_u64()), "_"), text)
                 }
@@ -642,6 +642,12 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                     draw_plate(s, mut v, fit, i, i == sel)
+                }
+                if !sliding {
+                    for i in 0..s.sessions.len() {
+                        let (x, y) = fit.at(r, agents[i].0, agents[i].1)
+                        draw_name(mut v, npc_key(s.sessions[i].agent, s.sessions[i].id), name_of(s.sessions[i].id, world_of(s)).0, x, y, fit.w, fit.h)
+                    }
                 }
                 // Invisible boxes give each character a node for layout queries.
                 for i in 0..s.sessions.len() {

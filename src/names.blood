@@ -1,0 +1,74 @@
+namespace app
+
+// Every agent has a name, put together from the syllables of the world it works in.
+
+struct Names {
+    heads: [str; 12]
+    tails: [str; 12]
+    titles: [str; 12]
+}
+
+fn names_of(world: World) -> Names {
+    match world {
+        .Rings => Names {
+            heads: ["Bor", "Thal", "Gru", "El", "Mor", "Fen", "Dur", "Gal", "Oth", "Bram", "Hal", "Ur"]
+            tails: ["din", "wen", "gash", "rion", "mir", "dal", "bur", "wyn", "nak", "dric", "las", "goth"]
+            titles: ["the Grey-ish", "of the Low Hills", "Oathkeeper", "the Twice Lost", "Stonebeard", "of the Last Watch", "the Unburnt", "Mapreader", "of the Long Road", "Second Breakfast", "the Torchbearer", "Gatewarden"]
+        }
+        .Mutants => Names {
+            heads: ["Volt", "Cryo", "Psi", "Flux", "Magma", "Echo", "Nova", "Ferro", "Tele", "Bio", "Quake", "Neuro"]
+            tails: ["ra", "x", "lyn", "kid", "mind", "is", "ette", "or", "wing", "shift", "ia", "ko"]
+            titles: ["the Gifted", "of Dormitory B", "Late for Class", "the Unstable", "Top of the Class", "of the Night School", "the Magnetic", "in Detention", "the Shapeless", "the Second Year", "Lightning Hands", "the Mind Reader"]
+        }
+        .Heroes => Names {
+            heads: ["Captain ", "Doctor ", "Mighty ", "Turbo ", "Iron ", "Silver ", "Atomic ", "Night ", "Cosmic ", "Major ", "Ultra ", "Lady "]
+            tails: ["Commit", "Falcon", "Patch", "Comet", "Badger", "Kernel", "Bolt", "Moth", "Anvil", "Rebase", "Pixel", "Gecko"]
+            titles: ["the Unbreakable", "Defender of Main", "the Caped", "Savior of Builds", "the Invisible", "of the Rooftops", "the Tireless", "Scourge of Bugs", "the Sidekick", "the Returned", "of Tomorrow", "the Bulletproof"]
+        }
+        .Paper => Names {
+            heads: ["Dor", "Mel", "Stan", "Phil", "Bev", "Nor", "Gord", "Wen", "Ger", "Lor", "Har", "Mur"]
+            tails: ["een", "vin", "ley", "bert", "erly", "man", "on", "dell", "ald", "na", "vey", "ray"]
+            titles: ["from Accounting", "from Sales", "of the Third Floor", "from the Warehouse", "Assistant Manager", "of the Copy Room", "from Reception", "Employee of the Month", "from Human Resources", "in Charge of Staples", "from Quality", "on a Coffee Break"]
+        }
+        .Blood => Names {
+            heads: ["Vlad", "Mir", "Car", "Lucr", "Bal", "Seb", "Drag", "Isol", "Nos", "Mor", "Val", "Or"]
+            tails: ["islav", "cea", "milla", "ezia", "thazar", "astia", "omir", "de", "ferin", "gana", "erius", "lok"]
+            titles: ["the Pale", "of the East Crypt", "the Thirsty", "Never Seen by Day", "the Sleepless", "of the Old Blood", "the Unmirrored", "Bat Keeper", "the Garlic-Shy", "of the Seven Coffins", "the Third Count", "Candle Snuffer"]
+        }
+        .Space => Names {
+            heads: ["Zor", "Kel", "Jax", "Vee", "Tar", "Ryl", "Oba", "Dak", "Xan", "Lu", "Bex", "Quo"]
+            tails: ["-7", " Vantar", "ik", "o", "-R4", "ana", " Solo-ish", "dax", "un", "mara", "-99", "eth"]
+            titles: ["of the Outer Rim", "the Smuggler", "First Navigator", "the Cloned", "of Deck Nine", "Droid Whisperer", "the Weightless", "of the Lost Moon", "Second Pilot", "the Frozen", "Asteroid Dodger", "of the Rebel Fleet"]
+        }
+        _ => Names {
+            heads: ["Mar", "Al", "Jo", "Ro", "El", "Ni", "Sa", "Lu", "Ca", "Vi", "Ti", "No"]
+            tails: ["lie", "co", "na", "ra", "lan", "mi", "ria", "nor", "sa", "lin", "ve", "dy"]
+            titles: ["the Early Bird", "from the Corner Desk", "the Quiet One", "with the Big Mug", "of the Standup", "the Night Owl", "Plant Waterer", "the Intern", "with Two Screens", "Keeper of the Keys", "the Punctual", "from Upstairs"]
+        }
+    }
+}
+
+/// The same agent always gets the same name in one world, and another one in the next. Returns the name and what follows it.
+fn name_of(id: str, world: World) -> (str, str) {
+    let names = names_of(world)
+    // The words after the id spread the ids that differ by one letter.
+    let h = std.hash.fnv1a("$id has a name")
+    ("${names.heads[(h >> 12u64) % 12u64]}${names.tails[(h >> 26u64) % 12u64]}", names.titles[(h >> 40u64) % 12u64].clone())
+}
+
+fn full_name(id: str, world: World) -> str {
+    let (name, title) = name_of(id, world)
+    "$name $title"
+}
+
+/// A small tag at the feet of someone standing at (`x`, `y`).
+fn draw_name(mut v: ui.View<Msg>, key: str, name: str, x: f32, y: f32, w: f32, h: f32) {
+    let font = ui.Font { scale: 0.68, align: .Center, ..ui.Font.body() }
+    let tw = v.measure_text(name, font) + 6.0
+    let tag = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x14151Fu32, 0.62)), radius: 2.0, color: .Some(hex(0xF4F1EAu32)), font })
+    v.col("name_$key", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x - tw * 0.5, top: y + 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("tag", ui.Box { w: .Fixed(tw), h: .Fixed(11.0), justify: .Center, style: tag }) { mut v =>
+            v.text_box("name", name, ui.Sizing.Fixed { pt: tw }, ui.Sizing.Fixed { pt: 11.0 }, tag)
+        }
+    }
+}

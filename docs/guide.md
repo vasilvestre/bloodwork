@@ -157,6 +157,8 @@ Start from [worlds/neon.world](worlds/neon.world), which explains every key, the
 
 ### Thoughts
 
+Every agent has a name drawn at random from the world it works in, such as a vampire name in the Blood Castle. An agent keeps its name for as long as its session lives, and gets another one when you change world.
+
 Now and then an agent has something on its mind, at its desk or in its sleep, and a little cloud shows it. Each world has its own thoughts: vampires want blood. The jokes are built in. The settings can turn them off, or have Claude or opencode write new ones: one request a day on your account, which says nothing about your projects. No AI is asked unless you pick one. The answer is kept in `~/.cache/work-os`.
 
 The worlds are affectionate parodies, drawn from scratch and not affiliated with anyone.
