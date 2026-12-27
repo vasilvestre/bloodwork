@@ -3,6 +3,9 @@
 PORT=$PORT npc-helper relay &
 npc-helper waker &
 try --forget >/dev/null 2>&1 &
+# Workspace 1: the journal, then opencode beside it, a bit wider. Workspace 2: the files, one at a time. Workspace 3: other terminals.
+export SANGUINE_OPEN=journal SANGUINE_SPREAD=1
+mkdir -p -m 700 /desk/.sanguine; [ -e /desk/.sanguine/bureau.json ] || echo '{"ratios":{"1":0.4}}' > /desk/.sanguine/bureau.json
 # On the trial desk the server is the one in Blood.
 command -v sanguine-core >/dev/null && exec env PORT=$((PORT + 1)) SANGUINE_HOSTS="$DESK_HOST" SANGUINE_HOME=/opt/sanguine sanguine-core /desk
 exec env PORT=$((PORT + 1)) SANGUINE_HOSTS="$DESK_HOST" node --no-warnings /opt/sanguine/server/main.mjs /desk

@@ -340,6 +340,28 @@ fn Desk.close_window(mut d: Desk, i: u64) needs { Os } {
     if !d.terms[t].done { d.terms[t].pty.signal(pty.Signal.Hangup) ?? () }
 }
 
+/// With SANGUINE_SPREAD, what agents show leaves the workspace you are in: files in the second, one at a time, terminals in the third.
+fn Desk.seat(mut d: Desk, w: u64, asked: f64) needs { Os } {
+    d.dirty = true
+    if asked > 0.0 { d.windows[w].ws = space(asked); return }
+    if std.sys.Env.var("SANGUINE_SPREAD").is_none() { return }
+    if d.windows[w].term > 0 { d.windows[w].ws = 3; return }
+    d.windows[w].ws = 2
+    for i in 0..d.windows.len() { if i != w && d.windows[i].ws == 2 && d.windows[i].by == d.windows[w].by { d.windows[i].min = true } }
+}
+
+/// For an agent that starts something new: its terminals close, its other windows go to the agents' workspace, then close the next time.
+fn Desk.tidy(mut d: Desk, who: str) needs { Os } {
+    let i: u64 = 0
+    while i < d.windows.len() {
+        if d.windows[i].by != who { i = i + 1; continue }
+        if d.windows[i].term > 0 || d.windows[i].ws == AGENTS { d.close_window(i); continue }
+        d.windows[i].ws = AGENTS
+        i = i + 1
+    }
+    d.dirty = true
+}
+
 fn term_frame(id: u64, data: str) -> str {
     let w = std.json.Writer.with_capacity(data.len() + data.len() / 8 + 64)
     w.begin_object()

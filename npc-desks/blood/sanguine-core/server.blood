@@ -143,7 +143,7 @@ fn is_route(name: str) -> bool {
     match name {
         "GET files" | "GET find" | "GET notes" | "POST notes" | "GET file" | "PUT file" | "POST mkdir" | "POST rename" | "POST trash" | "POST sql" | "GET journal" => true,
         "GET store" | "POST store/inspect" | "POST store/plan" | "POST store/install" | "POST store/remove" => true,
-        "GET agent/state" | "POST agent/open" | "POST agent/say" | "POST agent/inbox" | "POST agent/run" | "GET agent/read" => true,
+        "GET agent/state" | "POST agent/open" | "POST agent/tidy" | "POST agent/say" | "POST agent/inbox" | "POST agent/run" | "GET agent/read" => true,
         _ => false,
     }
 }
@@ -199,9 +199,9 @@ fn Desk.call(mut d: Desk, id: u64, name: str, a: Ask, b: std.json.Value) -> Opti
         "POST store/remove" => { d.ask_shop(id, "remove", b)?; Option.None }
         "GET agent/state" => Option.Some(d.agent_state()),
         "POST agent/open" => {
-            let p = text_of(b, "path")
-            if !p.is_empty() { let _ = inside(d.root, p)? }
+            let p = shown(d.root, text_of(b, "app"), text_of(b, "path"))?
             let w = d.open(text_of(b, "app"), who, p, false)?
+            d.seat(w, number_of(b, "space"))
             let out = std.json.Writer.new()
             out.begin_object()
             out.field_str("window", d.windows[w].id)
@@ -209,6 +209,7 @@ fn Desk.call(mut d: Desk, id: u64, name: str, a: Ask, b: std.json.Value) -> Opti
             out.end_object()
             Option.Some(out.finish_bytes())
         }
+        "POST agent/tidy" => { d.tidy(who); Option.Some(empty_object()) }
         "POST agent/say" => Option.Some(d.say(who, text_of(b, "text"))?),
         "POST agent/inbox" => {
             let wait = clamp(number_of(b, "wait"), 0.0, 50.0)
