@@ -29,6 +29,8 @@ Write in the journal of a desk to talk to its employee, even when its mission is
 
 `NPC_LANGUAGE=French ./desk.sh start` makes new desks whose employees write to you in French. English is the default.
 
+`NPC_PROJECT=~/code/shop ./desk.sh one 2` says which project desk 2 works for. Work OS then seats its employee in that project's office. It is only a name: the desk still cannot see the folder.
+
 ## Missions and reports
 
 This is the whole interface, for you or for any tool that hands out work:

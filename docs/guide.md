@@ -43,7 +43,7 @@ A session's discussion header and panel show the repository and the worktree or 
 
 ### Employees in a container
 
-An agent can also work in a Docker container, on a [Sanguine](https://github.com/vasilvestre/sanguine) desk of its own. [npc-desks](../npc-desks/README.md) makes such containers, and Work OS works without them. Every running container with the label `npc-desk.url` gets a desk in an office named NPC. The value of the label is the address of its Sanguine, such as `http://npc1.localhost:7401`.
+An agent can also work in a Docker container, on a [Sanguine](https://github.com/vasilvestre/sanguine) desk of its own. [npc-desks](../npc-desks/README.md) makes such containers, and Work OS works without them. Every running container with the label `npc-desk.url` gets a desk inside a shipping container with a glass front: this employee sees none of your files. It is in the office of the project named by the label `npc-desk.project`, a folder of yours, and else in an office named NPC. The value of `npc-desk.url` is the address of its Sanguine, such as `http://npc1.localhost:7401`.
 
 - Work OS asks the `opencode-native` inside the container, the Rust client of opencode. It shares none of your files with it, and never looks up a path the container reports.
 - `v` shows the employee's desk inside the window, where your keys and mouse act on it. `F10` or a click on `Back` returns to the office; every other key goes to the desk. The container needs the program `/opt/npc/viewer.mjs`.
@@ -156,6 +156,8 @@ Start from [worlds/neon.world](worlds/neon.world), which explains every key, the
 `m` turns on a very quiet 8-bit loop that follows the world you are in. It is off by default. The scores are typed into [src/music.blood](../src/music.blood): public-domain themes by Grieg, Bach, Holst and Wagner, and a few originals. It plays through the first of `pw-play`, `paplay` and `aplay` that is installed. The sound files are made once and kept in `~/.cache/work-os`.
 
 ### Thoughts
+
+Every agent has a name drawn at random from the world it works in, such as a vampire name in the Blood Castle. An agent keeps its name for as long as its session lives, and gets another one when you change world.
 
 Now and then an agent has something on its mind, at its desk or in its sleep, and a little cloud shows it. Each world has its own thoughts: vampires want blood. The jokes are built in. The settings can turn them off, or have Claude or opencode write new ones: one request a day on your account, which says nothing about your projects. No AI is asked unless you pick one. The answer is kept in `~/.cache/work-os`.
 

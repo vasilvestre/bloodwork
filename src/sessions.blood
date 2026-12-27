@@ -1098,7 +1098,7 @@ fn take_roll(home: str) -> Vec<Project> needs { std.sys.Process, std.sys.Fs } {
     let (projects, _) = projects_of(home)
     mark_claude(mut projects, home)
     mark_opencode(mut projects)
-    if !projects.is_empty() { for d in open_desks() { projects.push(d.clone()) } }
+    if !projects.is_empty() { for d in open_desks(projects) { projects.push(d.clone()) } }
     projects
 }
 
@@ -1117,7 +1117,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
             let asked = roots_of(home)
             // A desk that opens or closes shows at once.
             let boxes: Vec<str> = []
-            for d in open_desks() { boxes.push(d.box.clone()) }
+            for d in open_desks([]) { boxes.push(d.box.clone()) }
             let shown: Vec<str> = []
             for p in projects { if !p.box.is_empty() { shown.push(p.box.clone()) } }
             if round % SURVEY_ROUNDS == 0u64 || asked != roots || boxes != shown {
