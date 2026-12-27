@@ -14,7 +14,7 @@ publishes it on every push to `main`.
   the promo video. It loads no scripts or WebAssembly.
 - `web/demo.html`: the browser demo itself, with the shared header and a link back to the intro.
   It loads `host.js` and `surface.wasm`.
-- `web/build.sh`: builds `web/dist` from the worktree. Needs Blood 0.0.23 and the fetched
+- `web/build.sh`: builds `web/dist` from the worktree. Needs Blood 0.0.25 and the fetched
   `ui.web` package (`blood pkg fetch` if the Blood cache is empty).
 - `web/tri2d.js`, `web/render.patch`: triangle painter and patch for `ui.web`'s `render.js`.
 - `web/bob.svg`: shared logo and favicon.
@@ -26,13 +26,13 @@ publishes it on every push to `main`.
 
 Work OS is a desktop app first. The demo is a preview, not a second target.
 
-- **Use the mouse.** `ui.web` 0.0.23 passes only plain characters, `Enter` and `Esc` to the app. The
+- **Use the mouse.** `ui.web` 0.0.25 passes only plain characters, `Enter` and `Esc` to the app. The
   arrow keys, `Tab`, `Home`, `End`, `Backspace` outside a text field, and every `Ctrl` shortcut
   (`Ctrl+K` search included) never reach it. `PageUp` and `PageDown` scroll instead of changing office.
 - Files cannot be added to a reply: the `+ file` button only says so.
 - Nothing is real: see [What is fake](#what-is-fake).
 - Colour gradients are flattened: see [Rendering](#rendering).
-- The build patches `render.js` from `ui.web` 0.0.23, so a Blood update can break it.
+- The build patches `render.js` from `ui.web` 0.0.25, so a Blood update can break it.
 
 ## Serve it locally
 
@@ -54,10 +54,10 @@ web/build.sh
 then copies `ui.web`'s browser host JS, the `ui` WebGPU shader (`ui.wgsl`), both pages
 (`web/index.html`, `web/demo.html`), `web/bob.svg` and `web/office.png` into `web/dist`. It also
 copies `web/tri2d.js` and applies `web/render.patch` to the copied `render.js`: stock `ui.web`
-0.0.23 never reads `frame.tris`, so `web/tri2d.js` adds a Canvas 2D painter for the `TriInst`
+0.0.25 never reads `frame.tris`, so `web/tri2d.js` adds a Canvas 2D painter for the `TriInst`
 mesh and the patch places it, band by band, between each band's quads and text runs (the same
 order the engine uses). The patch is applied to `web/dist/render.js` only, never to the Blood
-package cache; the build fails if it no longer applies. It needs Blood 0.0.23 (`~/.blood/bin`) and
+package cache; the build fails if it no longer applies. It needs Blood 0.0.25 (`~/.blood/bin`) and
 the fetched `ui.web` package (`blood pkg fetch` if the cache is empty). `web/dist` is ignored by git; the
 script recreates it from scratch.
 

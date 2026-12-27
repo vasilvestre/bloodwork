@@ -4,7 +4,7 @@ Goal: one Blood window that shows projects as sprite tiles. Picking a tile opens
 
 ## Constraints
 
-- Blood 0.0.23, pre-alpha. Assume no API stability.
+- Blood 0.0.25, pre-alpha. Assume no API stability.
 - No game engine. A scene is hand-placed sprites with springs for motion.
 - One window.
 - 2D first. Isometric is only a projection of floor positions, with no depth buffer.
