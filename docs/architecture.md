@@ -12,6 +12,8 @@ Work OS is one Blood package, one namespace (`app`) and one window. [PLAN.md](..
 | `sessions.blood` | asks opencode and Claude Code for their sessions; the discovery and sending workers; reading and writing the board |
 | `talk.blood` | the discussion with an agent: reading it, its worker, and the chat bubbles |
 | `notify.blood` | which sessions began to wait, and the desktop notification |
+| `desks.blood` | employees in containers: finding their desks, asking the opencode inside, opening a desk in the browser |
+| `watch.blood` | the desk of a contained employee inside the window: its page, its worker, and the lines that carry your keys and clicks |
 | `files.blood` | what is added to a reply: files from the chooser or the clipboard, pasted text and pictures, and the worker that gets them |
 | `reply.blood` | the draft, replies and permission answers |
 | `settings.blood` | the settings and folders pages, and their files |
@@ -45,7 +47,7 @@ Two timers send messages: `poll` every 2 seconds, and `tick` every 450 ms, which
 
 ## Workers and the board
 
-Agent commands can take a second each, so the window never waits for them. `main` forks eight workers, and they share one `Board` behind a mutex:
+Agent commands can take a second each, so the window never waits for them. `main` forks nine workers, and they share one `Board` behind a mutex:
 
 | Worker | Reads from the board | Writes to the board |
 |---|---|---|
@@ -56,6 +58,7 @@ Agent commands can take a second each, so the window never waits for them. `main
 | `update_worker` | | the version that is downloaded and ready |
 | `bulletin_worker` | | what your own command reports |
 | `muse_worker` | who writes the thoughts | what they wrote, whether they failed |
+| `watch_worker` | the desk to show, its size, your keys and clicks | its last picture, or why there is none |
 
 - `discover_worker` asks the agents, publishes, then waits 2 seconds, or 5 when nothing changed. When a session begins to wait, it sends the desktop notification. Every 12 rounds, or as soon as the `root` file changes, it searches the disk again.
 - `send_worker` looks for something to send every 30 ms. Only one reply or answer is on its way at a time.
@@ -67,7 +70,7 @@ Agent commands can take a second each, so the window never waits for them. `main
 - When an agent command fails, its previous sessions stay. A failure is not the same as nobody there.
 - The numbers in `Session.project` refer to a given roster, so a new roster is published together with its sessions.
 
-When the window closes, discovery, music, discussions and updates are cancelled. The sender is not: it first sends what is left.
+When the window closes, discovery, music, discussions, updates and the desk on show are cancelled. The sender is not: it first sends what is left.
 
 ## How a frame is drawn
 

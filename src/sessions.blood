@@ -201,11 +201,14 @@ fn parse_opencode_messages(text: str) -> (str, str) {
     let .Some(doc) = parsed else { return ("", "") }
     let root = doc.root()
     let .Some(data) = root.get("data") else { return ("", "") }
-    if !data.is_array() { return ("", "") }
     let says = ""
     let thinks = ""
-    for i in 0..data.len() {
-        let .Some(msg) = data.at(i) else { continue }
+    // Oldest first, whatever the order of the answer, so that the last one wins.
+    for msg in opencode_messages(data) {
+        // A turn that broke off, on a usage limit for one, leaves no other trace.
+        if node_str(msg, "type") == "idle" {
+            if msg.get("error") is .Some(error) { says = "Stopped: ${node_str(error, "message")}" }
+        }
         if node_str(msg, "type") != "assistant" { continue }
         match msg.get("content") {
             .Some(content) => {
@@ -839,17 +842,17 @@ fn cancelled_now() -> bool needs { std.tasks.Tasks } {
 }
 
 /// `None` when opencode could not be asked, which is not the same as no session.
-fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: Vec<Session>) -> Option<Vec<Session>> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: Vec<Session>, box: str) -> Option<Vec<Session>> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
     let out: Vec<Session> = []
     if cancelled_now() { return Option.None }
-    let active_text = run_capture("opencode", ["api", "GET", "/api/session/active"], CMD_TIMEOUT_NS)
+    let active_text = ask_opencode(box, ["api", "GET", "/api/session/active"])
     let .Some(active_raw) = active_text else { return Option.None }
     if !reply_ok(active_raw) { return Option.None }
     let active = parse_opencode_active(active_raw)
     let perms: Vec<Pending> = []
     let forms: Vec<Pending> = []
     if cancelled_now() { return Option.None }
-    match run_capture("opencode", ["api", "GET", "/api/permission/request"], CMD_TIMEOUT_NS) {
+    match ask_opencode(box, ["api", "GET", "/api/permission/request"]) {
         .Some(text) => {
             if !reply_ok(text) { return Option.None }
             perms = parse_permissions(text)
@@ -857,7 +860,7 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
         .None => return Option.None
     }
     if cancelled_now() { return Option.None }
-    match run_capture("opencode", ["api", "GET", "/api/form"], CMD_TIMEOUT_NS) {
+    match ask_opencode(box, ["api", "GET", "/api/form"]) {
         .Some(text) => {
             if !reply_ok(text) { return Option.None }
             forms = parse_forms(text)
@@ -874,13 +877,18 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
     for f in forms {
         if !ids.contains(f.session.clone()) { ids.push(f.session.clone()) }
     }
+    // On its own desk, an employee who is done stays, with the report to talk about.
+    if !box.is_empty() {
+        let latest = last_session(ask_opencode(box, ["api", "GET", "/api/session"]) ?? "")
+        if !latest.is_empty() && !ids.contains(latest.clone()) { ids.push(latest) }
+    }
     for id in ids {
         if cancelled_now() { return Option.None }
         let pinfo = pending_info(perms, forms, id)
         let attention = pinfo.attention
         let question = pinfo.text.clone()
         let info_path = std.text.concat("/api/session/", id)
-        let info_text = run_capture("opencode", ["api", "GET", info_path.clone()], CMD_TIMEOUT_NS)
+        let info_text = ask_opencode(box, ["api", "GET", info_path.clone()])
         let .Some(info_raw) = info_text else {
             for sess in prev {
                 if sess.agent is .Opencode && sess.id == id { out.push(sess.clone()) }
@@ -888,7 +896,8 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
             continue
         }
         let (title, dir) = parse_session_info(info_raw)
-        let .Some(proj) = map_project(projects, dir) else { continue }
+        let place = if box.is_empty() { dir.clone() } else { "$DESKS/$box" }
+        let .Some(proj) = map_project(projects, place) else { continue }
         let busy = active.contains(id.clone())
         let says_raw = ""
         let thinks_raw = ""
@@ -897,7 +906,7 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
         if needs_messages(attention, focus_project, proj) {
             if cancelled_now() { return Option.None }
             let msg_path = std.text.concat(info_path, "/message")
-            match run_capture("opencode", ["api", "GET", msg_path], CMD_TIMEOUT_NS) {
+            match ask_opencode(box, ["api", "GET", msg_path]) {
                 .Some(msg_raw) => {
                     let (s_raw, t_raw) = parse_opencode_messages(msg_raw)
                     says_raw = s_raw
@@ -912,8 +921,8 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
         let says_src = if attention && !question.is_empty() { question } else { says_raw }
         let folder = leaf(trim_slash(dir))
         let title_out = if title.is_empty() { if folder.is_empty() { id.clone() } else { folder } } else { title }
-        let (repo_root, check_root, worktree, branch) = git_meta_from_writes(written_raw, dir)
-        let touched = normalize_touches(written_raw, dir, check_root)
+        let (repo_root, check_root, worktree, branch) = if box.is_empty() { git_meta_from_writes(written_raw, dir) } else { ("", "", "", "") }
+        let touched: Vec<str> = if box.is_empty() { normalize_touches(written_raw, dir, check_root) } else { [] }
         let parent = parse_session_parent(info_raw)
         out.push(Session {
             agent: .Opencode,
@@ -938,7 +947,8 @@ fn discover_opencode(projects: Vec<Project>, focus_project: Option<u64>, prev: V
             branch: branch.clone(),
             touched: touched.clone(),
             wrote_at,
-            parent
+            parent,
+            box: box.clone()
         })
     }
     Option.Some(out)
@@ -1058,12 +1068,15 @@ fn discover_claude(projects: Vec<Project>, home: str, prev: Vec<Session>) -> Opt
 }
 
 /// Every session, and those that began to wait since the round before.
-fn discover_sessions(projects: Vec<Project>, focus_project: Option<u64>, home: str, prev: Vec<Session>, mut waits: Waits) -> (Vec<Session>, Vec<Session>) needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
-    let opencode = discover_opencode(projects, focus_project, prev)
+fn discover_sessions(projects: Vec<Project>, focus_project: Option<u64>, home: str, prev: Vec<Session>, mut waits: Waits, round: u64) -> (Vec<Session>, Vec<Session>) needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let opencode = discover_opencode(projects, focus_project, of_box(prev, ""), "")
     let claude = discover_claude(projects, home, prev)
+    let desks = discover_desks(projects, prev, round)
     let news = new_waits(mut waits.opencode, opencode)
+    for sess in new_waits(mut waits.desks, Option.Some(desks.clone())) { news.push(sess.clone()) }
     for sess in new_waits(mut waits.claude, claude) { news.push(sess.clone()) }
-    let out = or_previous(opencode, prev, .Opencode)
+    let out = or_previous(opencode, of_box(prev, ""), .Opencode)
+    for sess in desks { out.push(sess.clone()) }
     for sess in or_previous(claude, prev, .Claude) {
         out.push(sess.clone())
     }
@@ -1085,6 +1098,7 @@ fn take_roll(home: str) -> Vec<Project> needs { std.sys.Process, std.sys.Fs } {
     let (projects, _) = projects_of(home)
     mark_claude(mut projects, home)
     mark_opencode(mut projects)
+    if !projects.is_empty() { for d in open_desks() { projects.push(d.clone()) } }
     projects
 }
 
@@ -1101,7 +1115,12 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
         while !done && !std.tasks.scope_token().is_cancelled() {
             let now = std.time.wall_ns() / 1_000_000_000
             let asked = roots_of(home)
-            if round % SURVEY_ROUNDS == 0u64 || asked != roots {
+            // A desk that opens or closes shows at once.
+            let boxes: Vec<str> = []
+            for d in open_desks() { boxes.push(d.box.clone()) }
+            let shown: Vec<str> = []
+            for p in projects { if !p.box.is_empty() { shown.push(p.box.clone()) } }
+            if round % SURVEY_ROUNDS == 0u64 || asked != roots || boxes != shown {
                 roots = asked
                 let fresh = take_roll(home)
                 // An unreadable disk is not a reason to fire everyone.
@@ -1118,7 +1137,7 @@ fn discover_worker(move board: Shared<Mutex<Board>>, home: str, start: Vec<Proje
                 })
             }
             round = round + 1u64
-            let (sessions, news) = discover_sessions(projects, Option.None, home, last, mut waits)
+            let (sessions, news) = discover_sessions(projects, Option.None, home, last, mut waits, round)
             detect_collisions(mut sessions, now)
             // A round costs about 0.5 s of CPU in CLI startups, so slow down while nothing changes.
             let pause = if sessions == last { POLL_QUIET_NS } else { POLL_NS }

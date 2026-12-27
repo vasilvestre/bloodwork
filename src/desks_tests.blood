@@ -1,0 +1,69 @@
+namespace app
+
+test "a contained employee sits at its own desk and is asked in its container" {
+    let roster: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
+    for d in desks_of("npc2\nnpc1\n\n") { roster.push(d.clone()) }
+    assert roster.len() == 3u64 && roster[1].box == "npc1" && roster[2].box == "npc2"
+    assert leaf(roster[1].office) == "NPC"
+    let (mine, _) = opencode_command("", ["api"])
+    let (theirs, args) = opencode_command("npc1", ["api", "GET", "/x"])
+    assert mine == "opencode" && theirs == "docker" && std.text.join(args, " ") == "exec npc1 opencode-native api GET /x"
+}
+
+test "the last session is the one touched last, and bad answers give none" {
+    let two = "{\"data\":[{\"id\":\"old\",\"time\":{\"updated\":5}},{\"id\":\"new\",\"time\":{\"updated\":9}}]}"
+    assert last_session(two) == "new"
+    assert last_session("{\"data\":[]}") == "" && last_session("nope") == ""
+}
+
+/// Every container answers with the same session, whose folder is also the path of a project here.
+layer FakeDesk: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let line = std.text.join(cmd.args, " ")
+        let out = if line == "exec npc1 opencode-native api GET /api/session" {
+            "{\"data\":[{\"id\":\"ses_d\",\"time\":{\"updated\":9}}]}"
+        } else if line == "exec npc1 opencode-native api GET /api/session/ses_d" {
+            "{\"data\":{\"title\":\"Issue\",\"location\":{\"directory\":\"/p/alpha\"}}}"
+        } else {
+            "{\"data\":[]}"
+        }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: out, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+test "a done employee stays at its desk, never at the folder its container names" {
+    let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }, desk_project("npc1"), desk_project("npc2")]
+    provide { FakeDesk, std.sys.MemFs, std.tasks.PoolTasks } {
+        let got = discover_desks(projects, [], 0u64)
+        assert got.len() == 1u64 && got[0].project == 1u64 && got[0].box == "npc1" && !got[0].busy
+        assert got[0].repo_root.is_empty() && got[0].touched.is_empty()
+        // The other desk's turn: the first one keeps what it said.
+        assert discover_desks(projects, got, 1u64).len() == 1u64
+    }
+}
+
+test "what an agent says is its newest text, though opencode lists the newest first" {
+    let newer = "{\"type\":\"assistant\",\"time\":{\"created\":9},\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}"
+    let older = "{\"type\":\"assistant\",\"time\":{\"created\":5},\"content\":[{\"type\":\"text\",\"text\":\"starting\"}]}"
+    let (says, _) = parse_opencode_messages("{\"data\":[$newer,$older]}")
+    assert says == "done"
+    let broke = "{\"type\":\"idle\",\"time\":{\"created\":10},\"error\":{\"message\":\"Free usage limit reached.\"}}"
+    let (why, _) = parse_opencode_messages("{\"data\":[$broke,$newer,$older]}")
+    assert why == "Stopped: Free usage limit reached."
+}
+
+test "the address opened comes from the label of the desk" {
+    assert VISIT.contains("Labels \"npc-desk.url\"")
+}

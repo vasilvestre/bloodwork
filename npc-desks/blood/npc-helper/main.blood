@@ -1,0 +1,50 @@
+namespace helper
+
+bundle Os = { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Stdio }
+
+/// Why something could not be done, in a sentence for the boss.
+@derive(std.Show)
+pub struct Oops { message: str }
+
+fn oops(message: str) -> Oops { Oops { message: message.clone() } }
+
+fn is_french() -> bool needs { std.sys.Env } {
+    let l = std.sys.Env.var("NPC_LANGUAGE") ?? ""
+    l.starts_with("fr") || l.starts_with("Fr") || l.starts_with("FR") || l.starts_with("fR")
+}
+
+fn pause(seconds: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: seconds * 1_000_000_000 }) }
+
+fn usage() -> str {
+    "usage: npc-helper waker | relay | mcp | mission <name> | follow <mission> <session> | received|started|failed|needs_you|report_ready <mission> [note]\n"
+}
+
+fn helper(args: Vec<str>) needs { Os, std.sys.Poll, std.tasks.Tasks } fails { Oops } {
+    let a = args.get_view(1) ?? ""
+    let b = args.get_view(2) ?? ""
+    match args.get_view(0) ?? "" {
+        "waker" => waker(),
+        "wake" => wake_or_say(a),
+        "relay" => relay()?,
+        "mcp" => mcp(),
+        "mission" => open_mission(a)?,
+        "follow" => {
+            add_line(SESSIONS, "$b $a")?
+            emit(a, "started", "")?
+            follow(a, b)?
+        }
+        "resume" => follow(a, b)?,
+        "received" | "started" | "failed" | "needs_you" | "report_ready" => {
+            if !is_name(a) { fail oops(usage()) }
+            emit(a, args[0], b)?
+        }
+        _ => fail oops(usage()),
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        std.sys.Process.ignore_sigpipe()
+        try { helper(std.os.args())?; 0 } catch { Oops { message } => { std.sys.Stdio.eprintln(message); 1 } }
+    }
+}

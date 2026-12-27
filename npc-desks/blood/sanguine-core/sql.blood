@@ -1,0 +1,67 @@
+namespace core
+
+// Runs one read-only query in a process of its own, so a runaway query can be killed.
+// `sanguine-core --sql` reads {file, sql, limit} on its input and writes {columns, rows, more} or {error}.
+
+fn write_cell(mut w: std.json.Writer, v: bsqlite.OwnedVal) {
+    match v {
+        .Null => w.null(),
+        // As text: JavaScript would round the largest integers.
+        .Int(n) => w.str("$n"),
+        .Real(x) => w.f64(x),
+        .Text(b) => w.str(std.text.from_utf8_lossy(b)),
+        .Blob(b) => w.str("<blob ${b.len()} octets>"),
+    }
+}
+
+fn query(file: str, sql: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db: bsqlite.Database = bsqlite.Database.open(file)?
+    defer bsqlite.Database.close(move db)
+    let st = db.prepare(sql)?
+    let out = try rows_of(mut st, mut db, limit)
+    end_statement(move st, mut db)
+    match move out { .Ok(b) => b, .Err(e) => fail e }
+}
+
+/// The statement always belongs to `db` here, so the first branch never runs; the compiler asks for it.
+fn end_statement(move st: bsqlite.Statement, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    match st.finish(mut db) {
+        .WrongOwner(back) => end_statement(move back, mut db),
+        .Closed => {}
+        .Failed(_) => {}
+    }
+}
+
+/// Stops reading at `limit`, so a query with a billion rows costs no more than the first ones.
+fn rows_of(mut st: bsqlite.Statement, mut db: bsqlite.Database, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { bsqlite.Error } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("columns")
+    w.begin_array()
+    for c in 0..st.column_count() { w.str(std.text.from_utf8_lossy(st.column_name(c)?)) }
+    w.end_array()
+    w.key("rows")
+    w.begin_array()
+    let n: u64 = 0
+    let more = false
+    while st.step(mut db)? == bsqlite.StepResult.Row {
+        if n >= limit { more = true; break }
+        w.begin_array()
+        for c in 0..st.column_count() { write_cell(mut w, st.column(c)?) }
+        w.end_array()
+        n = n + 1
+    }
+    w.end_array()
+    w.field_bool("more", more)
+    w.end_object()
+    w.finish_bytes()
+}
+
+fn sql_child() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {}
+    let v = std.json.Value.parse_bytes(input) ?? std.json.Value.Null
+    let limit = clamp(number_of(v, "limit"), 1.0, 1000.0).to_u64()
+    let out = try { query(text_of(v, "file"), text_of(v, "sql"), limit)? } catch { e => error_body("$e") }
+    std.sys.Stdio.write_out(out)?
+}

@@ -8,6 +8,7 @@ const NOTIFY_FILE: str = ".config/work-os/notify"
 struct Waits {
     opencode: Option<Vec<str>> = Option.None
     claude: Option<Vec<str>> = Option.None
+    desks: Option<Vec<str>> = Option.None
 }
 
 /// One key per question, so that a second question right after the first counts as a new wait.

@@ -1,0 +1,56 @@
+namespace core
+
+test "a character cut in two is kept for the next read" {
+    let e = std.bytes.of_str("aé")
+    assert unfinished(e) == 0
+    assert unfinished(e.view_of()[0..2]) == 1
+    let smile = std.bytes.of_str("🩸")
+    assert unfinished(smile.view_of()[0..3]) == 3
+    assert unfinished(smile) == 0
+    assert unfinished([]) == 0
+}
+
+test "names sort the way people read them" {
+    assert natural("file 2", "file 10") == Ordering.Less
+    assert natural("Éclair", "eden") == Ordering.Less
+    assert natural("a", "B") == Ordering.Less
+    assert natural("_a", "#a") == Ordering.Less
+    assert natural("+a", "0") == Ordering.Less
+    assert natural("x007", "x7") != Ordering.Equal
+}
+
+test "only whole lines leave the buffer" {
+    let b = bytes_of("one\ntw")
+    assert (take_line(mut b) ?? "") == "one"
+    assert take_line(mut b).is_none()
+    b.push_str("o\n")
+    assert (take_line(mut b) ?? "") == "two"
+    assert b.is_empty()
+}
+
+test "an agent cannot pass for the person" {
+    assert agent_name("toi") == "agent"
+    assert agent_name("to\ni") == "agent"
+    assert agent_name("") == "agent"
+    assert agent_name("claude") == "claude"
+}
+
+test "another site is refused" {
+    let a = Ask { method: "GET", path: "/", query: [], host: "localhost:7373", origin: "https://evil.test", cookie: "", bearer: "", agent: "", upgrade: false, ws_key: "" }
+    assert !origin_ok(a)
+    a.origin = "http://localhost:7373"
+    assert origin_ok(a)
+    a.origin = "http://localhost:7373.evil.test"
+    assert !origin_ok(a)
+}
+
+test "the Store's app names cannot leave its folder" {
+    assert store_id("store.me.tool+cli")
+    assert !store_id("store.me/../x")
+    assert !store_id("btop")
+}
+
+test "the cookie is found among others" {
+    assert cookie_of("a=1; sanguine=abc; b=2") == "abc"
+    assert cookie_of("xsanguine=abc") == ""
+}

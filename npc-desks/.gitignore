@@ -1,0 +1,9 @@
+# What the employees wrote, their conversations included, stays here.
+backups/
+reports/
+# Made by blood/build.sh.
+blood/bin/
+.blood/
+# Never a key.
+*.key
+.env

@@ -1,0 +1,1 @@
+Write a shell script, hello.sh, that prints the number of public repositories of the GitHub organisation "github", from `curl -s https://api.github.com/orgs/github`. Run it, and put its output in the report.

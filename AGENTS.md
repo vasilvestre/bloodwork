@@ -15,6 +15,8 @@ Blood is early pre-alpha (0.0.25). There is no backward compatibility before 1.0
 | Do | Command |
 |---|---|
 | inner loop after an edit | `BLOOD_CC=$PWD/scripts/blood-cc.sh blood test` |
+| memory errors, before a release | `LSAN_OPTIONS=suppressions=$PWD/scripts/asan-leaks.txt BLOOD_CC=$PWD/scripts/blood-cc.sh blood test --asan` (the file names two system libraries that keep memory until the end) |
+| dead code | `blood lint --dead \| grep "  src/"` (without the filter it lists every dependency) |
 | gate before finishing | `blood check` then `blood lint` |
 | build a binary | `BLOOD_CC=$PWD/scripts/blood-cc.sh blood build` |
 | test the updater | `scripts/update-test.sh` |

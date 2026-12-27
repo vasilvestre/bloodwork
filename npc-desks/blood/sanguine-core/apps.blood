@@ -1,0 +1,105 @@
+namespace core
+
+/// One entry of the menu. `json` is what the interface receives; the other fields are what the server needs.
+struct App { id: str, name: str, single: bool, tui: bool, order: f64, command: Vec<str>, thorn: str, json: str }
+
+fn which(bin: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if bin.contains("/") { return if stat(bin).is_some() { Option.Some(bin.clone()) } else { Option.None } }
+    std.sys.which(bin, std.sys.WhichMode.AllowScripts)
+}
+
+fn strings_of(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(list) {
+        for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") } }
+    }
+    out
+}
+
+fn read_json(p: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(p)? } catch { std.sys.IoError { .. } => return Option.None, std.Malformed { .. } => return Option.None }
+    try { Option.Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => Option.None }
+}
+
+fn json_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    let out: Vec<str> = []
+    for d in found { if d.name.ends_with(".json") { out.push(d.name[0..d.name.len() - 5].clone()) } }
+    out.sort()
+    out
+}
+
+fn app_of(id: str, v: std.json.Value, ready: str, order: f64) -> App {
+    let b = std.json.object()
+    b.push("id", std.json.Value.Str(id.clone()))
+    if v is .Object { keys, values } { for i in 0..v.len() { b.push(keys[i], values[i]) } }
+    if !ready.is_empty() { b.push("ready", std.json.Value.Str(ready.clone())) }
+    App {
+        id: id.clone(), name: text_of(v, "name"), single: flag_of(v, "single"), tui: text_of(v, "kind") == "tui",
+        order, command: strings_of(v, "command"), thorn: text_of(v, "thorn"), json: b.finish().encode(),
+    }
+}
+
+fn store_id(id: str) -> bool {
+    if !id.starts_with("store.") || id.len() < 7 { return false }
+    let b: [u8] = id
+    for i in 0..b.len() {
+        let c = b[i]
+        let fine = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 64 || c == 43 || c == 45
+        if !fine { return false }
+    }
+    true
+}
+
+/// The apps shipped with Sanguine, then those the Store built. The latter can only start a program the Store built.
+fn load_apps(home: str, priv_dir: str) -> Vec<App> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<App> = []
+    let thorn = which("thorn").is_some()
+    for id in json_names("$home/apps") {
+        let .Some(v) = read_json("$home/apps/$id.json") else { continue }
+        let command = strings_of(v, "command")
+        let ready = if command.is_empty() { "" } else if which(command[0]).is_some() { "local" } else if thorn && !text_of(v, "thorn").is_empty() { "thorn" } else { "absent" }
+        let order = if v.get_view("order").is_some() { number_of(v, "order") } else { 99.0 }
+        out.push(app_of(id, v, ready, order))
+    }
+    for id in json_names("$priv_dir/apps") {
+        if !store_id(id) || out.find_index({ a => a.id == id }).is_some() { continue }
+        let .Some(v) = read_json("$priv_dir/apps/$id.json") else { continue }
+        let command = strings_of(v, "command")
+        let bin = "$priv_dir/store/.bin/$id"
+        if text_of(v, "name").is_empty() || command.len() != 1 || command[0] != bin { continue }
+        let .Some(s) = lstat(bin) else { continue }
+        if s.kind != std.sys.FileKind.File { continue }
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("name", cut(text_of(v, "name"), 80))
+        w.field_str("kind", "tui")
+        w.field_u64("order", 50)
+        w.field_array("command", { mut a => a.str(bin) })
+        w.field_str("lang", "Blood")
+        w.field_str("about", cut(text_of(v, "about"), 300))
+        w.end_object()
+        let clean = std.json.Value.parse(w.finish()) ?? std.json.Value.Null
+        out.push(app_of(id, clean, "local", 50.0))
+    }
+    // Stable: apps with the same order stay sorted by name.
+    out.sort_by({ (a: App, b: App) -> Ordering => if a.order < b.order { Ordering.Less } else if a.order > b.order { Ordering.Greater } else { Ordering.Equal } })
+    out
+}
+
+fn cut(s: str, max: u64) -> str { if s.len() <= max { s.clone() } else { s[0..s.floor_char_boundary(max)].clone() } }
+
+struct Launch { program: str, args: Vec<str> }
+
+/// Uses the installed command if there is one, otherwise lets Thorn fetch or build it.
+fn launch(home: str, app: App) -> Option<Launch> needs { std.sys.Fs, std.sys.Env } {
+    if app.command.is_empty() { return Option.None }
+    let rest: Vec<str> = []
+    for i in 1..app.command.len() { rest.push(app.command[i].clone()) }
+    if which(app.command[0]) is .Some(p) { return Option.Some(Launch { program: p.clone(), args: rest }) }
+    if app.thorn.is_empty() { return Option.None }
+    let .Some(thorn) = which("thorn") else { return Option.None }
+    let args: Vec<str> = ["run", if app.thorn.ends_with(".js") { "$home/${app.thorn}" } else { app.thorn.clone() }, "--", app.command[0].clone()]
+    for r in rest { args.push(r.clone()) }
+    Option.Some(Launch { program: thorn.clone(), args })
+}

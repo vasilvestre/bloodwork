@@ -15,7 +15,7 @@ fn probe_draw(p: Probe, mut v: ui.View<Msg>) {
 }
 
 fn probe_on(mut p: Probe, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    p.last = Option.Some(msg)
+    p.last = Option.Some(msg.clone())
     apply(mut p.app, move msg, mut cmds)
     move cmds
 }
@@ -440,7 +440,7 @@ test "discovery returns no sessions without trapping when agents fail" {
     provide { std.sys.Process.Test, std.sys.Env.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         let projects: Vec<Project> = [Project { name: "alpha", path: "/p/alpha" }]
         let waits = Waits {}
-        let (got, _) = discover_sessions(projects, Option.Some(0u64), "/home/tester", [], mut waits)
+        let (got, _) = discover_sessions(projects, Option.Some(0u64), "/home/tester", [], mut waits, 0u64)
         assert got.is_empty()
     }
 }

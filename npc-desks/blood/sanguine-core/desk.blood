@@ -1,0 +1,601 @@
+namespace core
+
+const AGENTS: u64 = 5
+const SECOND: u64 = 1000000000
+const MILLI: u64 = 1000000
+/// Past this much unread output, the program writing it waits for the browser.
+const SLOW: u64 = 4194304
+/// A browser that has not caught up after this long is dropped: it reconnects, and nobody else waits.
+const PATIENCE: u64 = 5000000000
+
+struct Window {
+    id: str, app: str, title: str, by: str, path: str,
+    x: f64, y: f64, w: f64, h: f64, z: f64,
+    min: bool, ws: u64, term: u64,
+}
+
+struct Message { n: u64, by: str, text: str, at: i64 }
+
+struct Cursor { agent: str, n: u64 }
+
+/// One connection: a request being read or answered, or a browser's live link.
+linear struct Peer {
+    id: u64,
+    fd: std.os.Fd,
+    rx: std.bytes.Bytes,
+    tx: std.bytes.Bytes,
+    sent: u64,
+    live: bool,
+    /// An answer is on its way: the next request waits.
+    waiting: bool,
+    keep: bool,
+    closing: bool,
+    dead: bool,
+    wants_write: bool,
+    /// Since when it has been too far behind. Zero when it keeps up.
+    behind: u64,
+    part: std.bytes.Bytes,
+    terms: Vec<u64>,
+}
+
+enum RunStep { Prompt, Quiet, Typed, Watch }
+
+struct Run { peer: u64, term: u64, command: str, step: RunStep, until: u64, end: u64, wait: u64 }
+
+struct Waiting { peer: u64, agent: str, until: u64 }
+
+/// A query in its own process. `node` marks the second try, with Node's complete SQLite.
+linear struct Query { peer: u64, child: std.sys.IoChild, out: std.bytes.Bytes, ask: str, until: u64, node: bool }
+
+/// A companion program that reads and answers one JSON line at a time.
+linear struct Engine { child: std.sys.IoChild, out: std.bytes.Bytes, err: std.bytes.Bytes, input: std.bytes.Bytes, asked: Vec<u64> }
+
+linear struct Desk {
+    root: str,
+    home: str,
+    priv_dir: str,
+    vault: str,
+    port: u16,
+    hosts: Vec<str>,
+    token: str,
+    session: str,
+    poller: std.sys.Poller,
+    next: u64,
+    peers: Vec<Peer>,
+    terms: Vec<Term>,
+    next_term: u64,
+    windows: Vec<Window>,
+    next_window: u64,
+    top: f64,
+    current: u64,
+    theme: str,
+    layouts: Vec<str>,
+    ratios: Vec<f64>,
+    apps: Vec<App>,
+    apps_at: u64,
+    journal: Vec<Message>,
+    cursors: Vec<Cursor>,
+    index: FileIndex,
+    runs: Vec<Run>,
+    inboxes: Vec<Waiting>,
+    queries: Vec<Query>,
+    notes: Vec<Engine>,
+    notes_state: str,
+    notes_detail: str,
+    shop: Vec<Engine>,
+    dirty: bool,
+    stop: bool,
+}
+
+bundle Os = { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, pty.PtySys, std.os.Libc }
+
+fn token_of(kind: u64, id: u64) -> std.sys.Token { std.sys.Token { raw: id * 4 + kind } }
+
+fn interest(write: bool) -> std.sys.Interest {
+    let i = std.sys.Interest.of(std.sys.InterestFlag.Readable)
+    if write { i.with(std.sys.InterestFlag.Writable) } else { i }
+}
+
+// ---- apps, settings, state ----------------------------------------------------
+
+fn Desk.refresh_apps(mut d: Desk, force: bool) needs { Os } {
+    let now = std.sys.Clock.now()
+    if force || d.apps_at == 0 || now - d.apps_at > 2 * SECOND {
+        d.apps = load_apps(d.home, d.priv_dir)
+        d.apps_at = now
+    }
+}
+
+fn Desk.load_settings(mut d: Desk) needs { Os } {
+    let .Some(v) = read_json("${d.priv_dir}/bureau.json") else { return }
+    if is_theme(text_of(v, "theme")) { d.theme = text_of(v, "theme") }
+    for i in 1..=AGENTS {
+        if v.get_view("layouts") is .Some(l) { d.layouts[i] = text_of(l, "$i") }
+        if v.get_view("ratios") is .Some(r) { d.ratios[i] = number_of(r, "$i") }
+    }
+}
+
+fn is_theme(s: str) -> bool { match s { "sanguine" | "braise" | "ardoise" | "lichen" => true, _ => false } }
+
+fn Desk.write_settings(d: Desk, mut w: std.json.Writer) {
+    w.field_str("theme", d.theme)
+    w.key("layouts")
+    w.begin_object()
+    for i in 1..=AGENTS { if !d.layouts[i].is_empty() { w.field_str("$i", d.layouts[i]) } }
+    w.end_object()
+    w.key("ratios")
+    w.begin_object()
+    for i in 1..=AGENTS { if d.ratios[i] > 0.0 { w.field_f64("$i", d.ratios[i]) } }
+    w.end_object()
+}
+
+fn Desk.keep_settings(mut d: Desk) needs { Os } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    d.write_settings(mut w)
+    w.end_object()
+    std.sys.write_text("${d.priv_dir}/bureau.json", w.finish()) ?? std.sys.Stdio.eprintln("could not save the settings")
+    d.dirty = true
+}
+
+fn Desk.notes_fields(d: Desk, mut w: std.json.Writer) {
+    w.field_str("state", d.notes_state)
+    w.field_str("detail", d.notes_detail)
+    w.field_str("dir", d.vault)
+}
+
+fn Desk.term_at(d: Desk, id: u64) -> Option<u64> {
+    let v = d.terms.view_linear()
+    for i in 0..v.len() { if v[i].id == id && v[i].doom == 0 { return Option.Some(i) } }
+    Option.None
+}
+
+fn Desk.state_json(d: Desk) -> str {
+    let w = std.json.Writer.with_capacity(8192)
+    w.begin_object()
+    w.field_str("type", "state")
+    w.field_str("root", base_name(d.root))
+    w.key("apps")
+    w.begin_array()
+    for a in d.apps { w.raw(a.json) ?? w.null() }
+    w.end_array()
+    d.write_settings(mut w)
+    w.key("notes")
+    w.begin_object()
+    d.notes_fields(mut w)
+    w.end_object()
+    w.key("windows")
+    w.begin_array()
+    for x in d.windows {
+        w.begin_object()
+        w.field_str("id", x.id)
+        w.field_str("app", x.app)
+        w.field_str("title", x.title)
+        w.field_str("by", x.by)
+        if !x.path.is_empty() { w.field_str("path", x.path) }
+        w.field_f64("x", x.x)
+        w.field_f64("y", x.y)
+        w.field_f64("w", x.w)
+        w.field_f64("h", x.h)
+        w.field_f64("z", x.z)
+        w.field_bool("min", x.min)
+        w.field_u64("ws", x.ws)
+        if x.term > 0 {
+            w.field_str("term", term_name(x.term))
+            if d.term_at(x.term) is .Some(t) {
+                w.field_bool("shared", d.terms.view_linear()[t].shared)
+                w.field_bool("done", d.terms.view_linear()[t].done)
+            }
+        }
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    w.finish()
+}
+
+// ---- sending --------------------------------------------------------------------
+
+fn Peer.push_frame(mut p: Peer, text: str) {
+    http.ws_encode_frame_into(mut p.tx, true, http.WS_OPCODE_TEXT, text, Option.None)
+}
+
+fn Desk.broadcast(mut d: Desk, text: str) {
+    for i in 0..d.peers.len_linear() { if d.peers[i].live { d.peers[i].push_frame(text) } }
+}
+
+fn error_frame(message: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("type", "error")
+    w.field_str("error", message)
+    w.end_object()
+    w.finish()
+}
+
+fn reason(status: u16) -> str {
+    match status {
+        200 => "OK", 302 => "Found", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 408 => "Request Timeout",
+        409 => "Conflict", 411 => "Length Required", 413 => "Content Too Large", 415 => "Unsupported Media Type", 421 => "Misdirected Request",
+        424 => "Failed Dependency", 425 => "Too Early", 502 => "Bad Gateway", 503 => "Service Unavailable", _ => "Error",
+    }
+}
+
+fn Peer.answer(mut p: Peer, status: u16, headers: str, body: [u8]) {
+    p.tx.push_str("HTTP/1.1 ")
+    p.tx.push_u64(status.to_u64())
+    p.tx.push_str(" ${reason(status)}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n")
+    p.tx.push_str(headers)
+    p.tx.push_str(if p.keep { "Connection: keep-alive\r\nContent-Length: " } else { "Connection: close\r\nContent-Length: " })
+    p.tx.push_u64(body.len())
+    p.tx.push_str("\r\n\r\n")
+    p.tx.push_bytes(body)
+    p.waiting = false
+    if !p.keep { p.closing = true }
+}
+
+fn Desk.peer_at(d: Desk, id: u64) -> Option<u64> {
+    let v = d.peers.view_linear()
+    for i in 0..v.len() { if v[i].id == id { return Option.Some(i) } }
+    Option.None
+}
+
+/// Answers a request that had to wait. Its connection may be gone by now.
+fn Desk.settle(mut d: Desk, peer: u64, status: u16, body: [u8]) {
+    if d.peer_at(peer) is .Some(i) { d.peers[i].answer(status, "Content-Type: application/json\r\n", body) }
+}
+
+// ---- windows and terminals --------------------------------------------------------
+
+fn slot(app: str) -> [f64; 4] {
+    match app {
+        "files" => [0.02, 0.03, 0.36, 0.6],
+        "journal" => [0.02, 0.66, 0.36, 0.31],
+        "sqlite" => [0.4, 0.42, 0.58, 0.55],
+        "editor" => [0.3, 0.1, 0.5, 0.74],
+        _ => [0.4, 0.03, 0.58, 0.56],
+    }
+}
+
+fn space(v: f64) -> u64 { clamp(v, 1.0, 5.0).to_u64() }
+
+fn Desk.spawn(mut d: Desk, by: str, shared: bool, title: str, program: Option<Launch>, done_key: str) -> u64 needs { Os } fails { Oops } {
+    let app = program.is_some()
+    let run = match program { .Some(l) => l.clone(), .None => Launch { program: shell_path(), args: [] } }
+    let options = pty.SpawnOptions {
+        cwd: d.root.clone(),
+        env: pty.EnvPolicy.Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")] },
+        size: pty.WinSize.new(26, 90),
+    }
+    let p = try { pty.Pty.spawn(run.program, run.args, options)? } catch { std.sys.IoError { .. } => fail oops(500, "Could not start ${run.program}") }
+    let id = d.next_term
+    d.next_term = id + 1
+    let fd = p.wait_handle().as_raw_fd() ?? -1
+    let watched = try {
+        std.os.fcntl_nonblocking(fd, true)?
+        std.sys.Poll.register(mut d.poller, fd, token_of(1, id), interest(false))?
+        true
+    } catch { std.os.Errno { .. } => false, std.sys.IoError { .. } => false }
+    if !watched {
+        let _ = p.kill_and_close()
+        fail oops(500, "Could not watch ${run.program}")
+    }
+    d.terms.push_linear(Term {
+        id, by: by.clone(), shared, title: title.clone(), app, pty: move p, fd,
+        screen: vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(26, 90), scrollback: .Lines(4000) }),
+        carry: std.bytes.Bytes.new(), input: std.bytes.Bytes.new(), wants_write: false, last: 0, done: false, eof: false, paused: false,
+        done_key: done_key.clone(), doom: 0, inner: 0, looked: 0,
+    })
+    id
+}
+
+fn Desk.open(mut d: Desk, app_id: str, by: str, path: str, quiet: bool) -> u64 needs { Os } fails { Oops } {
+    d.refresh_apps(true)
+    let .Some(a) = d.apps.find_index({ a => a.id == app_id }) else { fail oops(404, "Unknown app: $app_id") }
+    let app = d.apps[a].clone()
+    let again = d.windows.find_index({ w => w.app == app_id && (app.single || (!path.is_empty() && w.path == path)) })
+    if again is .Some(i) {
+        if by == "toi" { d.windows[i].ws = d.current }
+        d.top = d.top + 1.0
+        d.windows[i].z = d.top
+        d.windows[i].min = false
+        d.dirty = true
+        return i
+    }
+    if d.windows.len() >= 30 { fail oops(400, "Too many open windows") }
+    let n: f64 = 0.0
+    for w in d.windows { if w.app == app_id { n = n + 1.0 } }
+    let term: u64 = 0
+    if app_id == "terminal" || app.tui {
+        let program: Option<Launch> = Option.None
+        if app.tui {
+            program = launch(d.home, app)
+            if program.is_none() { fail oops(424, "${app.name} is not installed, and neither is Thorn. Install Thorn: npm i -g @anomaly/thorn") }
+        }
+        term = d.spawn(by, by != "toi", app.name, program, "")?
+    }
+    let s = slot(app_id)
+    if !quiet { d.top = d.top + 1.0 }
+    d.add_window(Window {
+        id: "", app: app_id.clone(), title: app.name.clone(), by: by.clone(), path: path.clone(),
+        x: clamp(s[0] + n * 0.03, 0.0, 0.99 - s[2]), y: clamp(s[1] + n * 0.05, 0.0, 0.98 - s[3]), w: s[2], h: s[3],
+        z: if quiet { d.top - 0.5 } else { d.top }, min: false, ws: if quiet { AGENTS } else { d.current }, term,
+    })
+}
+
+fn Desk.add_window(mut d: Desk, move w: Window) -> u64 {
+    w.id = "w${d.next_window}"
+    d.next_window = d.next_window + 1
+    d.windows.push(move w)
+    d.dirty = true
+    d.windows.len() - 1
+}
+
+fn Desk.close_window(mut d: Desk, i: u64) needs { Os } {
+    let w = d.windows.remove(i) ?? return
+    d.dirty = true
+    if w.term == 0 { return }
+    let .Some(t) = d.term_at(w.term) else { return }
+    d.terms[t].doom = std.sys.Clock.now() + 3 * SECOND
+    if !d.terms[t].done { d.terms[t].pty.signal(pty.Signal.Hangup) ?? () }
+}
+
+fn term_frame(id: u64, data: str) -> str {
+    let w = std.json.Writer.with_capacity(data.len() + data.len() / 8 + 64)
+    w.begin_object()
+    w.field_str("type", "term")
+    w.field_str("id", term_name(id))
+    w.field_str("data", data)
+    w.end_object()
+    w.finish()
+}
+
+fn Desk.show(mut d: Desk, t: u64, data: str) {
+    d.terms[t].screen.feed_str(data)
+    // The browser's own terminal answers the program's questions, so these answers are dropped.
+    let events: Vec<vt.Event> = []
+    d.terms[t].screen.drain_events(mut events)
+    let id = d.terms[t].id
+    let frame: str = ""
+    for i in 0..d.peers.len_linear() {
+        if d.peers[i].live && d.peers[i].terms.contains(id) {
+            if frame.is_empty() { frame = term_frame(id, data) }
+            d.peers[i].push_frame(frame)
+        }
+    }
+}
+
+fn Desk.read_term(mut d: Desk, t: u64) needs { Os } {
+    let got = std.mem.take(mut d.terms[t].carry)
+    // Bounded, so one chatty program does not hold up everyone else.
+    while got.len() < 262144 && !d.terms[t].eof {
+        let before = got.len()
+        let n = try { d.terms[t].pty.read_some(mut got)? } catch { std.sys.IoError { .. } => 0u64 }
+        if n == 0 && got.len() == before { break }
+    }
+    if d.terms[t].pty.is_eof() && !d.terms[t].eof {
+        d.terms[t].eof = true
+        std.sys.Poll.deregister(mut d.poller, d.terms[t].fd) ?? ()
+    }
+    if got.is_empty() { return }
+    let keep = if d.terms[t].eof { 0 } else { unfinished(got) }
+    let whole = got.len() - keep
+    d.terms[t].carry.push_bytes(got.view_of()[whole..got.len()])
+    if whole == 0 { return }
+    d.terms[t].last = std.sys.Clock.now()
+    if d.terms[t].doom == 0 { d.show(t, std.text.from_utf8_lossy(got.view_of()[0..whole])) }
+}
+
+fn Desk.type_into(mut d: Desk, t: u64, data: [u8]) needs { Os } {
+    if d.terms[t].done { return }
+    d.terms[t].input.push_bytes(data)
+    d.flush_input(t)
+}
+
+fn Desk.flush_input(mut d: Desk, t: u64) needs { Os } {
+    let sent: u64 = 0
+    while sent < d.terms[t].input.len() {
+        let chunk: Vec<u8> = d.terms[t].input.view_of()[sent..d.terms[t].input.len()].to_vec()
+        let n = try { d.terms[t].pty.write_some(chunk)? } catch { std.sys.IoError { kind, .. } => {
+            if kind != std.sys.IoKind.WouldBlock { sent = d.terms[t].input.len() }
+            0u64
+        } }
+        if n == 0 { break }
+        sent = sent + n
+    }
+    if sent > 0 { drop_front(mut d.terms[t].input, sent) }
+    let want = !d.terms[t].input.is_empty()
+    if want != d.terms[t].wants_write && !d.terms[t].eof {
+        d.terms[t].wants_write = want
+        std.sys.Poll.modify(mut d.poller, d.terms[t].fd, token_of(1, d.terms[t].id), interest(want)) ?? ()
+    }
+}
+
+fn drop_at<T>(mut v: Vec<T>, i: u64) { let _ = try v.swap_remove(i) }
+
+fn drop_front(mut b: std.bytes.Bytes, n: u64) {
+    if n >= b.len() { b.clear(); return }
+    let rest = b.view_of()[n..b.len()].to_vec()
+    b.clear()
+    b.push_bytes(rest)
+}
+
+/// Makes a program wait while a browser watching it is too far behind, instead of piling up its output.
+fn Desk.pace(mut d: Desk) needs { Os } {
+    let now = std.sys.Clock.now()
+    for i in 0..d.peers.len_linear() {
+        if d.peers[i].tx.len() - d.peers[i].sent <= SLOW { d.peers[i].behind = 0; continue }
+        if d.peers[i].behind == 0 { d.peers[i].behind = now }
+        if d.peers[i].live && now - d.peers[i].behind > PATIENCE { d.peers[i].dead = true }
+    }
+    for t in 0..d.terms.len_linear() {
+        if d.terms[t].eof { continue }
+        let id = d.terms[t].id
+        let hold = false
+        for p in d.peers.view_linear() { if p.behind > 0 && !p.dead && p.terms.contains(id) { hold = true } }
+        if hold == d.terms[t].paused { continue }
+        d.terms[t].paused = hold
+        if hold { std.sys.Poll.deregister(mut d.poller, d.terms[t].fd) ?? () }
+        else { std.sys.Poll.register(mut d.poller, d.terms[t].fd, token_of(1, id), interest(d.terms[t].wants_write)) ?? () }
+    }
+}
+
+/// Notices programs that ended, and finishes off closed terminals that would not.
+fn Desk.reap(mut d: Desk) needs { Os } {
+    let now = std.sys.Clock.now()
+    let i: u64 = 0
+    while i < d.terms.len_linear() {
+        if !d.terms[i].done {
+            if d.terms[i].pty.try_wait() is .Some(status) {
+                d.read_term(i)
+                d.terms[i].done = true
+                let code = status.code() ?? 0
+                if d.terms[i].doom == 0 { d.show(i, "\r\n\u{1b}[2m[ended, code $code]\u{1b}[0m\r\n") }
+                if !d.terms[i].done_key.is_empty() { d.tell_shop(d.terms[i].done_key.clone(), status.is_success()) }
+                d.dirty = true
+            }
+        }
+        if d.terms[i].doom > 0 && (d.terms[i].done || now > d.terms[i].doom) {
+            if !d.terms[i].eof { std.sys.Poll.deregister(mut d.poller, d.terms[i].fd) ?? () }
+            match try d.terms.swap_remove(i) { .Ok(t) => t.bury(), .Err(_) => {} }
+            continue
+        }
+        i = i + 1
+    }
+}
+
+fn Term.bury(move t: Term) needs { pty.PtySys, std.os.Libc } {
+    let Term { pty: p, .. } = move t
+    let _ = p.kill_and_close()
+}
+
+// ---- journal ----------------------------------------------------------------------
+
+fn write_message(mut w: std.json.Writer, m: Message) {
+    w.begin_object()
+    w.field_u64("n", m.n)
+    w.field_str("by", m.by)
+    w.field_str("text", m.text)
+    w.field_i64("at", m.at)
+    w.end_object()
+}
+
+fn Desk.load_journal(mut d: Desk) needs { Os } {
+    let text: str = std.sys.Fs.read_text("${d.priv_dir}/journal.jsonl") ?? ""
+    for line in text.split("\n") {
+        if line.trim().is_empty() { continue }
+        let v = std.json.Value.parse(line) ?? continue
+        d.journal.push(Message { n: number_of(v, "n").to_u64(), by: text_of(v, "by"), text: text_of(v, "text"), at: number_of(v, "at").to_i64() })
+    }
+}
+
+fn Desk.seq(d: Desk) -> u64 { if d.journal.is_empty() { 0 } else { d.journal[d.journal.len() - 1].n } }
+
+fn Desk.say(mut d: Desk, by: str, text: str) -> std.bytes.Bytes needs { Os } fails { Oops } {
+    let clean = cut(text.trim(), 8000)
+    if clean.is_empty() { fail oops(400, "Empty message") }
+    let m = Message { n: d.seq() + 1, by: by.clone(), text: clean, at: std.sys.Clock.wall().ns / 1000000 }
+    let w = std.json.Writer.new()
+    write_message(mut w, m)
+    let line = w.finish()
+    d.journal.push(m)
+    try { append("${d.priv_dir}/journal.jsonl", "$line\n")? } catch { std.sys.IoError { kind, .. } => fail oops_io(kind) }
+    d.broadcast(message_frame(line))
+    bytes_of(line)
+}
+
+fn append(p: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { write_file(p, std.sys.OpenHow.Append, text)? }
+
+fn message_frame(line: str) -> str {
+    let s: str = r#"{"type":"message","message":"#
+    s.push(line)
+    s.push("}")
+    s
+}
+
+fn Desk.cursor(mut d: Desk, agent: str) -> u64 {
+    if d.cursors.find_index({ c => c.agent == agent }) is .Some(i) { return i }
+    let seq = d.seq()
+    d.cursors.push(Cursor { agent: agent.clone(), n: if seq > 20 { seq - 20 } else { 0 } })
+    d.cursors.len() - 1
+}
+
+fn Desk.has_unread(mut d: Desk, agent: str) -> bool {
+    let from = d.cursors[d.cursor(agent)].n
+    for m in d.journal { if m.n > from && m.by != agent { return true } }
+    false
+}
+
+fn Desk.take_unread(mut d: Desk, agent: str) -> std.bytes.Bytes {
+    let c = d.cursor(agent)
+    let from = d.cursors[c].n
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for m in d.journal { if m.n > from && m.by != agent { write_message(mut w, m) } }
+    w.end_array()
+    d.cursors[c].n = d.seq()
+    w.finish_bytes()
+}
+
+// ---- commands typed by agents --------------------------------------------------------
+
+/// Moves each command an agent asked for one step further, and answers those that are over.
+fn Desk.step_runs(mut d: Desk) needs { Os } {
+    let i: u64 = 0
+    while i < d.runs.len() {
+        let now = std.sys.Clock.now()
+        let r = d.runs[i].clone()
+        let .Some(t) = d.term_at(r.term) else {
+            d.settle(r.peer, 404, error_body("Terminal not found"))
+            drop_at(mut d.runs, i)
+            continue
+        }
+        let quiet = if now > d.terms[t].last { now - d.terms[t].last } else { 0 }
+        match r.step {
+            // A fresh shell must show its prompt first, or the command is echoed twice or lost.
+            .Prompt => if d.terms[t].done || now > r.until || !d.terms[t].text(1).is_empty() { d.runs[i].step = RunStep.Quiet; continue }
+            .Quiet => if quiet >= 200 * MILLI || !d.terms[t].is_idle(now) {
+                d.runs[i].end = now + r.wait
+                d.runs[i].until = now + 250 * MILLI
+                d.runs[i].step = RunStep.Typed
+                d.type_into(t, "${r.command}\r")
+            }
+            .Typed => if now >= r.until { d.runs[i].step = RunStep.Watch; continue }
+            .Watch => {
+                // The shell gets the hand back just before the last output arrives, more so through a
+                // proxy: it must have been free for a moment.
+                let idle = d.terms[t].is_idle(now)
+                if !idle { d.runs[i].until = now + 150 * MILLI }
+                let over = quiet > 300 * MILLI && idle && now >= r.until
+                if over || now >= r.end {
+                    let running = !d.terms[t].is_idle(now)
+                    let w = std.json.Writer.new()
+                    w.begin_object()
+                    w.field_str("terminal", term_name(r.term))
+                    w.field_bool("running", running)
+                    w.field_str("output", d.terms[t].text(80))
+                    w.end_object()
+                    d.settle(r.peer, 200, w.finish_bytes())
+                    drop_at(mut d.runs, i)
+                    continue
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+fn Desk.step_inboxes(mut d: Desk) needs { Os } {
+    let now = std.sys.Clock.now()
+    let i: u64 = 0
+    while i < d.inboxes.len() {
+        let x = d.inboxes[i].clone()
+        if now >= x.until || d.has_unread(x.agent) {
+            let body = d.take_unread(x.agent)
+            d.settle(x.peer, 200, body)
+            drop_at(mut d.inboxes, i)
+            continue
+        }
+        i = i + 1
+    }
+}

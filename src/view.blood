@@ -186,6 +186,7 @@ fn footer_status(s: State, fi: u64) -> str {
     } else {
         "Enter reads the discussion | e editor"
     }
+    if !s.sessions[fi].box.is_empty() { base = base.replace("e editor", "v shows its desk | e in the browser") }
     let sess = s.sessions[fi].clone()
     let extras: Vec<str> = []
     if !sess.collision.is_empty() { extras.push("! ${sess.collision}") }
@@ -577,6 +578,9 @@ fn draw_ui(s: State, mut v: ui.View<Msg>) {
         } else if s.page is .Bulletin {
             draw_bulletin(s, mut v, wide, space)
             draw_note(s, mut v, "b or Esc goes back")
+        } else if s.page is .Desk {
+            draw_watch(s, mut v, wide, space + FOOTER_H - BAR_H)
+            return
         } else if s.page is .Settings {
             draw_settings(s, mut v, wide, space)
             draw_note(s, mut v, if s.cursor == 0u64 && !s.welcome { "up and down pick  |  Enter chooses folders  |  Esc saves and goes on  |  q quit" } else { "up and down pick  |  left and right change  |  Enter or Esc saves and goes on  |  q quit" })
@@ -740,7 +744,10 @@ fn page_keys(s: State, mut v: ui.View<Msg>, focused: Option<u64>) {
         return
     }
     if !talking(s) { v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods {}, .Fire) }
-    if s.page is .Office || talking(s) { v.key(ui.KeyIn.Char { ch: 'e' }, ui.Mods {}, .Open) }
+    if s.page is .Office || talking(s) {
+        v.key(ui.KeyIn.Char { ch: 'e' }, ui.Mods {}, .Open)
+        v.key(ui.KeyIn.Char { ch: 'v' }, ui.Mods {}, .Watch)
+    }
     let enter: Msg = if s.page is .Campus { .EnterOffice { index: office_index(s) } } else if focused is .Some(_) { .Talk } else { .Open }
     // Escape steps back: from an office to the map, from the map to the settings.
     let out: Msg = .Turn { page: if s.page is .Office && s.offices.len() > 1u64 { .Campus } else { .Settings } }

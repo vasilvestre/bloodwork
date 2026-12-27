@@ -5,7 +5,7 @@ fn keys_text(mut w: ui.Scene<Msg>, mut p: Probe, ch: u32, mods: u32) -> Option<M
     p.last = Option.None
     let ev = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods, a: 0, b: ch.to_i32(), t_ns: 1u64 }
     let _ = ui.engine.dispatch_host_event_with(ev, mut w, mut p, probe_draw, probe_on)
-    p.last
+    p.last.clone()
 }
 
 fn keys_byte(ch: str) -> u32 { std.text.byte(ch, 0u64).to_u32() }
@@ -29,7 +29,7 @@ test "every single-character shortcut acts on the produced character" {
         let w = ui.Scene.open<Msg>(64, WIN_W, WIN_H)
         let sh = ui.FakeShell {}
         let _ = w.step_with(p, mut sh, ui.OutlineText {}, probe_draw)
-        assert keys_text(mut w, mut p, keys_byte(text), 0u32) == Option.Some(want)
+        assert keys_text(mut w, mut p, keys_byte(text), 0u32) == Option.Some(want.clone())
     }
 }
 

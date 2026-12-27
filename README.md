@@ -12,6 +12,8 @@ Every opencode or Claude Code session is an employee at its project's desk. Work
 
 **[Try the demo in your browser](https://vasilvestre.dev/bloodwork/)**: fake data, mouse only. The arrow keys and `Ctrl` shortcuts need the desktop app ([limits](web/README.md#limits)).
 
+An agent can also work [in a container, on a desktop of its own](npc-desks/README.md), which you watch from its office.
+
 Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.25, which is pre-alpha itself.
 
 ## Install

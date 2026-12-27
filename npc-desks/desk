@@ -1,0 +1,8 @@
+#!/bin/sh
+# Sanguine only listens on 127.0.0.1, so a relay carries the public port to it.
+PORT=$PORT npc-helper relay &
+npc-helper waker &
+try --forget >/dev/null 2>&1 &
+# On the trial desk the server is the one in Blood.
+command -v sanguine-core >/dev/null && exec env PORT=$((PORT + 1)) SANGUINE_HOSTS="$DESK_HOST" SANGUINE_HOME=/opt/sanguine sanguine-core /desk
+exec env PORT=$((PORT + 1)) SANGUINE_HOSTS="$DESK_HOST" node --no-warnings /opt/sanguine/server/main.mjs /desk

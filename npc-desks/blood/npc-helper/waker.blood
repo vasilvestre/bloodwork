@@ -1,0 +1,167 @@
+namespace helper
+
+// Wakes the employee when the boss writes in the journal. Without it, an employee who is done reads nothing any more.
+
+/// Asks opencode through its own command. Answers the `data` of what it says.
+fn opencode(method: str, path: str, body: str) -> std.json.Value needs { std.sys.Process } fails { Oops } {
+    let c = std.sys.command("opencode")
+    for a in ["api", method.clone(), path.clone()] { std.sys.arg(mut c, a) }
+    if !body.is_empty() { std.sys.arg(mut c, "-d"); std.sys.arg(mut c, body) }
+    let out = try { std.sys.run_bytes(c, 1_000_000_000)? } catch { std.sys.IoError { kind, .. } => fail oops("opencode: ${kind.message()}") }
+    if out.status != (std.sys.Exit.Code { code: 0 }) {
+        let said = std.text.from_utf8_lossy(out.stderr).trim().clone()
+        fail oops(if said.is_empty() { "opencode does not answer" } else { said })
+    }
+    if std.text.from_utf8_lossy(out.stdout).trim().is_empty() { return std.json.object().finish() }
+    let v = try { std.json.Value.parse_bytes(out.stdout)? } catch { std.json.Bad { .. } => fail oops("opencode gave an answer that cannot be read") }
+    match v.get_view("data") { .Some(d) => d.to_owned(), .None => std.json.object().finish() }
+}
+
+/// The status and the body of a whole HTTP answer.
+fn answer_of(raw: [u8]) -> Option<(u64, str)> from {} {
+    let text = std.text.from_utf8_lossy(raw)
+    let end = text.find("\r\n\r\n") ?? return Option.None
+    let head = text[0..end].clone()
+    let words = head.split(" ")
+    if words.len() < 2 { return Option.None }
+    let status = std.num.parse_u64(words[1]) ?? return Option.None
+    Option.Some((status, text[end + 4..text.len()].clone()))
+}
+
+fn desk(route: str, body: str, who: str) -> std.json.Value needs { std.sys.Fs, std.sys.Net } fails { Oops } { ask_desk("POST", "agent/$route", body, who)? }
+
+/// Asks the desktop, on this same machine. HTTP/1.0: one answer, whole, and the connection closes.
+fn ask_desk(method: str, route: str, body: str, who: str) -> std.json.Value needs { std.sys.Fs, std.sys.Net } fails { Oops } {
+    let gone = "Sanguine is not running in /desk"
+    let info = try { std.json.Value.parse(std.sys.Fs.read_text("/desk/.sanguine/server.json")?)? } catch { _ => fail oops(gone) }
+    let url = text_of(info, "url")
+    let port = std.num.parse_u64(url[(url.find("127.0.0.1:") ?? fail oops(gone)) + 10..url.len()]) ?? fail oops(gone)
+    let raw = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), Option.None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str("$method /api/$route HTTP/1.0\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${text_of(info, "token")}\r\nX-Agent: $who\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"))?
+        while std.sys.Net.recv(fd, mut raw)? > 0 {}
+    } catch { std.sys.IoError { .. } => fail oops(gone) }
+    let .Some(got) = answer_of(raw) else { fail oops(gone) }
+    let v = try { std.json.Value.parse(got.1)? } catch { std.json.Bad { .. } => fail oops(gone) }
+    if got.0 != 200 { fail oops(text_of(v, "error")) }
+    v
+}
+
+/// `{"key": text}`
+fn one(key: str, text: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str(key, text)
+    w.end_object()
+    w.finish()
+}
+
+fn run_body(terminal: std.json.Value, command: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field("terminal", terminal)
+    w.field_str("command", command)
+    w.field_u64("wait", 1)
+    w.end_object()
+    w.finish()
+}
+
+/// Opens a terminal you can see and starts a command in it. Answers the terminal.
+fn in_terminal(command: str) -> std.json.Value needs { std.sys.Fs, std.sys.Net } fails { Oops } {
+    let got = desk("open", one("app", "terminal"), "npc")?
+    let t = got.get_view("terminal") ?? fail oops("no terminal")
+    let _ = desk("run", run_body(t, command), "npc")?
+    t.to_owned()
+}
+
+fn open_mission(name: str) needs { Os } fails { Oops } {
+    if !is_name(name) { fail oops("usage: mission <name>") }
+    let t = in_terminal("employee $name")?
+    std.sys.Stdio.write_out(std.bytes.of_str("${t.encode()}\n")) ?? ()
+}
+
+fn ask(text: str, language: str) -> str {
+    "Your boss wrote this in the journal of your desk:\n\n$text\n\nAnswer with desk_say, in $language, in short plain sentences. If it asks for work, do it on your desk and say when you are done. If you cannot, say why. Your usual limits still hold: no account, and only GitHub, npm, the Nix packages and the model are reachable. If you miss a tool, `try ffmpeg -- ffmpeg -version` runs a command with a package that is not installed (names from nixpkgs)."
+}
+
+/// The session used last, "" when there is none.
+fn latest(all: std.json.Value) -> str {
+    let best = ""
+    let at = 0.0 - 1.0
+    for i in 0..all.len() {
+        let .Some(s) = all.at_view(i) else { break }
+        let t = match s.get_view("time") { .Some(x) => match x.get_view("updated") { .Some(u) => u.as_f64() ?? 0.0, .None => 0.0 }, .None => 0.0 }
+        if t > at { at = t; best = text_of(s, "id") }
+    }
+    best
+}
+
+fn say_cannot(why: str) needs { Os } {
+    let text = if is_french() { "Je n'ai pas pu répondre : $why" } else { "I could not answer: $why" }
+    let _ = try desk("say", one("text", text), "npc")
+}
+
+fn wake(text: str) needs { Os } fails { Oops } {
+    let id = latest(opencode("GET", "/api/session", "")?)
+    let mission = if id.is_empty() { "" } else { mission_of(sessions(lines_of(SESSIONS)), id) }
+    if !mission.is_empty() { emit(mission, "started", "")? }
+    let prompt = ask(text, std.sys.Env.var("NPC_LANGUAGE") ?? "English")
+    if !id.is_empty() {
+        let _ = opencode("POST", "/api/session/$id/prompt", one("text", prompt))?
+    } else {
+        // Nobody at the desk yet: the employee arrives in a terminal you can see.
+        std.sys.write_text("/tmp/message", prompt) ?? fail oops("/tmp/message could not be written")
+        let _ = in_terminal("client \"$$(cat /tmp/message)\"")?
+        for _ in 0..30 {
+            pause(1)
+            id = latest(opencode("GET", "/api/session", "")?)
+            if !id.is_empty() { break }
+        }
+        if id.is_empty() { fail oops(if is_french() { "opencode n'a pas démarré" } else { "opencode did not start" }) }
+    }
+    pause(1)
+    let _ = opencode("POST", "/api/experimental/session/$id/wait", "")?
+    let why = failure(opencode("GET", "/api/session/$id/message", "")?, is_french())
+    if !mission.is_empty() { settled(mission, id)? }
+    if !why.is_empty() { say_cannot(why) }
+}
+
+fn wake_or_say(text: str) needs { Os } {
+    try { wake(text)? } catch { Oops { message } => say_cannot(message.split("\n")[0]) }
+}
+
+/// Starts this program again beside this one, for work that lasts. The shell leaves at once, so nobody here has to wait for it.
+fn beside(args: Vec<str>) needs { std.sys.Process } fails { Oops } {
+    let c = std.sys.command("sh")
+    for a in ["-c", "npc-helper \"$$@\" >/dev/null 2>&1 </dev/null &", "sh"] { std.sys.arg(mut c, a) }
+    for a in args { std.sys.arg(mut c, a) }
+    let _ = try { std.sys.run_bytes(c, 1000)? } catch { std.sys.IoError { kind, .. } => fail oops(kind.message()) }
+}
+
+/// What the boss wrote, out of what the inbox gave.
+fn from_boss(mail: std.json.Value) -> str {
+    let said: Vec<str> = []
+    for i in 0..mail.len() {
+        let .Some(m) = mail.at_view(i) else { break }
+        if text_of(m, "by") == "toi" { said.push(text_of(m, "text")) }
+    }
+    std.text.join(said, "\n")
+}
+
+fn waker() needs { Os } {
+    let events = lines_of(FILE)
+    for s in sessions(lines_of(SESSIONS)) {
+        if last_event(events, s.1) == "started" { let _ = try beside(["resume", s.1.clone(), s.0.clone()]) }
+    }
+    let first = true
+    while true {
+        let mail = try { desk("inbox", if first { "{\"wait\":0}" } else { "{\"wait\":50}" }, "waker")? } catch { Oops { .. } => { pause(1); continue } }
+        // What was written before this start has been dealt with.
+        if first { first = false; continue }
+        let text = from_boss(mail)
+        // Beside this loop: a message sent while the employee works reaches it at once.
+        if !text.is_empty() { try { beside(["wake", text])? } catch { Oops { message } => say_cannot(message) } }
+    }
+}

@@ -9,6 +9,8 @@ pub struct Project {
     /// Last sign of activity, in seconds since 1970.
     pub seen: i64 = 0
     pub pinned: bool = false
+    /// The container it works in, "" for a folder of yours.
+    pub box: str = ""
 }
 
 @derive(Copy, Eq)
@@ -24,6 +26,8 @@ pub enum Page {
     News
     /// What the messenger brought.
     Bulletin
+    /// The desk of an employee in a container.
+    Desk
 }
 
 /// Not a desk: what `selected` holds in an office you are not in.
@@ -77,6 +81,8 @@ pub struct Session {
     pub collision: str = ""
     /// Session keys of the sessions it collides with.
     pub conflicts: Vec<str> = []
+    /// The container it runs in, "" for this machine.
+    pub box: str = ""
 }
 
 struct Board {
@@ -106,6 +112,11 @@ struct Board {
     update: Release = Release {}
     /// What your command reports, none without one.
     bulletin: Option<Vec<str>> = Option.None
+    /// The desk to show, what you did on it, its last picture, and why there is none.
+    watch: WatchAsk = WatchAsk {}
+    gestures: Vec<str> = []
+    picture: Option<Picture> = Option.None
+    watch_failed: str = ""
 }
 
 pub struct State {
@@ -203,9 +214,12 @@ pub struct State {
     unsent: Vec<Unsent> = []
     /// Until this tick, Enter, y and n are repeats of the one that failed.
     retry_tick: u64 = 0
+    /// The container whose desk is shown, "" when none is.
+    watching: str = ""
+    sight: Sight = Sight {}
 }
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub enum Msg {
     Tick
     /// Chooses files for the reply.
@@ -257,6 +271,12 @@ pub enum Msg {
     HirePicked
     /// Restarts on the downloaded version.
     Update
+    /// Shows the desk of a contained employee here, passes a key or click on to it, and leaves it.
+    Watch
+    Gesture { line: str }
+    StopWatching
+    /// Time to look for a new picture.
+    Look
     Quit
 }
 
@@ -399,6 +419,7 @@ fn app_shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let (w, h) = window_size(if s.window_desks > 0u64 { s.window_desks } else { s.projects.len() })
     sh.window(ui.app.MAIN, if s.update.version.is_empty() { "Work OS" } else { "Work OS (update ready, press u)" }, w, h)
     sh.every("poll", std.time.millis(POLL_MS), .Poll)
+    if s.page is .Desk { sh.every("look", std.time.millis(WATCH_MS), .Look) }
     let waits = s.tick < s.enter_tick || s.tick < s.fire_tick
     if !s.crew.is_empty() || !s.sessions.is_empty() || s.entering || s.leaving is .Some(_) || waits { sh.every("tick", std.time.millis(TICK_MS), .Tick) }
 }
@@ -406,6 +427,12 @@ fn app_shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 fn update_main(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, board: Shared<Mutex<Board>>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     if msg is .Poll {
         board_read(mut s, board)
+    } else if msg is .Look {
+        // `watch_sync` does the rest once this message is handled.
+        return
+    } else if msg is .Gesture { line } {
+        std.sync.Shared.with_mutex(board, |mut b| { if b.gestures.len() < GESTURES_MAX { b.gestures.push(line.clone()) } })
+        return
     } else {
         let idle = s.sending is .None
         let asked = !s.picking.is_empty()
@@ -580,6 +607,26 @@ fn update(mut s: State, move msg: Msg) {
                 enter_office(mut s, office, desk)
             }
         }
+        .Watch => {
+            if s.selected < s.projects.len() && may_leave(mut s) {
+                let box = s.projects[s.selected].box.clone()
+                if box.is_empty() {
+                    s.status = "only employees in a container have a desk to show"
+                } else {
+                    s.watching = box
+                    s.page = .Desk
+                    s.status = ""
+                }
+            }
+        }
+        .StopWatching => {
+            if s.page is .Desk {
+                s.page = .Office
+                s.watching = ""
+                s.status = ""
+            }
+        }
+        .Gesture { .. } | .Look => {}
         .Turn { page } => {
             if may_leave(mut s) {
                 s.talk = ""
@@ -631,7 +678,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             update(mut s, move msg)
             if s.search_open { cmds.focus(search_id()) }
         }
-        .SearchClose => {
+        .Watch => {
+            update(mut s, move msg)
+            if s.page is .Desk { cmds.focus(sight_id()) }
+        }
+        .SearchClose | .StopWatching => {
             update(mut s, move msg)
             cmds.focus(ui.Id.none())
         }
@@ -780,7 +831,9 @@ fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.P
             return
         }
         if s.selected < s.projects.len() {
-            if spawn_editor(s.projects[s.selected].path) is .Some(why) {
+            let p = s.projects[s.selected].clone()
+            let failed = if p.box.is_empty() { spawn_editor(p.path) } else { visit_desk(p.box) }
+            if failed is .Some(why) {
                 s.status = why
             } else {
                 s.status = ""
@@ -828,6 +881,7 @@ pub fn main() -> u8 {
                 let updater = fork { update_worker(board.share(), home.clone()) }
                 let messenger = fork { bulletin_worker(board.share(), home.clone()) }
                 let muser = fork { muse_worker(board.share(), home.clone()) }
+                let viewer = fork { watch_worker(board.share()) }
                 board_read(mut s, board)
                 let running = true
                 while running {
@@ -836,6 +890,7 @@ pub fn main() -> u8 {
                         st.now = std.time.wall_ns() / 1_000_000_000
                         update_main(mut st, move msg, mut cmds, board)
                     })
+                    watch_sync(mut r, mut s, board)
                     if r.open_error_count() > 0u64 { running = false }
                 }
                 close_board(board)
@@ -845,6 +900,7 @@ pub fn main() -> u8 {
                 std.tasks.Task.cancel(move updater)
                 std.tasks.Task.cancel(move messenger)
                 std.tasks.Task.cancel(move muser)
+                std.tasks.Task.cancel(move viewer)
                 std.tasks.Task.cancel(move worker)
                 r.close()
             }

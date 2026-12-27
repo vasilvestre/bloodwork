@@ -1,0 +1,18 @@
+#!/bin/sh
+# try <package>... -- <command>: runs a command with packages that are not installed on the desk.
+# try --forget: erases every package tried so far. The desk also does it each time it starts.
+# The list of packages is pinned: nixos-26.11 of 27 December 2026. Ready-made packages only, nothing is compiled here.
+LIST=github:NixOS/nixpkgs/a70507a5bf7d2cf17e49402ec3da4471a4d2867d
+usage() { sed -n '2,3s/^# //p' "$0" >&2; exit 2; }
+[ "${1:-}" = --forget ] && exec nix store gc
+want=
+while [ $# -gt 0 ] && [ "$1" != -- ]; do
+  case $1 in ''|-*|*[!A-Za-z0-9._+-]*) usage ;; esac
+  want="$want $LIST#$1"; shift
+done
+[ -n "$want" ] && [ $# -gt 1 ] || usage
+shift
+# Not "nix shell": it opens a private space, which the walls of the desk forbid.
+out=$(nix build --no-link --print-out-paths $want) || { echo "try: no ready-made package for:$want" >&2; exit 1; }
+for p in $out; do PATH=$p/bin:$PATH; done
+exec "$@"

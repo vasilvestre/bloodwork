@@ -41,6 +41,16 @@ A session sits at the project whose folder it was started in, or the closest one
 
 A session's discussion header and panel show the repository and the worktree or branch it is really editing. When two active agents share one checkout, or two checkouts of one repository write the same file, both carry a warning marker and the panel says why. Only file writes in the agent's transcript count: changes made through shell commands are missed.
 
+### Employees in a container
+
+An agent can also work in a Docker container, on a [Sanguine](https://github.com/vasilvestre/sanguine) desk of its own. [npc-desks](../npc-desks/README.md) makes such containers, and Work OS works without them. Every running container with the label `npc-desk.url` gets a desk in an office named NPC. The value of the label is the address of its Sanguine, such as `http://npc1.localhost:7401`.
+
+- Work OS asks the `opencode-native` inside the container, the Rust client of opencode. It shares none of your files with it, and never looks up a path the container reports.
+- `v` shows the employee's desk inside the window, where your keys and mouse act on it. `F10` or a click on `Back` returns to the office; every other key goes to the desk. The container needs the program `/opt/npc/viewer.mjs`.
+- `e` opens the employee's desk in your browser instead of your editor. This needs `xdg-open`.
+- An employee who is done stays at its desk, so that you can still read its discussion or send it a message. It leaves when its container stops.
+- One container is asked per round, so with several of them the news can be a few seconds old.
+
 ### Discussions
 
 Click an agent in its office, or its panel at the bottom, on the map too, to read your discussion with it: its last messages, and, while it works, what it thinks and does. In an office, `Enter` opens it as well. Meanwhile the arrows leave the office alone. `Tab` and `Space` go on to another agent's discussion, and `Esc` closes it.
@@ -86,7 +96,8 @@ On the map and in an office:
 | `Tab` | next agent of the same project |
 | `Enter` | on the map, walk in; in an office, read the discussion with the agent, or open the project at an empty desk; or send the reply you typed |
 | click an agent, or the panel below | read the discussion with it |
-| `e` | in an office or a discussion, open the project in `$EDITOR` (or `code`) |
+| `e` | in an office or a discussion, open the project in `$EDITOR` (or `code`), or the desk of an [employee in a container](#employees-in-a-container) |
+| `v` | in an office or a discussion, show the desk of an [employee in a container](#employees-in-a-container) in the window; `F10` leaves it |
 | `y` / `n` | allow once / reject an opencode permission |
 | `f` / `h` | fire the selected project / former staff |
 | `w` / `m` | worlds / music |

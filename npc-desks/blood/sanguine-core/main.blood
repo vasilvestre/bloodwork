@@ -1,0 +1,182 @@
+namespace core
+
+fn Desk.accept(mut d: Desk, listener: std.os.Fd) needs { Os } {
+    for _ in 0..64 {
+        match try std.sys.Net.accept_nonblocking(listener) {
+            .Ok(fd) => {
+                d.next = d.next + 1
+                let id = d.next
+                std.sys.Poll.register_fd(mut d.poller, fd.borrow(), token_of(0, id), interest(false)) ?? ()
+                d.peers.push_linear(Peer {
+                    id, fd: move fd, rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), sent: 0, live: false, waiting: false, keep: true,
+                    closing: false, dead: false, wants_write: false, behind: 0, part: std.bytes.Bytes.new(), terms: [],
+                })
+            }
+            .Err(_) => return,
+        }
+    }
+}
+
+/// Writes what each connection is owed, and drops those that are over.
+fn Desk.flush(mut d: Desk) needs { Os } {
+    let i: u64 = 0
+    while i < d.peers.len_linear() {
+        while !d.peers[i].dead && d.peers[i].sent < d.peers[i].tx.len() {
+            let n = try { std.sys.Net.send_from(d.peers[i].fd, d.peers[i].tx, d.peers[i].sent)? } catch { std.sys.IoError { kind, .. } => { if kind != std.sys.IoKind.WouldBlock { d.peers[i].dead = true }; 0u64 } }
+            if n == 0 { break }
+            d.peers[i].sent = d.peers[i].sent + n
+        }
+        let owed = d.peers[i].tx.len() - d.peers[i].sent
+        if owed == 0 && d.peers[i].sent > 0 { d.peers[i].tx.clear(); d.peers[i].sent = 0 }
+        if d.peers[i].dead || (d.peers[i].closing && owed == 0) {
+            match try d.peers.swap_remove(i) { .Ok(p) => d.hang_up(p), .Err(_) => {} }
+            continue
+        }
+        let want = owed > 0
+        if want != d.peers[i].wants_write {
+            d.peers[i].wants_write = want
+            std.sys.Poll.modify_fd(mut d.poller, d.peers[i].fd.borrow(), token_of(0, d.peers[i].id), interest(want)) ?? ()
+        }
+        i = i + 1
+    }
+}
+
+fn Desk.hang_up(mut d: Desk, move p: Peer) needs { Os } {
+    let Peer { fd, .. } = move p
+    std.sys.Poll.deregister_fd(mut d.poller, fd.borrow()) ?? ()
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// How long the loop may sleep. Nothing to watch by hand: until something happens.
+fn Desk.nap(d: Desk) -> Option<u64> {
+    if !d.queries.is_empty_linear() || (!d.shop.is_empty_linear() && !d.shop.view_linear()[0].asked.is_empty()) || (!d.notes.is_empty_linear() && !d.notes.view_linear()[0].asked.is_empty()) { return Option.Some(4 * MILLI) }
+    if !d.runs.is_empty() { return Option.Some(40 * MILLI) }
+    for t in d.terms.view_linear() { if t.doom > 0 { return Option.Some(50 * MILLI) } }
+    if !d.terms.is_empty_linear() || !d.inboxes.is_empty() { return Option.Some(500 * MILLI) }
+    Option.None
+}
+
+fn Desk.run(mut d: Desk, listener: std.os.Fd, signals: std.sys.SignalWatcher) needs { Os, std.sys.Signals } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    while !d.stop {
+        let _ = std.sys.Poll.wait(mut d.poller, mut events, d.nap())?
+        for e in events {
+            let id = e.token.raw / 4
+            match e.token.raw % 4 {
+                0 => if e.readable || e.hangup || e.error { d.read_peer(id) }
+                1 => {
+                    let t = d.terms.view_linear().find_index({ t => t.id == id }) ?? continue
+                    if e.writable { d.flush_input(t) }
+                    if e.readable || e.hangup || e.error { d.read_term(t) }
+                }
+                2 => d.accept(listener),
+                _ => d.stop = std.sys.Signals.try_recv(signals)?.is_some(),
+            }
+        }
+        d.reap()
+        d.step_notes()
+        d.step_shop()
+        d.step_queries()
+        d.step_inboxes()
+        d.step_runs()
+        if d.dirty {
+            d.dirty = false
+            d.refresh_apps(false)
+            let s = d.state_json()
+            d.broadcast(s)
+        }
+        d.flush()
+        d.pace()
+        // An answer that was awaited may let the connection's next request through.
+        for i in 0..d.peers.len_linear() {
+            if i < d.peers.len_linear() && !d.peers[i].waiting && !d.peers[i].rx.is_empty() { d.take_input(d.peers[i].id) }
+        }
+        d.flush()
+    }
+}
+
+fn Desk.shut(move d: Desk) needs { Os } {
+    let Desk { peers, terms, queries, notes, shop, priv_dir, poller, .. } = move d
+    std.sys.Fs.remove("$priv_dir/server.json") ?? ()
+    std.Vec.drain_with(move peers) { move p => { let Peer { fd, .. } = move p; std.sys.Net.close_quiet(move fd) } }
+    std.Vec.drain_with(move terms) { move t => t.bury() }
+    std.Vec.drain_with(move queries) { move q => q.quit() }
+    std.Vec.drain_with(move notes) { move e => e.quit() }
+    std.Vec.drain_with(move shop) { move e => e.quit() }
+    std.sys.Poll.close(mut poller) ?? ()
+}
+
+fn usage() -> str { "usage: sanguine-core [FOLDER]\n  SANGUINE_HOME   Sanguine's own folder (public/, apps/, node_modules/)\n  PORT            7373 by default\n" }
+
+fn serve(folder: str) -> u8 needs { Os, std.sys.Signals, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let root = std.sys.Fs.resolve(folder)?
+    let home = std.sys.Fs.resolve(std.sys.Env.var("SANGUINE_HOME") ?? ".")?
+    if stat("$home/public/index.html").is_none() { std.sys.Stdio.eprintln("Sanguine's files are not in $home. Set SANGUINE_HOME."); return 1 }
+    let port = std.num.parse_u64(std.sys.Env.var("PORT") ?? "7373") ?? 7373
+    if port == 0 || port > 65535 { std.sys.Stdio.eprintln("PORT must be between 1 and 65535"); return 1 }
+    let priv_dir = "$root/.sanguine"
+    if stat(priv_dir).is_none() { std.sys.Fs.create_dir_mode(priv_dir, 0o700)? }
+    std.sys.write_text("$priv_dir/.gitignore", "*\n")?
+    let hosts: Vec<str> = ["localhost:$port", "127.0.0.1:$port"]
+    for h in (std.sys.Env.var("SANGUINE_HOSTS") ?? "").split(",") { if !h.is_empty() { hosts.push(h.clone()) } }
+    let notes = std.sys.Env.var("SANGUINE_NOTES") ?? ""
+
+    let listener = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(port.to_u16()), std.sys.ListenOptions {})? } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Port $port is taken. Try PORT=7374."); return 1 }
+    }
+    defer { std.sys.Net.close_quiet(move listener) }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    std.sys.Process.ignore_sigpipe()
+
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), token_of(2, 0), interest(false))?
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) { std.sys.Poll.register_fd(mut poller, fd, token_of(3, 0), interest(false))? }
+
+    let d = Desk {
+        vault: if notes.is_empty() { "$root/notes" } else if notes.starts_with("/") { notes } else { std.path.normalize("${std.sys.Fs.resolve(".")?}/$notes") },
+        root: root.clone(), home, priv_dir: priv_dir.clone(), port: port.to_u16(), hosts, token: secret()?, session: secret()?, poller,
+        next: 0, peers: Vec.new_linear<Peer>(), terms: Vec.new_linear<Term>(), next_term: 1, windows: [], next_window: 1, top: 1.0, current: 1,
+        theme: "sanguine", layouts: ["", "", "", "", "", ""], ratios: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], apps: [], apps_at: 0,
+        journal: [], cursors: [], index: FileIndex { at: 0, list: [] }, runs: [], inboxes: [], queries: Vec.new_linear<Query>(),
+        notes: Vec.new_linear<Engine>(), notes_state: "off", notes_detail: "", shop: Vec.new_linear<Engine>(), dirty: false, stop: false,
+    }
+    d.load_settings()
+    d.load_journal()
+    for a in ["terminal", "files", "journal"] { let _ = try d.open(a, "toi", "", false) }
+
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("url", "http://127.0.0.1:$port")
+    w.field_str("token", d.token)
+    w.end_object()
+    let info = "$priv_dir/server.json"
+    std.sys.Fs.remove(info) ?? ()
+    let written = try write_private(info, w.finish())
+    std.sys.Stdio.write_out(bytes_of("\n  Sanguine · $root\n  http://localhost:$port/?token=${d.session}\n\n")) ?? ()
+    let ended = if written.is_ok() { try d.run(listener, signals) } else { written }
+    d.shut()
+    match ended { .Ok(_) => 0, .Err(e) => fail e }
+}
+
+/// The token gives a shell on this machine: only its owner may read it.
+fn write_private(p: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(p), std.sys.OpenHow.CreateNew, 0o600)?
+    defer { std.sys.Fs.close(move fd) ?? () }
+    std.sys.Fs.write_all(fd, text)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let args = std.os.args()
+        let first = if args.is_empty() { "." } else { args[0].clone() }
+        if first == "--help" || first == "-h" { std.sys.Stdio.eprintln(usage()); return 0 }
+        try {
+            if first == "--sql" { sql_child()?; 0 } else { serve(first)? }
+        } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("sanguine-core: $path: ${kind.message()}"); 1 }
+            std.os.Errno { .. } => { std.sys.Stdio.eprintln("sanguine-core: the system gave no random numbers"); 1 }
+        }
+    }
+}

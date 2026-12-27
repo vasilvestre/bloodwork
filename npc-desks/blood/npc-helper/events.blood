@@ -1,0 +1,163 @@
+namespace helper
+
+// What happens to each mission, one JSON line per event. The format is in the README; desk.sh reads it.
+
+const FILE: str = "/desk/.events.jsonl"
+const SESSIONS: str = "/desk/.sessions"
+const NOTE_MAX: u64 = 300
+
+/// The name of a mission: it goes into paths and commands.
+fn is_name(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        let c = b[i]
+        let letter = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if !letter && (i == 0 || (c != 46 && c != 95 && c != 45)) { return false }
+    }
+    !s.is_empty()
+}
+
+/// Spaces, quotes, backslashes, and characters that control a terminal or cannot be seen.
+fn is_noise(c: u32) -> bool {
+    c <= 32 || c == 34 || c == 92 || (c >= 0x7f && c <= 0xa0) || c == 0xad || c == 0x61c || c == 0x1680 || c == 0x180e
+        || (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) || c == 0x3000
+        || (c >= 0xe000 && c <= 0xf8ff) || c == 0xfeff || (c >= 0xfff0 && c <= 0xfffb) || c >= 0xe0000
+}
+
+/// A note on one line, so that desk.sh can check it with one pattern.
+fn clean(note: str) -> str {
+    let out = ""
+    let count = 0u64
+    let gap = false
+    for c in note.chars() {
+        if is_noise(c) { gap = true; continue }
+        if gap && !out.is_empty() { out.push(" "); count = count + 1 }
+        gap = false
+        if count >= NOTE_MAX { break }
+        out.push(std.text.from_scalar(c))
+        count = count + 1
+    }
+    out.trim().clone()
+}
+
+fn padded(n: u64, width: u64) -> str {
+    let s = "$n"
+    let out = ""
+    for _ in s.len()..std.num.max(width, s.len()) { out.push("0") }
+    out.push(s)
+    out
+}
+
+/// The time as JavaScript writes it, such as 2026-12-27T10:14:29.120Z.
+fn iso(ns: i64) -> str {
+    let ms = ns / 1_000_000
+    let secs = ms / 1000
+    // Days to a date: Howard Hinnant's civil_from_days, for the years after 1970.
+    let z = (secs / 86400).to_u64() + 719468
+    let era = z / 146097
+    let doe = z % 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1u64 } else { 0u64 })
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let t = (secs % 86400).to_u64()
+    "${padded(year, 4)}-${padded(month, 2)}-${padded(day, 2)}T${padded(t / 3600, 2)}:${padded(t / 60 % 60, 2)}:${padded(t % 60, 2)}.${padded((ms % 1000).to_u64(), 3)}Z"
+}
+
+fn event_line(mission: str, event: str, note: str, ns: i64) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("v", 1)
+    w.field_str("time", iso(ns))
+    w.field_str("mission", mission)
+    w.field_str("event", event)
+    w.field_str("note", clean(note))
+    w.end_object()
+    w.finish()
+}
+
+fn lines_of(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let raw = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return [] }
+    [l.clone() for l in std.text.from_utf8_lossy(raw).lines() if !l.is_empty()]
+}
+
+fn add_line(file: str, line: str) needs { std.sys.Fs } fails { Oops } {
+    try {
+        let fd = std.sys.Fs.open(file, std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str("$line\n"))?
+    } catch { std.sys.IoError { path, kind } => fail oops("$path: ${kind.message()}") }
+}
+
+fn text_of(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) { .Some(x) => x.as_str() ?? "", .None => "" }
+}
+
+/// The last event of a mission. The employee can write in this file too, so a line that is no JSON is passed over.
+fn last_event(lines: Vec<str>, mission: str) -> str {
+    let last = ""
+    for l in lines {
+        let v = try { std.json.Value.parse(l)? } catch { std.json.Bad { .. } => continue }
+        if text_of(v, "mission") == mission { last = text_of(v, "event") }
+    }
+    last
+}
+
+fn emit(mission: str, event: str, note: str) needs { std.sys.Fs, std.sys.Clock } fails { Oops } {
+    if last_event(lines_of(FILE), mission) != event { add_line(FILE, event_line(mission, event, note, std.sys.Clock.wall().ns))? }
+}
+
+/// Each line of `.sessions` as (session, mission).
+fn sessions(lines: Vec<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in lines {
+        let p = l.split(" ")
+        // It goes into a command and a path, and the employee can write in this file.
+        if p.len() == 2 && is_name(p[0]) && is_name(p[1]) { out.push((p[0].clone(), p[1].clone())) }
+    }
+    out
+}
+
+fn mission_of(all: Vec<(str, str)>, session: str) -> str {
+    let found = ""
+    for s in all { if s.0 == session { found = s.1.clone() } }
+    found
+}
+
+/// The error that ended the last turn, "" when it went well. opencode lists the newest message first.
+fn failure(messages: std.json.Value, french: bool) -> str {
+    let .Some(last) = messages.at_view(0) else { return "" }
+    if text_of(last, "type") != "idle" || text_of(last, "outcome") != "failed" { return "" }
+    let unknown = if french { "erreur inconnue" } else { "unknown error" }
+    let .Some(e) = last.get_view("error") else { return unknown }
+    let wait = match e.get_view("retryAfterMs") { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }
+    if text_of(e, "type") == "provider.free-limit" && wait > 0.0 {
+        let minutes = (wait.to_u64() + 59_999) / 60_000
+        return if french { "mon quota gratuit est épuisé. Réécris-moi dans environ $minutes minutes." } else { "my free quota is used up. Write to me again in about $minutes minutes." }
+    }
+    let message = text_of(e, "message")
+    if message.is_empty() { unknown } else { message }
+}
+
+fn settled(mission: str, session: str) needs { Os } fails { Oops } {
+    let why = failure(opencode("GET", "/api/session/$session/message", "")?, is_french())
+    if !why.is_empty() { return emit(mission, "failed", why)? }
+    if std.sys.Fs.exists("/desk/$mission/report.md") ?? false { emit(mission, "report_ready", "")? } else { emit(mission, "needs_you", "stopped without a report")? }
+}
+
+fn follow(mission: str, session: str) needs { Os } fails { Oops } {
+    if !is_name(mission) || !is_name(session) { fail oops(usage()) }
+    // A long wait may be cut, so it is asked again. Only quick failures in a row count.
+    let bad = 0u64
+    while bad < 20 {
+        let from = std.sys.Clock.now()
+        pause(1)
+        let done = try { let _ = opencode("POST", "/api/experimental/session/$session/wait", "")?; settled(mission, session)?; true } catch { Oops { .. } => false }
+        if done { return }
+        bad = if std.sys.Clock.now() - from > 30_000_000_000u64 { 0 } else { bad + 1 }
+        pause(2)
+    }
+    emit(mission, "failed", "opencode does not answer")?
+}

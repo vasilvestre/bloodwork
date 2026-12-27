@@ -1,0 +1,9 @@
+#!/bin/sh
+# client <prompt> [mission]: opens opencode for the employee, in a session made with the desk's model.
+# The Rust client does not read "model" from opencode.jsonc and would take another one.
+# It does not send --prompt into a given session either, so the server gets the message directly.
+id=$(opencode api POST /api/session -d "$(jq -n --arg m "$NPC_MODEL" '{location:{directory:"/desk"},model:{providerID:($m|split("/")[0]),id:($m|split("/")[1:]|join("/"))}}')" | jq -r '.data.id // empty')
+[ -n "$id" ] || { echo "opencode did not start a session"; [ -z "$2" ] || npc-helper failed "$2" "opencode did not start"; exit 1; }
+opencode api POST "/api/session/$id/prompt" -d "$(jq -n --arg t "$1" '{text:$t}')" >/dev/null || exit 1
+[ -z "$2" ] || setsid npc-helper follow "$2" "$id" >/dev/null 2>&1 &
+exec "$NPC_TUI" --auto --session "$id"

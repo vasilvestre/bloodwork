@@ -1,0 +1,288 @@
+namespace core
+
+// Companion programs, driven through their input and output: the notes engine, the Store, SQLite.
+// Their pipes cannot join the event loop's queue, so the loop looks at them every few milliseconds while one owes an answer.
+
+fn spawn_engine(run: Launch, cwd: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command(run.program)
+    for a in run.args { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, cwd)
+    std.sys.spawn_io(c, std.sys.SpawnOptions.piped())?
+}
+
+fn Engine.of(move child: std.sys.IoChild) -> Engine {
+    Engine { child: move child, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), input: std.bytes.Bytes.new(), asked: [] }
+}
+
+enum Pulse { Quiet, Alive, Over }
+
+fn Engine.ask(mut e: Engine, peer: u64, line: str) {
+    e.asked.push(peer)
+    e.tell(line)
+}
+
+fn Engine.tell(mut e: Engine, line: str) {
+    e.input.push_str(line)
+    e.input.push_byte(10u8)
+}
+
+/// Sends what is waiting and collects what has arrived.
+fn Engine.pump(mut e: Engine) -> Pulse {
+    let over = false
+    if !e.input.is_empty() {
+        let n = try { e.child.write_some(e.input)? } catch { std.sys.IoError { kind, .. } => { if kind != std.sys.IoKind.WouldBlock { over = true }; 0u64 } }
+        if n > 0 { drop_front(mut e.input, n) }
+    }
+    let moved = false
+    let _ = try { while e.child.read_stderr_within(mut e.err, 0)? > 0 { moved = true } } catch { std.sys.IoError { .. } => () }
+    let n = try { e.child.read_stdout_within(mut e.out, 0)? } catch { std.sys.IoError { kind, .. } => { if kind == std.sys.IoKind.TimedOut || kind == std.sys.IoKind.WouldBlock { return if over { Pulse.Over } else if moved { Pulse.Alive } else { Pulse.Quiet } }; 0u64 } }
+    if n == 0 { Pulse.Over } else { Pulse.Alive }
+}
+
+/// The first complete line of `b`, removed from it.
+fn take_line(mut b: std.bytes.Bytes) -> Option<str> {
+    let v = b.view_of()
+    let end = v.len()
+    for i in 0..v.len() { if v[i] == 10 { end = i; break } }
+    if end == v.len() { return Option.None }
+    let line = std.text.from_utf8_lossy(v[0..end])
+    drop_front(mut b, end + 1)
+    Option.Some(line)
+}
+
+fn Engine.quit(move e: Engine) needs { std.sys.Process } {
+    let Engine { child, .. } = move e
+    child.abort()
+}
+
+// ---- notes --------------------------------------------------------------------------
+
+fn Desk.start_notes(mut d: Desk) needs { Os } {
+    if d.notes.len_linear() > 0 { return }
+    d.refresh_apps(false)
+    let .Some(a) = d.apps.find_index({ a => a.id == "notes" }) else { d.notes_state = "absent"; return }
+    let .Some(run) = launch(d.home, d.apps[a]) else { d.notes_state = "absent"; return }
+    run.args.push(d.vault.clone())
+    run.args.push("serve")
+    std.sys.Fs.make_dir_all(d.vault) ?? ()
+    d.dirty = true
+    match try spawn_engine(run, d.root) {
+        .Ok(child) => {
+            d.notes_state = "starting"
+            d.notes_detail = ""
+            let e = Engine.of(move child)
+            e.ask(0, r#"{"op":"refresh"}"#)
+            d.notes.push_linear(move e)
+        }
+        .Err(e) => { d.notes_state = "failed"; d.notes_detail = e.kind.message() }
+    }
+}
+
+fn note_fields(op: str) -> Option<Vec<str>> {
+    match op {
+        "refresh" | "catalog" | "graph-layout" => Option.Some([]),
+        "trash" | "read" | "context" => Option.Some(["path"]),
+        "render" | "create" | "append" => Option.Some(["path", "text"]),
+        "save" => Option.Some(["path", "revision", "text"]),
+        "search" | "switcher" => Option.Some(["query", "limit"]),
+        "resolve" => Option.Some(["path", "to"]),
+        _ => Option.None,
+    }
+}
+
+fn Desk.ask_notes(mut d: Desk, peer: u64, body: std.json.Value) needs { Os } fails { Oops } {
+    let op = text_of(body, "op")
+    let .Some(fields) = note_fields(op) else { fail oops(400, "Unknown operation") }
+    d.start_notes()
+    if d.notes_state == "absent" { fail oops(424, "The notes engine is not installed, and neither is Thorn. Install Thorn: npm i -g @anomaly/thorn") }
+    if d.notes_state == "starting" {
+        fail oops(425, if d.notes_detail.is_empty() { "The notes engine is getting ready" } else { "The notes engine is getting ready: ${d.notes_detail}" })
+    }
+    if d.notes.is_empty_linear() { fail oops(503, "The notes engine stopped: ${d.notes_detail}") }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("op", op)
+    for f in fields {
+        if body.get_view(f).is_none() { continue }
+        if f == "limit" { w.field_u64(f, clamp(number_of(body, f), 1.0, 500.0).to_u64()) } else { w.field_str(f, text_of(body, f)) }
+    }
+    if op == "search" { w.field_bool("details", true) }
+    w.end_object()
+    d.notes[0].ask(peer, w.finish())
+}
+
+fn Desk.step_notes(mut d: Desk) needs { Os } {
+    if d.notes.is_empty_linear() { return }
+    let pulse = d.notes[0].pump()
+    // Thorn reports downloads and builds here on the first launch.
+    while take_line(mut d.notes[0].err) is .Some(l) {
+        if l.trim().is_empty() { continue }
+        d.notes_detail = cut(l.trim(), 200)
+        d.dirty = true
+    }
+    while take_line(mut d.notes[0].out) is .Some(l) {
+        if d.notes_state == "starting" { d.notes_state = "ready"; d.notes_detail = ""; d.dirty = true }
+        if d.notes[0].asked.is_empty() { continue }
+        let peer = d.notes[0].asked.remove(0) ?? 0
+        let v = std.json.Value.parse(l) ?? std.json.Value.Null
+        if v.is_null() { d.settle(peer, 502, error_body("Unreadable answer from the engine")); continue }
+        if flag_of(v, "ok") {
+            let body = match v.get_view("value") { .Some(x) => x.encode(), .None => "null" }
+            d.settle(peer, 200, body)
+        } else {
+            let e = text_of(v, "error")
+            d.settle(peer, if e.starts_with("Conflict") { 409 } else { 400 }, error_body(e))
+        }
+    }
+    if pulse is .Over {
+        match try d.notes.pop_linear() {
+            .Ok(e) => {
+                let left = e.asked.clone()
+                e.quit()
+                d.notes_state = "failed"
+                d.dirty = true
+                for p in left { d.settle(p, 503, error_body("The notes engine stopped: ${d.notes_detail}")) }
+            }
+            .Err(_) => {}
+        }
+    }
+}
+
+// ---- the Store ------------------------------------------------------------------------
+// Sanguine's own Store runs beside the server: {id, op, body} in, {id, status, body} out.
+// It never starts an installation itself: it asks for a window, which the person can watch.
+
+fn Desk.ask_shop(mut d: Desk, peer: u64, op: str, body: std.json.Value) needs { Os } fails { Oops } {
+    if d.shop.is_empty_linear() {
+        let run = Launch { program: "node", args: ["--no-warnings", "${d.home}/server/store-engine.mjs", d.root.clone()] }
+        match try spawn_engine(run, d.root) {
+            .Ok(child) => d.shop.push_linear(Engine.of(move child)),
+            .Err(_) => fail oops(503, "The Store needs Node, which is not installed"),
+        }
+    }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("id", peer)
+    w.field_str("op", op)
+    w.field("body", body)
+    w.end_object()
+    d.shop[0].ask(peer, w.finish())
+}
+
+fn Desk.tell_shop(mut d: Desk, key: str, ok: bool) {
+    if d.shop.is_empty_linear() { return }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("done", key)
+    w.field_bool("ok", ok)
+    w.end_object()
+    // It answers with "changed": counted as owed, so the loop looks for it at once.
+    d.shop[0].ask(0, w.finish())
+}
+
+fn Desk.step_shop(mut d: Desk) needs { Os } {
+    if d.shop.is_empty_linear() { return }
+    let pulse = d.shop[0].pump()
+    d.shop[0].err.clear()
+    while take_line(mut d.shop[0].out) is .Some(l) {
+        let v = std.json.Value.parse(l) ?? continue
+        if v.get_view("start") is .Some(s) {
+            let key = text_of(s, "key")
+            let started = try { d.start_install(text_of(s, "title"), Launch { program: text_of(s, "command"), args: strings_of(s, "args") }, key)?; true } catch { Oops { .. } => false }
+            if !started { d.tell_shop(key, false) }
+        } else if flag_of(v, "changed") {
+            d.shop[0].asked.retain({ p => p != 0 })
+            d.refresh_apps(true)
+            d.dirty = true
+        } else {
+            let peer = number_of(v, "id").to_u64()
+            d.shop[0].asked.retain({ p => p != peer })
+            let body = match v.get_view("body") { .Some(x) => x.encode(), .None => "null" }
+            d.settle(peer, number_of(v, "status").to_u16(), body)
+        }
+    }
+    if pulse is .Over {
+        match try d.shop.pop_linear() {
+            .Ok(e) => {
+                let left = e.asked.clone()
+                e.quit()
+                for p in left { d.settle(p, 503, error_body("The Store stopped. Try again.")) }
+            }
+            .Err(_) => {}
+        }
+    }
+}
+
+/// A window for one command the person has just confirmed.
+fn Desk.start_install(mut d: Desk, title: str, run: Launch, key: str) needs { Os } fails { Oops } {
+    if d.windows.len() >= 30 { fail oops(400, "Too many open windows") }
+    let term = d.spawn("toi", false, title, Option.Some(run.clone()), key)?
+    let s = slot("terminal")
+    d.top = d.top + 1.0
+    let _ = d.add_window(Window {
+        id: "", app: "installation", title: title.clone(), by: "toi", path: "", x: s[0], y: s[1], w: s[2], h: s[3], z: d.top, min: false, ws: d.current, term,
+    })
+}
+
+// ---- SQLite -----------------------------------------------------------------------------
+
+fn Desk.ask_sql(mut d: Desk, peer: u64, body: std.json.Value) needs { Os } fails { Oops } {
+    let file = inside(d.root, text_of(body, "path"))?
+    if stat(file).is_none() { fail oops(404, "Database not found") }
+    let asked = number_of(body, "limit")
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("file", file)
+    w.field_str("sql", text_of(body, "sql"))
+    w.field_u64("limit", if asked >= 1.0 { clamp(asked, 1.0, 1000.0).to_u64() } else { 200 })
+    w.end_object()
+    d.start_query(peer, w.finish(), std.sys.Clock.now() + 8 * SECOND, false)?
+}
+
+fn Desk.start_query(mut d: Desk, peer: u64, ask: str, until: u64, node: bool) needs { Os } fails { Oops } {
+    let me = std.sys.Process.self_path() ?? "sanguine-core"
+    let run = if node { Launch { program: "node", args: ["--no-warnings", "${d.home}/server/db.mjs"] } } else { Launch { program: me, args: ["--sql"] } }
+    match try spawn_engine(run, d.root) {
+        .Ok(child) => {
+            child.write_all(bytes_of(ask)) ?? ()
+            child.close_stdin()
+            d.queries.push_linear(Query { peer, child: move child, out: std.bytes.Bytes.new(), ask: ask.clone(), until, node })
+        }
+        .Err(_) => fail oops(500, "The SQLite reader could not start"),
+    }
+}
+
+fn Query.quit(move q: Query) needs { std.sys.Process } {
+    let Query { child, .. } = move q
+    child.abort()
+}
+
+fn Desk.step_queries(mut d: Desk) needs { Os } {
+    let i: u64 = 0
+    while i < d.queries.len_linear() {
+        let over = false
+        loop {
+            let n = try { d.queries[i].child.read_stdout_within(mut d.queries[i].out, 0)? } catch { std.sys.IoError { kind, .. } => { if kind != std.sys.IoKind.TimedOut && kind != std.sys.IoKind.WouldBlock { over = true }; break } }
+            if n == 0 { over = true; break }
+            continue
+        }
+        let late = std.sys.Clock.now() > d.queries[i].until
+        if !over && !late { i = i + 1; continue }
+        let peer = d.queries[i].peer
+        let ask = d.queries[i].ask.clone()
+        let node = d.queries[i].node
+        let until = d.queries[i].until
+        let out = d.queries[i].out.clone()
+        match try d.queries.swap_remove(i) { .Ok(q) => q.quit(), .Err(_) => {} }
+        if !over { d.settle(peer, 408, error_body("Query stopped after 8 seconds")); continue }
+        let v = std.json.Value.parse_bytes(out) ?? std.json.Value.Null
+        let failed = v.is_null() || v.get_view("error").is_some()
+        if !failed { d.settle(peer, 200, out); continue }
+        // Blood's SQLite does not know all of SQL yet: Node's has the last word, when there is one.
+        if !node && which("node").is_some() {
+            let again = try { d.start_query(peer, ask, until, true)?; true } catch { Oops { .. } => false }
+            if again { continue }
+        }
+        d.settle(peer, 400, error_body(if v.is_null() { "The SQLite reader stopped" } else { text_of(v, "error") }))
+    }
+}

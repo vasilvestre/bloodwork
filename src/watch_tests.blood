@@ -1,0 +1,40 @@
+namespace app
+
+fn typed(move kind: ui.InputKind, mods: ui.Mods) -> str {
+    gesture_line(ui.InputEvent { kind, x: 12.7, y: 30.2, rect: ui.Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, mods, time_ns: 0u64 })
+}
+
+test "watch what you do on a desk becomes one line" {
+    assert(typed(.Down { button: .Left, clicks: 2u32 }, ui.Mods {}) == "down 12 30 left 2")
+    assert(typed(.Text { text: "é" }, ui.Mods {}) == "text é")
+    assert(typed(.Text { text: "a\nkey Enter 0" }, ui.Mods {}) == "text a key Enter 0")
+    assert(typed(.Key { key: .Char { ch: 'c' }, repeat: false }, ui.Mods { cmd: true }) == "key c 2")
+    assert(typed(.Key { key: .Enter, repeat: false }, ui.Mods { shift: true }) == "key Enter 8")
+    assert(typed(.Focus, ui.Mods {}) == "")
+}
+
+test "watch pictures are cut where they end" {
+    let from: Vec<u8> = [0u8, 0u8, 0u8, 2u8, 7u8, 8u8, 0u8, 0u8]
+    assert((next_jpeg(mut from) ?? []) == [7u8, 8u8])
+    assert(from.len() == 2u64)
+    assert((next_jpeg(mut from) ?? [1u8]).is_empty())
+    let huge: Vec<u8> = [255u8, 0u8, 0u8, 0u8]
+    assert(next_jpeg(mut huge) is .None)
+}
+
+test "watch what is no picture is left out" {
+    assert(decode_picture([1u8, 2u8, 3u8]) is .None)
+}
+
+test "watch only a contained employee has a desk to show" {
+    let s = State { projects: [desk_project("npc1"), Project { name: "a", path: "/a" }] }
+    update(mut s, .Watch)
+    assert(s.page is .Desk)
+    assert(s.watching == "npc1")
+    update(mut s, .StopWatching)
+    assert(s.page is .Office && s.watching.is_empty())
+    s.selected = 1u64
+    update(mut s, .Watch)
+    assert(s.page is .Office)
+    assert(!s.status.is_empty())
+}
