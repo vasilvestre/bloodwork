@@ -1,6 +1,7 @@
 # What the employees wrote, their conversations included, stays here.
 backups/
 reports/
+supervisor/
 # Made by blood/build.sh.
 blood/bin/
 .blood/

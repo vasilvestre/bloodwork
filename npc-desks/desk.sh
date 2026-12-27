@@ -1,5 +1,5 @@
 #!/bin/bash
-# ./desk.sh start [how many, 1-9] | one <desk> | blood <desk> | list | mission <desk> <file> | link <desk> | reports <desk> <mission> | events [desk] | news | log <desk> | stop <desk>
+# ./desk.sh start [how many, 1-9] | one <desk> | blood <desk> | list | mission <desk> <file> [folder] | rerun <desk> <folder> | link <desk> | reports <desk> <mission> | events [desk] | news | log <desk> | stop <desk>
 set -euo pipefail
 cd "$(dirname "$0")"
 ALLOW="opencode.ai models.dev github.com api.github.com raw.githubusercontent.com codeload.github.com github.githubassets.com avatars.githubusercontent.com registry.npmjs.org cache.nixos.org"
@@ -16,6 +16,8 @@ named() { M=$(basename "${1:-}" .md); [[ $M =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$
 # Lines from a desk are data from a stranger: only those that fit the format pass, with the name of the desk added here.
 check_events() { LC_ALL=C.UTF-8 grep -aE '^\{"v":1,"time":"[0-9TZ:.-]{24}","mission":"[A-Za-z0-9][A-Za-z0-9._-]*","event":"(received|started|needs_you|report_ready|failed)","note":"[^"\\[:cntrl:]]*"\}$' | sed "s/^{\"v\":1,/&\"desk\":\"$1\",/" || true; }
 events() { docker exec "$1" tail -c 1000000 /desk/.events.jsonl 2>/dev/null </dev/null | check_events "$1" || true; }
+# The files at the top of a folder here, copied to a folder on the desk.
+put() { docker exec "$D" mkdir -p "$2"; local f; for f in "$1"/*; do [[ -f $f && $(basename "$f") =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || continue; docker exec -i "$D" sh -c 'cat > "$1"' sh "$2/$(basename "$f")" < "$f"; done; }
 up() {
   desk "$1"
   if docker container inspect "$D" >/dev/null 2>&1; then docker start "$D-gate" "$D" >/dev/null; "$0" link "$N"; return; fi
@@ -41,9 +43,13 @@ list) docker ps --filter label=npc-desk.url --format '{{.Names}}	{{.Status}}' | 
 # Its own host name, so its cookie never meets the one of another desk.
 link) desk "${2:-}"; t=$(docker logs "$D" 2>&1 | grep -o '?token=[A-Za-z0-9_-]*' | tail -1) || true; [[ -z $t ]] || echo "http://$HOST/$t" ;;
 mission) desk "${2:-}"; named "${3:-}"; [[ -f $3 && -s $3 && $(stat -c %s "$3") -le 100000 ]] || { echo "No mission in $3 (a text file, 100 kB at most)" >&2; exit 1; }
+  [[ -z ${4:-} || -d $4 ]] || { echo "No folder $4" >&2; exit 1; }
   docker exec "$D" sh -c "command -v npc-helper" >/dev/null || { echo "$D has an older image: ./upgrade.sh $N" >&2; exit 1; }
   docker exec "$D" test ! -e "/desk/$M" || { echo "$D already has a mission named $M: rename the file" >&2; exit 1; }
-  docker exec -i "$D" sh -c 'mkdir "/desk/$1" && cat > "/desk/$1/mission.md"' sh "$M" < "$3"; docker exec "$D" npc-helper received "$M"; docker exec "$D" mission "$M" ;;
+  docker exec -i "$D" sh -c 'mkdir "/desk/$1" && cat > "/desk/$1/mission.md"' sh "$M" < "$3"; [[ -z ${4:-} ]] || put "$4" "/desk/$M/attached"; docker exec "$D" npc-helper received "$M"; docker exec "$D" mission "$M" ;;
+# Runs the check.sh of a folder on a desk, without its employee. The last line says how it ended.
+rerun) desk "${2:-}"; [[ -f ${3:-}/check.sh ]] || { echo "No check.sh in ${3:-}" >&2; exit 1; }; put "$3" /desk/rerun
+  docker exec "$D" sh -c 'cd /desk/rerun && timeout -k 5 600 bash check.sh >/tmp/rerun.out 2>&1 </dev/null; code=$?; head -c 100000 /tmp/rerun.out; printf "\nexit %s\n" "$code"' ;;
 # Read through the container: a planted symlink then resolves inside it, never on this machine.
 reports) desk "${2:-}"; named "${3:-}"; mkdir -p "reports/$M"
   docker exec "$D" find "/desk/$M" -maxdepth 1 -type f -printf '%f\n' | grep -E '^[A-Za-z0-9_][A-Za-z0-9._-]*$' | head -n 100 | while read -r f; do docker exec "$D" head -c 20000000 "/desk/$M/$f" </dev/null > "reports/$M/$f"; echo "reports/$M/$f"; done ;;

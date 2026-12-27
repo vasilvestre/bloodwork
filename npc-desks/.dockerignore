@@ -1,6 +1,7 @@
 .git
 backups
 reports
+supervisor
 *.key
 .env
 **/.blood
