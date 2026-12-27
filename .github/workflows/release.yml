@@ -92,7 +92,8 @@ jobs:
           sudo cp ~/wgpu/lib/libwgpu_native.so /usr/local/lib/
           sudo ldconfig
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-          echo "BLOOD_CC=$PWD/scripts/blood-cc.sh" >> "$GITHUB_ENV"
+          ln -sf "$PWD/scripts/blood-cc.sh" "$RUNNER_TEMP/clang-19"
+          echo "BLOOD_CC=$RUNNER_TEMP/clang-19" >> "$GITHUB_ENV"
 
       - name: Fetch the packages
         run: blood pkg fetch
