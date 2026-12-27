@@ -1,0 +1,76 @@
+namespace helper
+
+fn parsed(s: str) -> std.json.Value { std.json.Value.parse(s) ?? std.json.object().finish() }
+
+test "a failed turn says why, and a good one says nothing" {
+    assert failure(parsed("[{\"type\":\"idle\",\"outcome\":\"failed\",\"error\":{\"message\":\"limit\"}},{\"type\":\"assistant\"}]"), false) == "limit"
+    assert failure(parsed("[{\"type\":\"idle\",\"outcome\":\"done\"}]"), false) == ""
+    assert failure(parsed("[]"), false) == ""
+    let quota = parsed("[{\"type\":\"idle\",\"outcome\":\"failed\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\",\"retryAfterMs\":61000}}]")
+    assert failure(quota, false).contains("about 2 minutes")
+    assert failure(quota, true).contains("environ 2 minutes")
+}
+
+test "an event is written as the Node version writes it" {
+    assert event_line("fix-login", "failed", "a \"quoted\"\n\u{1b}[31m \\ é", 0) == "{\"v\":1,\"time\":\"1970-01-01T00:00:00.000Z\",\"mission\":\"fix-login\",\"event\":\"failed\",\"note\":\"a quoted [31m é\"}"
+    assert iso(1_798_366_469_120_000_000) == "2026-12-27T10:14:29.120Z"
+    assert iso(1_835_438_399_999_000_000) == "2028-02-29T11:59:59.999Z"
+}
+
+test "a note is cut and never breaks its line" {
+    let long = ""
+    for _ in 0..400 { long.push("é") }
+    assert clean(long).len() == 600
+    assert clean("  a \u{202e}\u{7f} b\u{200b} ") == "a b"
+}
+
+test "the employee cannot put a command in a name" {
+    assert is_name("fix-login.2")
+    assert !is_name("")
+    assert !is_name(".x")
+    assert !is_name("a b")
+    assert !is_name("a/../b")
+    assert !is_name("a;b")
+}
+
+test "events and sessions are read from the end, past broken lines" {
+    let l: Vec<str> = ["{\"mission\":\"a\",\"event\":\"started\"}", "broken", "{\"mission\":\"b\",\"event\":\"failed\"}", "{\"mission\":\"a\",\"event\":\"report_ready\"}"]
+    assert last_event(l, "a") == "report_ready"
+    assert last_event(l, "c") == ""
+    let s = sessions(["ses_1 a", "ses_2 b", "ses_1 c", "ses_3 ../x", "nope"])
+    assert s.len() == 3
+    assert mission_of(s, "ses_1") == "c"
+    assert mission_of(s, "ses_9") == ""
+}
+
+test "the session used last wakes up" {
+    assert latest(parsed("[{\"id\":\"a\",\"time\":{\"updated\":5}},{\"id\":\"b\",\"time\":{\"updated\":9}},{\"id\":\"c\",\"time\":{\"updated\":7}}]")) == "b"
+    assert latest(parsed("[]")) == ""
+}
+
+test "only the boss wakes the employee" {
+    assert from_boss(parsed("[{\"by\":\"npc\",\"text\":\"done\"},{\"by\":\"toi\",\"text\":\"one\"},{\"by\":\"toi\",\"text\":\"two\"}]")) == "one\ntwo"
+    assert from_boss(parsed("[]")) == ""
+}
+
+test "an answer is a status and a body" {
+    let a = answer_of(std.bytes.of_str("HTTP/1.1 400 Bad Request\r\nA: b\r\n\r\n{\"error\":\"x\"}")) ?? (0u64, "")
+    assert a.0 == 400
+    assert a.1 == "{\"error\":\"x\"}"
+    assert answer_of(std.bytes.of_str("HTTP/1.1 200 OK\r\n")).is_none()
+}
+
+test "a tool gets only the arguments it knows, of the right kind" {
+    let a = checked("term_run", "command terminal? wait#?", parsed("{\"command\":\"ls\",\"wait\":3,\"other\":1}")) ?? std.json.object().finish()
+    assert a.encode() == "{\"command\":\"ls\",\"wait\":3}"
+    assert (try checked("term_run", "command terminal? wait#?", parsed("{}"))).is_err()
+    assert (try checked("term_run", "command terminal? wait#?", parsed("{\"command\":3}"))).is_err()
+    assert (try checked("term_run", "command terminal? wait#?", parsed("{\"command\":\"ls\",\"wait\":\"3\"}"))).is_err()
+}
+
+test "lines come out whole, one at a time" {
+    let b = std.bytes.Bytes.from_vec(std.bytes.of_str("one\ntwo\nthr"))
+    assert (take_line(mut b) ?? "") == "one"
+    assert (take_line(mut b) ?? "") == "two"
+    assert take_line(mut b).is_none()
+}

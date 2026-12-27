@@ -1,0 +1,445 @@
+namespace core
+
+const MAX_BODY: u64 = 4000000
+const LIMITS: http.ConnLimits = http.ConnLimits { max_head: 32768, max_headers: 100 }
+const CSP: str = "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'\r\n"
+const JSON: str = "Content-Type: application/json\r\n"
+
+/// What the rest of the server needs to know of a request.
+struct Ask { method: str, path: str, query: Vec<(str, str)>, host: str, origin: str, cookie: str, bearer: str, agent: str, upgrade: bool, ws_key: str }
+
+fn header(rx: [u8], head: http.RequestHead, name: str) -> str {
+    let s = try { http.header_in(rx, head.headers, name)? } catch { std.NotFound { .. } => return "" }
+    std.text.from_utf8_lossy(rx[s.off.to_u64()..(s.off + s.len).to_u64()])
+}
+
+fn head_end(rx: [u8]) -> Option<u64> {
+    if rx.len() < 4 { return Option.None }
+    for i in 0..rx.len() - 3 { if rx[i] == 13 && rx[i + 1] == 10 && rx[i + 2] == 13 && rx[i + 3] == 10 { return Option.Some(i + 4) } }
+    Option.None
+}
+
+fn method_name(m: http.Method) -> str { match m { .Get => "GET", .Post => "POST", .Put => "PUT", _ => "OTHER" } }
+
+fn same(a: str, b: str) -> bool { std.crypto.ct_eq(a, b) }
+
+fn Desk.knows(d: Desk, secret: str) -> bool { same(secret, d.token) || same(secret, d.session) }
+
+fn cookie_of(header: str) -> str {
+    for part in header.split(";") { let p = part.trim(); if p.starts_with("sanguine=") { return p[9..p.len()].clone() } }
+    ""
+}
+
+/// Host stops DNS rebinding; Origin stops other sites from driving the desktop.
+fn origin_ok(a: Ask) -> bool {
+    if a.origin.is_empty() { return true }
+    a.origin == "http://${a.host}" || a.origin == "https://${a.host}"
+}
+
+fn Ask.param(a: Ask, name: str) -> str {
+    for q in a.query { if q.0 == name { return q.1.clone() } }
+    ""
+}
+
+// ---- reading a connection --------------------------------------------------------------
+
+fn Peer.recv(mut p: Peer) -> u64 needs { std.sys.Net } fails { std.sys.IoError } { std.sys.Net.recv_upto(p.fd, mut p.rx, 65536)? }
+
+fn Desk.read_peer(mut d: Desk, id: u64) needs { Os } {
+    let .Some(i) = d.peer_at(id) else { return }
+    loop {
+        let n = try { d.peers[i].recv()? } catch { std.sys.IoError { kind, .. } => { if kind != std.sys.IoKind.WouldBlock { d.peers[i].dead = true }; return d.take_input(id) } }
+        if n == 0 { d.peers[i].dead = true; return }
+        if d.peers[i].rx.len() > MAX_BODY + 65536 { return d.take_input(id) }
+        continue
+    }
+}
+
+fn Desk.take_input(mut d: Desk, id: u64) needs { Os } {
+    loop {
+        let .Some(i) = d.peer_at(id) else { return }
+        if d.peers[i].dead || d.peers[i].closing || d.peers[i].waiting { return }
+        let more = if d.peers[i].live { d.take_frame(i) } else { d.take_request(i) }
+        if !more { return }
+        continue
+    }
+}
+
+fn Desk.refuse(mut d: Desk, i: u64, status: u16, message: str) {
+    d.peers[i].keep = false
+    d.peers[i].answer(status, JSON, error_body(message))
+}
+
+/// Takes one whole request off the connection. False when more bytes are needed.
+fn Desk.take_request(mut d: Desk, i: u64) -> bool needs { Os } {
+    let .Some(end) = head_end(d.peers[i].rx) else {
+        if d.peers[i].rx.len() > LIMITS.max_head { d.refuse(i, 431, "Too large") }
+        return false
+    }
+    let head = try { http.parse_head(d.peers[i].rx, end, LIMITS)? } catch { http.Rejected { status, .. } => { d.refuse(i, status, "Invalid request"); return false } }
+    if head.chunked { d.refuse(i, 411, "Send a Content-Length"); return false }
+    if head.content_length > MAX_BODY { d.refuse(i, 413, "Too large"); return false }
+    let whole = end + head.content_length
+    if d.peers[i].rx.len() < whole { return false }
+    let rx = d.peers[i].rx.view_of()
+    let target = std.text.from_utf8_lossy(rx[head.target.off.to_u64()..(head.target.off + head.target.len).to_u64()])
+    let cut_at = target.find("?") ?? target.len()
+    let auth = header(rx, head, "authorization")
+    let a = Ask {
+        method: method_name(head.method), path: target[0..cut_at].clone(),
+        query: if cut_at < target.len() { http.Form.parse(target[cut_at + 1..target.len()]) } else { [] },
+        host: header(rx, head, "host"), origin: header(rx, head, "origin"), cookie: cookie_of(header(rx, head, "cookie")),
+        bearer: if auth.starts_with("Bearer ") { auth[7..auth.len()].clone() } else { "" },
+        agent: header(rx, head, "x-agent"), upgrade: head.upgrade, ws_key: header(rx, head, "sec-websocket-key"),
+    }
+    let body = rx[end..whole].to_vec()
+    drop_front(mut d.peers[i].rx, whole)
+    d.peers[i].keep = head.keep_alive
+    d.peers[i].waiting = true
+    let id = d.peers[i].id
+    try { d.route(i, a, body)? } catch { Oops { status, message } => d.settle(id, status, error_body(message)) }
+    true
+}
+
+// ---- routes ------------------------------------------------------------------------------
+
+fn Desk.route(mut d: Desk, i: u64, a: Ask, body: [u8]) needs { Os } fails { Oops } {
+    if !d.hosts.contains(a.host) { d.peers[i].answer(421, "", bytes_of("Host not allowed (see SANGUINE_HOSTS)")); return }
+    if a.path == "/ws" {
+        if !a.upgrade || a.ws_key.is_empty() || a.origin.is_empty() || !origin_ok(a) || !d.knows(a.cookie) { d.peers[i].keep = false; d.peers[i].answer(403, "", []); return }
+        d.peers[i].tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${http.websocket_accept_key(a.ws_key)}\r\n\r\n")
+        d.peers[i].live = true
+        d.peers[i].waiting = false
+        d.refresh_apps(false)
+        d.peers[i].push_frame(d.state_json())
+        return
+    }
+    let given = a.param("token")
+    if a.path == "/" && d.knows(given) {
+        d.peers[i].answer(302, "Location: /\r\nSet-Cookie: sanguine=$given; HttpOnly; SameSite=Strict; Path=/\r\n", [])
+        return
+    }
+    let agent = same(a.bearer, d.token)
+    if !agent && !d.knows(a.cookie) {
+        d.peers[i].answer(401, "Content-Type: text/plain; charset=utf-8\r\n", bytes_of("Open the link shown in the terminal where Sanguine is running."))
+        return
+    }
+    if !a.path.starts_with("/api/") { return d.serve_page(i, a.path) }
+    if !origin_ok(a) { fail oops(403, "Origin refused") }
+    if a.path == "/api/raw" { return d.serve_image(i, a.param("path"))? }
+    let name = "${a.method} ${a.path[5..a.path.len()]}"
+    if !is_route(name) { fail oops(404, "Unknown route") }
+    if name.contains(" agent/") && !agent { fail oops(403, "For agents only") }
+    if (name == "POST store/install" || name == "POST store/remove") && (agent || !same(a.cookie, d.session)) {
+        fail oops(403, "Only the user can install or remove an app, from the link shown when Sanguine starts")
+    }
+    let v = std.json.object().finish()
+    if !body.is_empty() { v = try { std.json.Value.parse_bytes(body)? } catch { std.json.Bad { .. } => fail oops(400, "Invalid JSON") } }
+    let id = d.peers[i].id
+    if d.call(id, name, a, v)? is .Some(out) { d.settle(id, 200, out) }
+}
+
+fn is_route(name: str) -> bool {
+    match name {
+        "GET files" | "GET find" | "GET notes" | "POST notes" | "GET file" | "PUT file" | "POST mkdir" | "POST rename" | "POST trash" | "POST sql" | "GET journal" => true,
+        "GET store" | "POST store/inspect" | "POST store/plan" | "POST store/install" | "POST store/remove" => true,
+        "GET agent/state" | "POST agent/open" | "POST agent/say" | "POST agent/inbox" | "POST agent/run" | "GET agent/read" => true,
+        _ => false,
+    }
+}
+
+fn agent_name(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        let c = b[i]
+        let fine = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 32 || c == 46 || c == 45
+        if fine && out.len() < 24 { out.push_byte(c) }
+    }
+    let s = out.to_str() ?? ""
+    // "toi" is the person: an agent may not borrow the name.
+    if s.is_empty() || s == "toi" { "agent" } else { s }
+}
+
+fn empty_object() -> std.bytes.Bytes { bytes_of("{}") }
+
+/// Runs a route. `None` means the answer comes later, through `settle`.
+fn Desk.call(mut d: Desk, id: u64, name: str, a: Ask, b: std.json.Value) -> Option<std.bytes.Bytes> needs { Os } fails { Oops } {
+    let who = agent_name(a.agent)
+    match name {
+        "GET files" => Option.Some(files_list(d.root, a.param("path"))?),
+        "GET find" => Option.Some(files_find(d.root, mut d.index, a.param("q"))),
+        "GET file" => Option.Some(files_read(d.root, a.param("path"))?),
+        "PUT file" => Option.Some(files_write(d.root, b)?),
+        "POST mkdir" => { files_mkdir(d.root, text_of(b, "path"))?; Option.Some(empty_object()) }
+        "POST rename" => { files_rename(d.root, text_of(b, "path"), text_of(b, "to"))?; Option.Some(empty_object()) }
+        "POST trash" => { files_trash(d.root, text_of(b, "path"))?; Option.Some(empty_object()) }
+        "GET notes" => {
+            d.start_notes()
+            let w = std.json.Writer.new()
+            w.begin_object()
+            d.notes_fields(mut w)
+            w.end_object()
+            Option.Some(w.finish_bytes())
+        }
+        "POST notes" => { d.ask_notes(id, b)?; Option.None }
+        "POST sql" => { d.ask_sql(id, b)?; Option.None }
+        "GET journal" => {
+            let w = std.json.Writer.new()
+            w.begin_array()
+            let n = d.journal.len()
+            for i in (if n > 200 { n - 200 } else { 0 })..n { write_message(mut w, d.journal[i]) }
+            w.end_array()
+            Option.Some(w.finish_bytes())
+        }
+        "GET store" => { d.ask_shop(id, "list", b)?; Option.None }
+        "POST store/inspect" => { d.ask_shop(id, "inspect", b)?; Option.None }
+        "POST store/plan" => { d.ask_shop(id, "plan", b)?; Option.None }
+        "POST store/install" => { d.ask_shop(id, "install", b)?; Option.None }
+        "POST store/remove" => { d.ask_shop(id, "remove", b)?; Option.None }
+        "GET agent/state" => Option.Some(d.agent_state()),
+        "POST agent/open" => {
+            let p = text_of(b, "path")
+            if !p.is_empty() { let _ = inside(d.root, p)? }
+            let w = d.open(text_of(b, "app"), who, p, false)?
+            let out = std.json.Writer.new()
+            out.begin_object()
+            out.field_str("window", d.windows[w].id)
+            if d.windows[w].term > 0 { out.field_str("terminal", term_name(d.windows[w].term)) }
+            out.end_object()
+            Option.Some(out.finish_bytes())
+        }
+        "POST agent/say" => Option.Some(d.say(who, text_of(b, "text"))?),
+        "POST agent/inbox" => {
+            let wait = clamp(number_of(b, "wait"), 0.0, 50.0)
+            if wait > 0.0 && !d.has_unread(who) {
+                d.inboxes.push(Waiting { peer: id, agent: who, until: std.sys.Clock.now() + (wait * 1000000000.0).to_u64() })
+                return Option.None
+            }
+            Option.Some(d.take_unread(who))
+        }
+        "POST agent/run" => {
+            let t = if text_of(b, "terminal").is_empty() { d.own_term(who)? } else { d.agent_term(text_of(b, "terminal"))? }
+            if d.terms[t].done { fail oops(400, "This terminal has ended") }
+            let asked = number_of(b, "wait")
+            let now = std.sys.Clock.now()
+            d.runs.push(Run {
+                peer: id, term: d.terms[t].id, command: text_of(b, "command"), step: RunStep.Prompt, until: now + 15 * SECOND, end: 0,
+                wait: (clamp(if asked > 0.0 { asked } else { 20.0 }, 0.0, 120.0) * 1000000000.0).to_u64(),
+            })
+            Option.None
+        }
+        "GET agent/read" => {
+            let t = d.agent_term(a.param("terminal"))?
+            let lines = std.num.parse_u64(a.param("lines")) ?? 60
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_bool("running", !d.terms[t].is_idle(std.sys.Clock.now()))
+            w.field_str("output", d.terms[t].text(std.num.clamp(if lines == 0 { 60 } else { lines }, 1, 500)))
+            w.end_object()
+            Option.Some(w.finish_bytes())
+        }
+        _ => fail oops(404, "Unknown route"),
+    }
+}
+
+/// A terminal an agent names: it must exist and be shared.
+fn Desk.agent_term(d: Desk, name: str) -> u64 fails { Oops } {
+    let id = if name.starts_with("t") { std.num.parse_u64(name[1..name.len()]) ?? 0 } else { 0 }
+    let .Some(t) = d.term_at(id) else { fail oops(404, "Terminal not found") }
+    if !d.terms.view_linear()[t].shared { fail oops(403, "This terminal is private. Ask the user to share it.") }
+    t
+}
+
+/// The agent's own free terminal, or a new one in the agents' workspace.
+fn Desk.own_term(mut d: Desk, who: str) -> u64 needs { Os } fails { Oops } {
+    let now = std.sys.Clock.now()
+    for t in 0..d.terms.len_linear() {
+        if d.terms[t].by == who && !d.terms[t].app && !d.terms[t].done && d.terms[t].doom == 0 {
+            let id = d.terms[t].id
+            // Two commands sent at once must not land in the same terminal.
+            if d.runs.find_index({ r => r.term == id }).is_none() && d.terms[t].is_idle(now) { return t }
+        }
+    }
+    let w = d.open("terminal", who, "", true)?
+    d.term_at(d.windows[w].term) ?? fail oops(500, "Internal error")
+}
+
+fn Desk.agent_state(mut d: Desk) -> std.bytes.Bytes needs { Os } {
+    d.refresh_apps(true)
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("workspace", d.root)
+    w.key("apps")
+    w.begin_array()
+    for a in d.apps {
+        let v = std.json.Value.parse(a.json) ?? continue
+        w.begin_object()
+        w.field_str("id", a.id)
+        for k in ["name", "about", "ready"] { if v.get_view(k).is_some() { w.field_str(k, text_of(v, k)) } }
+        w.end_object()
+    }
+    w.end_array()
+    w.key("windows")
+    w.begin_array()
+    for x in d.windows {
+        w.begin_object()
+        w.field_str("id", x.id)
+        w.field_str("app", x.app)
+        if !x.path.is_empty() { w.field_str("path", x.path) }
+        w.field_str("openedBy", x.by)
+        if d.term_at(x.term) is .Some(t) { if d.terms.view_linear()[t].shared { w.field_str("terminal", term_name(x.term)) } }
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    w.finish_bytes()
+}
+
+// ---- pages and pictures ---------------------------------------------------------------------
+
+fn extension(p: str) -> str {
+    let name = base_name(p)
+    let parts = name.split(".")
+    if parts.len() < 2 { "" } else { lower(parts[parts.len() - 1]) }
+}
+
+fn page_type(p: str) -> str {
+    match extension(p) {
+        "html" => "text/html", "js" | "mjs" => "text/javascript", "css" => "text/css", "svg" => "image/svg+xml", "woff2" => "font/woff2",
+        "webmanifest" => "application/manifest+json", _ => "application/octet-stream",
+    }
+}
+
+fn vendored(p: str) -> str {
+    match p {
+        "/vendor/xterm.mjs" => "@xterm/xterm/lib/xterm.mjs",
+        "/vendor/fit.mjs" => "@xterm/addon-fit/lib/addon-fit.mjs",
+        "/vendor/xterm.css" => "@xterm/xterm/css/xterm.css",
+        "/vendor/ui.woff2" => "@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2",
+        "/vendor/mono.woff2" => "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2",
+        _ => "",
+    }
+}
+
+fn Desk.serve_page(mut d: Desk, i: u64, path: str) needs { Os } {
+    let v = vendored(path)
+    // Only the last part of the address counts: there is no way out of the folder.
+    let file = if !v.is_empty() { "${d.home}/node_modules/$v" } else if path == "/" { "${d.home}/public/index.html" } else { "${d.home}/public/${base_name(path)}" }
+    let found = match stat(file) { .Some(s) => s.kind == std.sys.FileKind.File, .None => false }
+    let data: Vec<u8> = if found { std.sys.Fs.read(file) ?? [] } else { [] }
+    if !found { d.peers[i].answer(404, "", bytes_of("Not found")); return }
+    d.peers[i].answer(200, "Content-Type: ${page_type(file)}; charset=utf-8\r\n$CSP", data)
+}
+
+fn Desk.serve_image(mut d: Desk, i: u64, rel: str) needs { Os } fails { Oops } {
+    let p = inside(d.root, rel)?
+    let kind = match extension(p) {
+        "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml", "avif" => "image/avif",
+        _ => fail oops(415, "Only images can be previewed"),
+    }
+    let data = try { std.sys.Fs.read(p)? } catch { std.sys.IoError { kind, .. } => fail oops_io(kind) }
+    d.peers[i].answer(200, "Content-Type: $kind\r\nContent-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'\r\n", data)
+}
+
+// ---- the live link ------------------------------------------------------------------------------
+
+fn Desk.take_frame(mut d: Desk, i: u64) -> bool needs { Os } {
+    match http.ws_decode_frame(d.peers[i].rx, 1000000) {
+        .Incomplete => false,
+        .TooLarge { .. } | .Malformed => { d.peers[i].dead = true; false }
+        .Frame { frame, consumed } => {
+            drop_front(mut d.peers[i].rx, consumed)
+            // RFC 6455: everything a browser sends is masked.
+            if !frame.masked { d.peers[i].dead = true; return false }
+            match frame.opcode {
+                http.WS_OPCODE_CLOSE => {
+                    http.ws_encode_frame_into(mut d.peers[i].tx, true, http.WS_OPCODE_CLOSE, [], Option.None)
+                    d.peers[i].closing = true
+                }
+                http.WS_OPCODE_PING => http.ws_encode_frame_into(mut d.peers[i].tx, true, http.WS_OPCODE_PONG, frame.payload, Option.None),
+                http.WS_OPCODE_PONG => {}
+                _ => {
+                    d.peers[i].part.push_bytes(frame.payload)
+                    if d.peers[i].part.len() > 1000000 { d.peers[i].dead = true; return false }
+                    if frame.fin {
+                        let whole = std.mem.take(mut d.peers[i].part)
+                        let v = std.json.Value.parse_bytes(whole) ?? return true
+                        try { d.obey(i, v)? } catch { Oops { message, .. } => d.peers[i].push_frame(error_frame(message)) }
+                    }
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Something the person did in the interface.
+fn Desk.obey(mut d: Desk, i: u64, m: std.json.Value) needs { Os } fails { Oops } {
+    let kind = text_of(m, "type")
+    if number_of(m, "ws") != 0.0 { d.current = space(number_of(m, "ws")) }
+    match kind {
+        "open" => { let _ = d.open(text_of(m, "app"), "toi", text_of(m, "path"), false)?; return }
+        "space" => return,
+        "theme" => { if is_theme(text_of(m, "theme")) { d.theme = text_of(m, "theme"); d.keep_settings() }; return }
+        "layout" => { d.layouts[d.current] = if text_of(m, "layout") == "float" { "float" } else { "tile" }; d.keep_settings(); return }
+        "ratio" => { d.ratios[d.current] = clamp(number_of(m, "ratio"), 0.2, 0.8); d.keep_settings(); return }
+        "say" => { let _ = d.say("toi", text_of(m, "text"))?; return }
+        _ => {}
+    }
+    let id = text_of(m, "id")
+    let .Some(w) = d.windows.find_index({ w => w.id == id }) else { return }
+    match kind {
+        "close" => return d.close_window(w),
+        "focus" => { d.top = d.top + 1.0; d.windows[w].z = d.top; d.windows[w].min = false; d.dirty = true; return }
+        "send" => { d.top = d.top + 1.0; d.windows[w].ws = space(number_of(m, "to")); d.windows[w].z = d.top; d.dirty = true; return }
+        "swap" => {
+            let other = text_of(m, "with")
+            if d.windows.find_index({ w => w.id == other }) is .Some(o) {
+                let a = d.windows[w].clone()
+                let b = d.windows[o].clone()
+                d.windows[w] = b
+                d.windows[o] = a
+                d.dirty = true
+            }
+            return
+        }
+        "min" => { d.windows[w].min = true; d.dirty = true; return }
+        "move" => {
+            d.windows[w].x = clamp(number_of(m, "x"), -0.5, 0.97)
+            d.windows[w].y = clamp(number_of(m, "y"), 0.0, 0.95)
+            d.windows[w].w = clamp(number_of(m, "w"), 0.12, 1.0)
+            d.windows[w].h = clamp(number_of(m, "h"), 0.12, 1.0)
+            d.dirty = true
+            return
+        }
+        _ => {}
+    }
+    let .Some(t) = d.term_at(d.windows[w].term) else { return }
+    match kind {
+        "attach" => {
+            let id = d.terms[t].id
+            if !d.peers[i].terms.contains(id) { d.peers[i].terms.push(id) }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("type", "snapshot")
+            w.field_str("id", term_name(id))
+            w.field_str("data", d.terms[t].screen.format_vt(4000))
+            w.field_u64("cols", d.terms[t].screen.cols())
+            w.field_u64("rows", d.terms[t].screen.rows())
+            w.end_object()
+            d.peers[i].push_frame(w.finish())
+        }
+        "input" => d.type_into(t, text_of(m, "data")),
+        "resize" => {
+            let cols = clamp(number_of(m, "cols"), 20.0, 400.0).to_u64()
+            let rows = clamp(number_of(m, "rows"), 5.0, 200.0).to_u64()
+            if !d.terms[t].done && (cols != d.terms[t].screen.cols() || rows != d.terms[t].screen.rows()) {
+                d.terms[t].pty.resize(pty.WinSize.new(rows.to_u16(), cols.to_u16())) ?? ()
+                d.terms[t].screen.resize(rows, cols)
+            }
+        }
+        "share" => { d.terms[t].shared = flag_of(m, "on"); d.dirty = true }
+        _ => {}
+    }
+}

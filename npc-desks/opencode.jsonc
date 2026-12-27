@@ -1,0 +1,21 @@
+{
+  "autoupdate": false,
+  "model": "{env:NPC_MODEL}",
+  // The container is the wall. Without this, an employee woken from the journal would wait for a yes nobody sees.
+  "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }],
+  // Used when the gate holds an opencode Go key. The key itself never comes in here.
+  "providers": { "counter": {
+    "name": "opencode Go",
+    "package": "@opencode/ai/providers/openai-compatible",
+    "settings": { "baseURL": "http://counter:8080/v1", "apiKey": "held-by-the-gate" },
+    "models": {
+      "iceman-contributor-free": { "name": "Iceman Contributor", "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }, "limit": { "context": 1048576, "input": 917504, "output": 131072 } },
+      "beam-contributor": { "name": "Beam Contributor", "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }, "limit": { "context": 1048576, "output": 131072 } }
+    }
+  } },
+  "mcp": { "servers": { "sanguine": {
+    "type": "local",
+    "command": ["npc-helper", "mcp"],
+    "environment": { "SANGUINE_AGENT": "npc", "SANGUINE_WORKSPACE": "/desk" }
+  } } }
+}

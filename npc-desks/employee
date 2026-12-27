@@ -1,0 +1,5 @@
+#!/bin/sh
+# employee <mission>: the employee takes the mission in /desk/<mission>/mission.md.
+case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) echo "usage: employee <mission>"; exit 1;; esac
+[ -f "/desk/$1/mission.md" ] || { echo "no mission in /desk/$1"; exit 1; }
+exec client "$(sed "s/{{NAME}}/$1/g; s/{{LANGUAGE}}/$NPC_LANGUAGE/g" /opt/npc/rules.md; cat "/desk/$1/mission.md")" "$1"

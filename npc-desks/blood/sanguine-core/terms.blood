@@ -1,0 +1,120 @@
+namespace core
+
+/// A program in a pseudo-terminal, and the screen it has drawn so far.
+linear struct Term {
+    id: u64,
+    by: str,
+    shared: bool,
+    title: str,
+    app: bool,
+    pty: pty.Pty,
+    fd: i32,
+    screen: vt.Terminal,
+    /// The start of a character whose other bytes have not arrived yet.
+    carry: std.bytes.Bytes,
+    input: std.bytes.Bytes,
+    wants_write: bool,
+    last: u64,
+    done: bool,
+    eof: bool,
+    /// Not read for now: a browser is catching up.
+    paused: bool,
+    /// Who to tell when it ends, for an installation: the Store's key.
+    done_key: str,
+    /// When a closed terminal is killed for good. Zero while its window is open.
+    doom: u64,
+    inner: u64,
+    looked: u64,
+}
+
+fn term_name(id: u64) -> str { "t$id" }
+
+fn shell_path() -> str needs { std.sys.Env } {
+    let s = std.sys.Env.var("SHELL") ?? ""
+    if s.is_empty() { "/bin/bash" } else { s }
+}
+
+/// How many bytes at the end of `b` start a UTF-8 character without finishing it.
+fn unfinished(b: [u8]) -> u64 {
+    let n = b.len()
+    for back in 1..=std.num.min(n, 3) {
+        let c = b[n - back]
+        if c < 0x80 { return 0 }
+        if c >= 0xC0 {
+            let size: u64 = if c >= 0xF0 { 4 } else if c >= 0xE0 { 3 } else { 2 }
+            return if size > back { back } else { 0 }
+        }
+    }
+    0
+}
+
+fn tail_lines(s: str, lines: u64) -> str {
+    let all = s.split("\n")
+    let end = all.len()
+    while end > 0 && all[end - 1].trim().is_empty() { end = end - 1 }
+    let from = if end > lines { end - lines } else { 0 }
+    let out = std.bytes.Bytes.new()
+    for i in from..end {
+        if i > from { out.push_byte(10u8) }
+        out.push_str(trim_right(all[i]))
+    }
+    out.to_str() ?? ""
+}
+
+fn trim_right(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    while n > 0 && (b[n - 1] == 32 || b[n - 1] == 13) { n = n - 1 }
+    s[0..n].clone()
+}
+
+fn Term.text(t: Term, lines: u64) -> str { tail_lines(t.screen.format_plain(4000), lines) }
+
+// ---- is the shell waiting for a command? -------------------------------------
+
+struct Proc { comm: str, tty: i64, group: i64, front: i64 }
+
+/// Reads /proc/PID/stat. The name is between parentheses and may itself contain some.
+fn proc_of(pid: u64) -> Option<Proc> needs { std.sys.Fs } {
+    let s = try { std.sys.Fs.read_text("/proc/$pid/stat")? } catch { std.sys.IoError { .. } => return Option.None, std.Malformed { .. } => return Option.None }
+    let open = s.find("(") ?? return Option.None
+    let close = open
+    let b: [u8] = s
+    for i in open..b.len() { if b[i] == 41 { close = i } }
+    if close + 2 > s.len() { return Option.None }
+    let rest: str = s[close + 2..s.len()].clone()
+    let f = rest.split(" ")
+    if f.len() < 6 { return Option.None }
+    Option.Some(Proc {
+        comm: s[open + 1..close].clone(),
+        group: std.num.parse_i64(f[2]) ?? -1, tty: std.num.parse_i64(f[4]) ?? -1, front: std.num.parse_i64(f[5]) ?? -2,
+    })
+}
+
+fn is_shell(p: Proc, shell: str) -> bool { p.comm == cut(base_name(shell), 15) && p.group == p.front }
+
+/// Some tools (Atuin) replace the shell with a proxy that runs the real one in a second terminal.
+fn inner_shell(pid: u64, tty: i64, shell: str) -> u64 needs { std.sys.Fs } {
+    let list: str = std.sys.Fs.read_text("/proc/$pid/task/$pid/children") ?? ""
+    for word in list.trim().split(" ") {
+        let kid = std.num.parse_u64(word) ?? continue
+        if proc_of(kid) is .Some(p) { if p.tty != tty && p.comm == cut(base_name(shell), 15) { return kid } }
+    }
+    0
+}
+
+fn Term.is_idle(mut t: Term, now: u64) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if t.done { return true }
+    if t.app { return false }
+    let shell = shell_path()
+    let pid = t.pty.process_id().raw().to_u64()
+    let .Some(own) = proc_of(pid) else { return false }
+    if is_shell(own, shell) { return true }
+    // Looked up at most once a second while there is none.
+    if t.inner == 0 && now - t.looked > 1000000000 {
+        t.inner = inner_shell(pid, own.tty, shell)
+        t.looked = now
+    }
+    if t.inner == 0 { return false }
+    if proc_of(t.inner) is .Some(p) { is_shell(p, shell) } else { t.inner = 0; false }
+}

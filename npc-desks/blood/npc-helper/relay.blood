@@ -1,0 +1,121 @@
+namespace helper
+
+// Sanguine only listens on 127.0.0.1, so this carries the public port to it.
+// ponytail: a side that hung up while the other reads slowly is reported again and again until that one is done; stop watching it if that ever shows.
+
+/// Beyond this, one side waits until the other has read.
+const HELD_MAX: u64 = 262144
+
+struct Side { fd: std.os.Fd, out: std.bytes.Bytes, sent: u64, writing: bool, reading: bool }
+
+/// The browser's connection and its twin to the desktop.
+struct Pair { id: u64, outer: Side, inner: Side, over: bool, dead: bool }
+
+fn Side.of(move fd: std.os.Fd) -> Side { Side { fd: move fd, out: std.bytes.Bytes.new(), sent: 0, writing: false, reading: true } }
+
+fn Side.owed(s: Side) -> u64 { s.out.len() - s.sent }
+
+fn wanted(read: bool, write: bool) -> std.sys.Interest {
+    let i = std.sys.Interest.empty()
+    if read { i = i.with(std.sys.InterestFlag.Readable) }
+    if write { i = i.with(std.sys.InterestFlag.Writable) }
+    i
+}
+
+fn tag(kind: u64, id: u64) -> std.sys.Token { std.sys.Token { raw: id * 4 + kind } }
+
+/// Reads what `from` has into what `to` is owed. False when `from` has ended.
+fn carry(mut from: Side, mut to: Side) -> bool needs { std.sys.Net } {
+    while to.owed() < HELD_MAX {
+        let n = try { std.sys.Net.recv_upto(from.fd, mut to.out, 65536)? } catch { std.sys.IoError { kind, .. } => return kind == std.sys.IoKind.WouldBlock }
+        if n == 0 { return false }
+    }
+    true
+}
+
+/// Sends what is owed. False when nobody is there any more.
+fn Side.flush(mut s: Side) -> bool needs { std.sys.Net } {
+    while s.owed() > 0 {
+        let n = try { std.sys.Net.send_from(s.fd, s.out, s.sent)? } catch { std.sys.IoError { kind, .. } => return kind == std.sys.IoKind.WouldBlock }
+        if n == 0 { break }
+        s.sent = s.sent + n
+    }
+    if s.owed() == 0 { s.out.clear(); s.sent = 0 }
+    true
+}
+
+fn Side.watch(mut s: Side, mut p: std.sys.Poller, token: std.sys.Token, read: bool) needs { std.sys.Poll } {
+    let write = s.owed() > 0
+    if read != s.reading || write != s.writing {
+        s.reading = read
+        s.writing = write
+        std.sys.Poll.modify_fd(mut p, s.fd.borrow(), token, wanted(read, write)) ?? ()
+    }
+}
+
+fn Pair.step(mut c: Pair, mut p: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+    if !c.over && !(carry(mut c.outer, mut c.inner) && carry(mut c.inner, mut c.outer)) { c.over = true }
+    if !c.outer.flush() || !c.inner.flush() { c.dead = true }
+    // One side has left: the other gets the rest, then this ends.
+    if c.over && c.outer.owed() == 0 && c.inner.owed() == 0 { c.dead = true }
+    c.outer.watch(mut p, tag(1, c.id), !c.over && c.inner.owed() < HELD_MAX)
+    c.inner.watch(mut p, tag(2, c.id), !c.over && c.outer.owed() < HELD_MAX)
+}
+
+fn hang_up(mut p: std.sys.Poller, move c: Pair) needs { std.sys.Net, std.sys.Poll } {
+    let Pair { outer, inner, .. } = move c
+    let Side { fd: a, .. } = move outer
+    let Side { fd: b, .. } = move inner
+    std.sys.Poll.deregister_fd(mut p, a.borrow()) ?? ()
+    std.sys.Poll.deregister_fd(mut p, b.borrow()) ?? ()
+    std.sys.Net.close_quiet(move a)
+    std.sys.Net.close_quiet(move b)
+}
+
+/// Takes one waiting connection. False when none is left.
+fn take_one(listener: std.os.Fd, to: u16, mut p: std.sys.Poller, id: u64, mut pairs: Vec<Pair>) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let outer = match try std.sys.Net.accept_nonblocking(listener) { .Ok(fd) => move fd, .Err(_) => return false }
+    // On this same machine, so it answers or refuses at once.
+    let inner = match try std.sys.Net.connect(std.sys.SocketAddr.localhost(to), Option.None) { .Ok(fd) => move fd, .Err(_) => { std.sys.Net.close_quiet(move outer); return true } }
+    std.sys.Net.set_nonblocking(inner, true) ?? ()
+    std.sys.Poll.register_fd(mut p, outer.borrow(), tag(1, id), wanted(true, false)) ?? ()
+    std.sys.Poll.register_fd(mut p, inner.borrow(), tag(2, id), wanted(true, false)) ?? ()
+    pairs.push_linear(Pair { id, outer: Side.of(move outer), inner: Side.of(move inner), over: false, dead: false })
+    true
+}
+
+fn forward(from: std.sys.SocketAddr, to: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(from, std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let p = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut p, listener.borrow(), tag(0, 0), wanted(true, false))?
+    let events: Vec<std.sys.PollEvent> = []
+    let pairs = Vec.new_linear<Pair>()
+    defer std.Vec.drain_with(move pairs) { move c => hang_up(mut p, move c) }
+    let next = 1u64
+    while true {
+        let _ = std.sys.Poll.wait(mut p, mut events, Option.None)?
+        for e in events {
+            if e.token.raw % 4 == 0 {
+                for _ in 0..64 { next = next + 1; if !take_one(listener, to, mut p, next, mut pairs) { break } }
+                continue
+            }
+            let i = pairs.view_linear().find_index({ c => c.id == e.token.raw / 4 }) ?? continue
+            // A side that broke while nothing could be read or sent would be reported for ever.
+            if e.error { pairs[i].dead = true }
+            pairs[i].step(mut p)
+        }
+        let i = 0u64
+        while i < pairs.len_linear() {
+            if !pairs[i].dead { i = i + 1; continue }
+            match try pairs.swap_remove(i) { .Ok(c) => hang_up(mut p, move c), .Err(_) => {} }
+        }
+    }
+}
+
+fn relay() needs { std.sys.Env, std.sys.Net, std.sys.Poll } fails { Oops } {
+    let port = std.num.parse_u64(std.sys.Env.var("PORT") ?? "") ?? 0
+    if port == 0 || port > 65534 { fail oops("PORT must be between 1 and 65534") }
+    try { forward(std.sys.SocketAddr.unspecified(port.to_u16()), (port + 1).to_u16())? } catch { std.sys.IoError { path, kind } => fail oops("$path: ${kind.message()}") }
+}

@@ -1,0 +1,106 @@
+# npc-desks
+
+Isolated desktops for coding agents. Each employee, an [opencode](https://github.com/anomalyco/opencode) agent, gets one container with a [Sanguine](https://github.com/vasilvestre/sanguine) desktop of its own. You give it a mission in a text file, you watch it work in Work OS or in your browser, and you get a folder with its report.
+
+**Alpha.** Read [Walls](#walls) and [Limits](#limits) before you trust it with anything.
+
+## You need
+
+- Linux on x86_64. Two of the programs in the image are downloaded for that only. Nothing else has been tried.
+- Docker Engine 28 or later: the `isolated` network mode came with it.
+- About 3 GB of disk for the image, and 350 MB of memory per desk, more while it works.
+
+## Use it
+
+From this folder:
+
+```sh
+./desk.sh start 2                       # builds, starts desks 1 and 2, prints their links
+./desk.sh mission 1 examples/hello.md   # gives desk 1 a mission
+./desk.sh reports 1 hello               # copies what it made to reports/hello
+./desk.sh news                          # who is done, stuck or needs you
+./desk.sh list                          # the desks that are open
+./desk.sh link 1                        # the link to desk 1 again
+./desk.sh log 1                         # every host it contacted, or tried to
+./desk.sh stop 1                        # erases desk 1
+```
+
+Write in the journal of a desk to talk to its employee, even when its mission is over. With no mission yet, your message starts one.
+
+`NPC_LANGUAGE=French ./desk.sh start` makes new desks whose employees write to you in French. English is the default.
+
+## Missions and reports
+
+This is the whole interface, for you or for any tool that hands out work:
+
+- **In:** a text file. `fix-login.md` is the mission `fix-login`; the name must be new on that desk. The employee also gets [rules.md](rules.md), so your file only says what to do.
+- **Out:** the files at the top of `/desk/fix-login`, copied to `reports/fix-login` by `./desk.sh reports 1 fix-login`. The employee writes `report.md` last.
+- **Along the way:** `./desk.sh events` prints what happened on every open desk, `./desk.sh events 1` on one.
+
+One JSON object per line, oldest first for each desk:
+
+```json
+{"v":1,"desk":"npc1","time":"2026-12-27T10:14:29.120Z","mission":"fix-login","event":"report_ready","note":""}
+```
+
+| `event` | Means |
+|---|---|
+| `received` | the mission is on the desk |
+| `started` | the employee began, or began again after a message from you |
+| `needs_you` | it stopped without a report: read its journal and answer there |
+| `report_ready` | it stopped, and `report.md` is there |
+| `failed` | the model or opencode gave up; `note` says why |
+
+`v` changes when a field changes meaning or goes away; ignore the fields and events you do not know. The lines are kept on the desk, in `/desk/.events.jsonl`, and go when it is erased. The employee could write there too, so `report_ready` is a claim and not a proof. There is no server and no webhook: a tool runs the command when it wants to know. Adapters for other tools belong in those tools.
+
+`./desk.sh news` says the same for people: one `- ` line for each mission that is done, stuck or waiting. Work OS brings those lines as they are, if you put the full path of that command in `~/.config/work-os/bulletin`. It looks every 10 minutes.
+
+A mission can only use what the desk can reach: GitHub, npm, ready-made Nix packages and the model. [examples/opencode-issue.md](examples/opencode-issue.md) is a bigger one, which reproduces an opencode issue:
+
+```sh
+sed 's/{{ISSUE}}/76117/g' examples/opencode-issue.md > issue-76117.md
+./desk.sh mission 2 issue-76117.md
+```
+
+## Walls
+
+- **Your files:** nothing from this machine is mounted in the desk, and no key or account goes in.
+- **Your machine and network:** the desk has no route out and cannot reach this machine. The only exit is its `-gate` container, which passes TLS to the hosts listed in `desk.sh` and logs each one.
+- **Publishing:** the employee is given no account, so it can only write a proposal. You post it, or not.
+- **Between desks:** each has its own network and gate, so desks cannot reach each other. Each also has its own host name, or their cookies would log each other out.
+
+`node test.mjs` checks the gate's parser, its model filter and the filter of events. The network walls were tried by hand from inside a desk, on Docker 29.1 (27 December 2026); no automatic test covers them yet, and nobody has audited them.
+
+## Limits
+
+- A container shares the kernel of this machine. A micro VM would be a thicker wall.
+- The gate checks host names, not content: the employee could send what is on its desk to an allowed host. Give it public work only.
+- The model's provider may keep or train on what it reads. That is one more reason for public work only.
+- The page you open is served from inside the desk. Treat it like any website, and type no password in it.
+- 9 desks at most. The ports only listen on this machine. `DESK_DOMAIN` replaces `localhost` in the addresses; to open them elsewhere, put an HTTPS proxy with a login in front.
+
+## The model
+
+Without a key, employees use one of opencode's free models, which has a small quota.
+
+With an [opencode Go](https://opencode.ai) key, alone in `~/.config/npc-desks/go.key` (or the path in `NPC_KEY_FILE`) and readable by you only, new desks use Iceman Contributor. The key stays in the gate, outside the desk: the gate adds it to each question, lets only the models listed in `gate.mjs` through, and refuses every other address.
+
+## Tools on the desk
+
+An employee is not root and cannot reach the system packages, so a tool for every desk goes in the `Dockerfile`.
+
+For a passing need, it has `try ffmpeg -- ffmpeg -version`: ready-made packages from `cache.nixos.org`, signed and from a pinned list. `try --forget` erases them; so does each start of the desk. They take disk space (often 1 GB, with the list itself), and nothing limits it.
+
+The terminal shows `opencode-native`, the Rust client of opencode, a pinned preview. `NPC_TUI=opencode ./desk.sh start` goes back to the usual one for new desks.
+
+`./desk.sh blood <desk>` makes a trial desk whose server is [sanguine-core](https://github.com/vasilvestre/sanguine-core), with `less`, `jq` and `btop` replaced by programs written in Blood. What runs beside the server is in Blood too: `blood/npc-helper` wakes the employee, follows the missions, carries the port and gives the agent its tools. The usual desk does the same with Node, behind the same `npc-helper` command. `blood/build.sh` makes them, with pinned versions, and tests `npc-helper` with AddressSanitizer on the way. They are young and unaudited, so they only run inside a desk.
+
+`./upgrade.sh <desk> [blood]` moves a desk to a new image with its files and conversations, and keeps a copy in `backups/`.
+
+## In a window
+
+`viewer.mjs` sends pictures of the desk through `docker exec`, and takes keys and clicks back as lines of text. Work OS uses it: [press `v` on an employee](../docs/guide.md#employees-in-a-container).
+
+## Licence
+
+[MIT](../LICENSE), like the rest of Work OS. The image downloads other people's work, each under its own licence.

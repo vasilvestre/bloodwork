@@ -1,0 +1,73 @@
+namespace core
+
+/// An error meant for the person using Sanguine: an HTTP status and a sentence.
+@derive(std.Show)
+pub struct Oops { status: u16, message: str }
+
+fn oops(status: u16, message: str) -> Oops { Oops { status, message: message.clone() } }
+
+fn oops_io(kind: std.sys.IoKind) -> Oops {
+    match kind {
+        .NotFound => oops(404, "Not found"),
+        .Exists => oops(409, "Already exists"),
+        .Denied => oops(403, "Access denied"),
+        .NotDir => oops(400, "Not a folder"),
+        .IsDir => oops(400, "This is a folder"),
+        _ => oops(500, "Internal error"),
+    }
+}
+
+/// `{"error": message}`, the body of every refused request.
+fn error_body(message: str) -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("error", message)
+    w.end_object()
+    w.finish_bytes()
+}
+
+fn bytes_of(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    b.push_str(s)
+    b
+}
+
+// JSON fields, read the forgiving way a browser client expects: a missing or wrong field is empty.
+fn text_of(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) { .Some(x) => x.as_str() ?? "", .None => "" }
+}
+
+fn number_of(v: std.json.Value, key: str) -> f64 {
+    match v.get_view(key) { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }
+}
+
+fn flag_of(v: std.json.Value, key: str) -> bool {
+    match v.get_view(key) { .Some(x) => x.as_bool() ?? false, .None => false }
+}
+
+fn clamp(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+/// JavaScript's millisecond timestamps, fraction included, so an editor can send one back unchanged.
+fn millis(t: std.time.Timestamp) -> f64 { t.ns.to_f64() / 1000000.0 }
+
+fn base_name(p: str) -> str {
+    let parts = p.split("/")
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+}
+
+fn dir_name(p: str) -> str { std.path.parent(p) ?? "/" }
+
+fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let b: [u8] = s
+    for i in 0..b.len() {
+        let c = b[i]
+        out.push_byte(if c >= 65 && c <= 90 { c + 32 } else { c })
+    }
+    out.to_str() ?? s.clone()
+}
+
+fn secret() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let raw = std.sys.Random.bytes(24)?
+    std.enc.base64_str(raw, std.enc.Base64.UrlNoPad)
+}
