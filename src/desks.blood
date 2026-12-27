@@ -3,10 +3,12 @@ namespace app
 // Employees who work in a container, each on a Sanguine desk of their own.
 // Work OS asks the opencode inside each container. Nothing of yours is shared with it, and no path it reports is looked up here.
 
-/// The office of the contained desks. Not a folder: real ones are absolute.
+/// The office of the contained desks that work for no project of yours. Not a folder: real ones are absolute.
 const DESKS: str = "docker/NPC"
 /// The label that marks a desk. Its value is the address of its Sanguine, set by whoever started it.
 const DESK_LABEL: str = "npc-desk.url"
+/// The folder of the project it works for, set by whoever started it. The container itself cannot see or change it.
+const DESK_PROJECT: str = "npc-desk.project"
 
 // The Rust client on every desk: it answers in 10 ms where `opencode` takes 130 ms.
 const DESK_OPENCODE: str = "opencode-native"
@@ -14,24 +16,36 @@ const DESK_OPENCODE: str = "opencode-native"
 // The token is all that is taken from the container's log: a hostile desk cannot choose what your browser opens.
 const VISIT: str = "command -v xdg-open >/dev/null || exit 127; url=$$(docker inspect -f '{{index .Config.Labels \"$DESK_LABEL\"}}' \"$$1\" | grep -xE 'https?://[A-Za-z0-9.:-]+') || exit 1; token=$$(docker logs \"$$1\" 2>&1 | grep -oE '[?]token=[A-Za-z0-9_-]+' | tail -n 1); test -n \"$$token\" || exit 1; xdg-open \"$$url/$$token\" >/dev/null 2>&1 &"
 
-fn desk_project(name: str) -> Project {
-    Project { name: name.clone(), path: "$DESKS/$name", office: DESKS, pinned: true, box: name.clone() }
+/// The desk of container `name`, in the office of the project at `folder` when it is one of `yours`.
+/// Its name says first that it is contained: it sees none of your files, unlike its neighbours.
+fn desk_project(name: str, folder: str, yours: Vec<Project>) -> Project {
+    let desk = Project { name: "contained $name", path: "$DESKS/$name", office: DESKS, pinned: true, box: name.clone() }
+    if map_project(yours, folder) is .Some(i) {
+        if yours[i].box.is_empty() {
+            desk.name = "contained $name: ${yours[i].name}"
+            desk.office = yours[i].office.clone()
+        }
+    }
+    desk
 }
 
-fn desks_of(out: str) -> Vec<Project> {
+/// One desk per line: its name, a tab, and the folder of its project if it has one.
+fn desks_of(out: str, yours: Vec<Project>) -> Vec<Project> {
     let list: Vec<Project> = []
     for raw in out.lines() {
-        let name = raw.trim()
-        if !name.is_empty() { list.push(desk_project(name)) }
+        let parts = raw.split("\t")
+        let name = parts[0].trim()
+        let folder = if parts.len() > 1u64 { parts[1].trim() } else { "" }
+        if !name.is_empty() { list.push(desk_project(name, folder, yours)) }
     }
-    list.sort_by_key({ p => p.name.clone() })
+    list.sort_by_key({ p => p.box.clone() })
     list
 }
 
 /// The desks that are open now, none without docker.
-fn open_desks() -> Vec<Project> needs { std.sys.Process } {
-    let args: Vec<str> = ["ps", "--filter", "label=$DESK_LABEL", "--format", "{{.Names}}"]
-    desks_of(run_capture("docker", args, CMD_TIMEOUT_NS) ?? "")
+fn open_desks(yours: Vec<Project>) -> Vec<Project> needs { std.sys.Process } {
+    let args: Vec<str> = ["ps", "--filter", "label=$DESK_LABEL", "--format", "{{.Names}}\t{{.Label \"$DESK_PROJECT\"}}"]
+    desks_of(run_capture("docker", args, CMD_TIMEOUT_NS) ?? "", yours)
 }
 
 /// The program and arguments that ask opencode: yours, or the one in container `box`.
