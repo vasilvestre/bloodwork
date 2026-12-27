@@ -201,6 +201,7 @@ fn Desk.call(mut d: Desk, id: u64, name: str, a: Ask, b: std.json.Value) -> Opti
         "POST agent/open" => {
             let p = shown(d.root, text_of(b, "app"), text_of(b, "path"))?
             let w = d.open(text_of(b, "app"), who, p, false)?
+            d.seat(w, number_of(b, "space"))
             let out = std.json.Writer.new()
             out.begin_object()
             out.field_str("window", d.windows[w].id)

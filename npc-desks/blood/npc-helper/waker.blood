@@ -70,7 +70,7 @@ fn run_body(terminal: std.json.Value, command: str) -> str {
 
 /// Opens a terminal you can see and starts a command in it. Answers the terminal.
 fn in_terminal(command: str) -> std.json.Value needs { std.sys.Fs, std.sys.Net } fails { Oops } {
-    let got = desk("open", one("app", "terminal"), "npc")?
+    let got = desk("open", "{\"app\":\"terminal\",\"space\":1}", "npc")?
     let t = got.get_view("terminal") ?? fail oops("no terminal")
     let _ = desk("run", run_body(t, command), "npc")?
     t.to_owned()

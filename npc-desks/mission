@@ -8,4 +8,4 @@ const call = async (route, body) => {
   const r = await fetch(`${url}/api/agent/${route}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-Agent": "npc", "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const out = await r.json(); if (!r.ok) throw new Error(out.error); return out
 }
-(async () => { const { unfinished } = await import("/opt/npc/events.mjs"); if (!unfinished().length) await call("tidy", {}); const { terminal } = await call("open", { app: "terminal" }); await call("run", { terminal, command: `employee ${name}`, wait: 1 }); console.log(terminal) })()
+(async () => { const { unfinished } = await import("/opt/npc/events.mjs"); if (!unfinished().length) await call("tidy", {}); const { terminal } = await call("open", { app: "terminal", space: 1 }); await call("run", { terminal, command: `employee ${name}`, wait: 1 }); console.log(terminal) })()

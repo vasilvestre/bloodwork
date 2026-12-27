@@ -20,7 +20,7 @@ async function wake(text) {
   else {
     // Nobody at the desk yet: the employee arrives in a terminal you can see.
     fs.writeFileSync("/tmp/message", ask(text))
-    const { terminal } = await desk("open", { app: "terminal" }, "npc")
+    const { terminal } = await desk("open", { app: "terminal", space: 1 }, "npc")
     await desk("run", { terminal, command: `client "$(cat /tmp/message)"`, wait: 1 }, "npc")
     for (let i = 0; i < 30 && !id; i++) { await sleep(1); id = (await opencode("GET", "/api/session"))[0]?.id }
     if (!id) throw new Error(french ? "opencode n'a pas démarré" : "opencode did not start")
