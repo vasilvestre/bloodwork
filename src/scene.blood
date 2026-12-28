@@ -224,7 +224,7 @@ fn crowd_mesh(s: State, sel: u64, you: (f32, f32), agents: Vec<(f32, f32)>, leav
             let (u, v) = desk_uv(i, seat)
             props.push(Placed { prop: .Desk { project: i, seat }, u: u + 20.0, v: v + 9.0 })
         }
-        if s.projects[i].box.is_empty() { continue }
+        if !contained(s.projects[i]) { continue }
         for side in 0..4u64 {
             for panel in 0..PANELS {
                 // The way in, beside the spot where you stand.

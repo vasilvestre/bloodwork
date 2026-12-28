@@ -1,6 +1,6 @@
 // node supervisor_test.mjs — how a topic moves from hand to hand, with a crew that plays a script.
 import assert from "node:assert"
-import { settle, verdictOf, planOf, follow, nextTime } from "./supervisor.mjs"
+import { settle, verdictOf, planOf, follow, nextTime, questions, discussion, outOfQuota } from "./supervisor.mjs"
 const crew = (...script) => { const seen = []; const next = kind => (...a) => { const [k, answer] = script.shift(); assert.equal(k, kind); seen.push([k, ...a]); return answer }
   return { seen, work: (round, role, text, attached, given) => next(role)(round, text, attached, given), rerun: next("rerun") } }
 const A = ["author", { ok: true, dir: "a" }], good = ["rerun", { code: 0, out: "fine" }], bad = ["rerun", { code: 1, out: "boom" }], says = verdict => ["checker", { ok: true, dir: "c", verdict, report: "PWNED" }], dead = role => [role, { ok: false }]
@@ -40,4 +40,16 @@ const order = [], go = async (t, before) => { order.push([t.name, before.map(b =
 const ends = await follow(plan(one("a"), one("bad"), one("c", ["a"]), one("d", ["a", "bad"]), one("e", ["d"])), go)
 assert.deepEqual(ends.map(e => e.result), ["confirmed", "gave_up", "confirmed", "skipped", "skipped"])
 assert.deepEqual(order, [["a", []], ["bad", []], ["c", ["a"]]])
+// What Work OS shows: your words, the plan, the question once, and the report only when the work is over.
+const at = n => `2026-12-28T08:0${n}:00Z`, asked = { time: at(3), topic: "ask-1.page", of: "ask-1", what: "end", result: "parked", note: "Question: which name?" }
+const talk = [{ time: at(1), topic: "ask-1", what: "topic" }, { time: at(2), topic: "ask-1", what: "report", role: "lead", dir: "r" }, asked, { time: at(3), topic: "ask-1", what: "end", result: "parked", note: "ask-1.page: Question: which name?" }]
+const files = { "supervisor/ask-1/request.txt": "A page", "r/plan.json": JSON.stringify({ topics: [one("page")] }), "w/report.md": "Here it is" }, said = (log, waiting = [], busy = 0) => discussion(log, waiting, f => files[f] ?? "", busy).slice(1).map(m => m.text ?? m.content[0].text ?? m.content[0].name)
+assert.deepEqual(questions(talk).map(q => [q.id, q.title]), [["ask-1.page", `which name? (ask-1.page; "skip" gives it up)`]])
+assert.deepEqual(said(talk), ["A page", "One topic: page.", "Question: which name?\n(ask-1.page)"])
+const after = [...talk, { time: at(4), topic: "ask-1.page", of: "ask-1", what: "answered_by_you", text: "Lantern" }]
+assert.deepEqual(questions(after), [])
+assert.deepEqual(said(after, [{ time: at(5), text: "Next" }], 1).slice(3), ["Lantern", "Next", "page: at work, answered_by_you"])
+assert.match(said([...after, { time: at(6), topic: "ask-1", what: "end", result: "confirmed", work: "w" }]).at(-1), /holds[^]*Here it is[^]*Files: \//)
+const refused = "2026-12-28T08:00:00.000Z model iceman 200\n2026-12-28T08:01:00.000Z model iceman 429\n", t = Date.parse("2026-12-28T08:03:00Z")
+assert.deepEqual([outOfQuota(refused, t), outOfQuota(refused, t - 90000), outOfQuota(refused + "2026-12-28T08:02:00.000Z model iceman 200\n", t), outOfQuota("", t)], [true, false, false, false])
 console.log("supervisor ok")

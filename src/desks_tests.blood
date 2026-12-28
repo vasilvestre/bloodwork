@@ -10,6 +10,13 @@ test "a contained employee sits at its own desk and is asked in its container" {
     assert mine == "opencode" && theirs == "docker" && std.text.join(args, " ") == "exec npc1 opencode-native api GET /x"
 }
 
+test "the supervisor sits with the employees, outside any container, and gets your words as an argument" {
+    let (program, args) = opencode_command(SUPERVISOR, ["api", "GET", "/x"])
+    assert program == "sh" && std.text.join(args, " ").ends_with(" sh api GET /x")
+    assert !contained(Project { name: "supervisor", path: "", box: SUPERVISOR }) && contained(desk_project("npc1", "", []))
+    assert !contained(Project { name: "alpha", path: "/p/alpha" })
+}
+
 test "a contained employee sits in the office of its project" {
     let yours: Vec<Project> = [Project { name: "alpha", path: "/p/alpha", office: "/p" }, Project { name: "beta", path: "/q/beta", office: "/q" }]
     let got = desks_of("npc1\t/p/alpha\nnpc2\t/q/beta/src\nnpc3\t/gone\nnpc4\t\n", yours)

@@ -72,7 +72,25 @@ Two more commands serve such tools. `./desk.sh mission 1 fix-login.md some-folde
 
 `supervisor.mjs` hands out topics, checks the work and only brings you what matters. It needs Node 24 or later on this machine.
 
+### Talk to it
+
+You need no command: the supervisor has a desk in Work OS, in the office named NPC. Write to it as to any agent. It starts at once, shows who does what, asks you there when it needs you, and answers in the same discussion. What you write meanwhile waits its turn. Three words are orders when they are alone in a message:
+
+- `stop` stops everyone, `go` carries on where they were. `go` also takes up what a restart of the PC, Docker or the daily limit cut.
+- `skip` gives up the request that asks you a question.
+
+It cannot open the files you attach. To set it up, once, from this folder:
+
 ```sh
+mkdir -p ~/.config/work-os && echo "NPC_LANGUAGE=English $PWD/supervisor.mjs" > ~/.config/work-os/supervisor
+```
+
+Your own agent can hand it work too, with the skill in [`skills/npc-supervisor`](skills/npc-supervisor/SKILL.md): link that folder into `~/.agents/skills` for opencode, or `~/.claude/skills` for Claude Code. Then "give this to the supervisor" is enough.
+
+### Commands
+
+```sh
+./supervisor.mjs say "Compare these two packages, then write the script with the better one"   # as a message in Work OS
 ./supervisor.mjs ask "Compare these two packages, then write the script with the better one"
 ./supervisor.mjs run fix-login.md faq.md   # topics you split yourself, one file each
 ./supervisor.mjs resume ask-1227134906     # takes up a request again after a stop, a restart, the daily limit or your answer
@@ -81,14 +99,16 @@ Two more commands serve such tools. `./desk.sh mission 1 fix-login.md some-folde
 ./supervisor.mjs stop                      # stops its employees, keeps their desks to look at
 ```
 
-`ask` takes a whole request:
+### How it works
+
+`ask` and `say` take a whole request:
 
 1. An employee, the lead, splits it into 1 to 6 topics, and says which ones need the result of another. Its desk reaches the model and nothing else, so its plan comes from your words and not from a web page.
 2. The topics go out, several at once where they can. A topic gets the files of those it needs, and is not started if one of them did not hold.
 3. Each one is checked as below.
 4. A last employee writes one answer for you from the results, in `reports/<request>-1-answer/report.md`. Nobody checks that text: the reports it names are beside it in `reports/`.
 
-For each topic, with `ask` or `run`:
+For each topic:
 
 1. An employee, the tester, writes `accept.sh` from the topic, before anyone does the work. The supervisor runs it once on an empty folder: a test that passes there is thrown away.
 2. Another employee, the author, does the work. They see the test, but the supervisor runs its own copy of it on a new desk. If it fails, the topic goes back with what it printed.
