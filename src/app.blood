@@ -610,7 +610,7 @@ fn update(mut s: State, move msg: Msg) {
         .Watch => {
             if s.selected < s.projects.len() && may_leave(mut s) {
                 let box = s.projects[s.selected].box.clone()
-                if box.is_empty() {
+                if !contained(s.projects[s.selected]) {
                     s.status = "only employees in a container have a desk to show"
                 } else {
                     s.watching = box

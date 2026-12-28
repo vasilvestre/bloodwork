@@ -186,7 +186,7 @@ fn footer_status(s: State, fi: u64) -> str {
     } else {
         "Enter reads the discussion | e editor"
     }
-    if !s.sessions[fi].box.is_empty() { base = base.replace("e editor", "v shows its desk | e in the browser") }
+    if s.sessions[fi].box == SUPERVISOR { base = base.replace(" | e editor", "").replace("e editor | ", "") } else if !s.sessions[fi].box.is_empty() { base = base.replace("e editor", "v shows its desk | e in the browser") }
     let sess = s.sessions[fi].clone()
     let extras: Vec<str> = []
     if !sess.collision.is_empty() { extras.push("! ${sess.collision}") }

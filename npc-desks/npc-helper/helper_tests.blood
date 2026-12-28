@@ -11,6 +11,11 @@ test "a failed turn says why, and a good one says nothing" {
     assert failure(quota, true).contains("environ 2 minutes")
 }
 
+test "the question is the last thing the employee said, not what you said" {
+    let lines: Vec<str> = ["{\"by\":\"npc\",\"text\":\"Hello\"}", "{\"by\":\"npc\",\"text\":\"Which name?\"}", "{\"by\":\"you\",\"text\":\"Wait\"}", "nope"]
+    assert last_said(lines) == "Which name?" && last_said([]) == ""
+}
+
 test "an event is written as the Node version writes it" {
     assert event_line("fix-login", "failed", "a \"quoted\"\n\u{1b}[31m \\ é", 0) == "{\"v\":1,\"time\":\"1970-01-01T00:00:00.000Z\",\"mission\":\"fix-login\",\"event\":\"failed\",\"note\":\"a quoted [31m é\"}"
     assert iso(1_798_366_469_120_000_000) == "2026-12-27T10:14:29.120Z"

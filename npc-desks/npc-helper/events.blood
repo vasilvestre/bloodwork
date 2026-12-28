@@ -141,10 +141,23 @@ fn failure(messages: std.json.Value, french: bool) -> str {
     if message.is_empty() { unknown } else { message }
 }
 
+/// The last thing the employee said in the journal, "" when it said nothing: most often its question.
+fn last_said(lines: Vec<str>) -> str {
+    let said = ""
+    for l in lines {
+        let v = try { std.json.Value.parse(l)? } catch { std.json.Bad { .. } => continue }
+        if text_of(v, "by") == "npc" && !text_of(v, "text").is_empty() { said = text_of(v, "text") }
+    }
+    said
+}
+
 fn settled(mission: str, session: str) needs { Os } fails { Oops } {
     let why = failure(opencode("GET", "/api/session/$session/message", "")?, is_french())
     if !why.is_empty() { return emit(mission, "failed", why)? }
-    if std.sys.Fs.exists("/desk/$mission/report.md") ?? false { emit(mission, "report_ready", "")? } else { emit(mission, "needs_you", "stopped without a report")? }
+    if std.sys.Fs.exists("/desk/$mission/report.md") ?? false { emit(mission, "report_ready", "")? } else {
+        let said = last_said(lines_of("/desk/.sanguine/journal.jsonl"))
+        emit(mission, "needs_you", if said.is_empty() { "stopped without a report" } else { said })?
+    }
 }
 
 fn follow(mission: str, session: str) needs { Os } fails { Oops } {

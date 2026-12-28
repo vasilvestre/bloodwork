@@ -51,6 +51,12 @@ An agent can also work in a Docker container, on a [Sanguine](https://github.com
 - An employee who is done stays at its desk, so that you can still read its discussion or send it a message. It leaves when its container stops.
 - One container is asked per round, so with several of them the news can be a few seconds old.
 
+### The supervisor
+
+The employees can have a supervisor, who takes a whole request, splits it between them and checks their work. Its desk is the first one in the office NPC, and you talk to it as to any agent: your message is a request, or the answer to the question it asks. It runs on your machine, not in a container, so `v` and `e` have nothing to show.
+
+It appears when the file `~/.config/work-os/supervisor` holds the command that runs it. [npc-desks](../npc-desks/README.md#the-supervisor) says how to set it up. Work OS runs that command in a shell, as you, and passes it your message as an argument. Files you attach stay out of its reach.
+
 ### Discussions
 
 Click an agent in its office, or its panel at the bottom, on the map too, to read your discussion with it: its last messages, and, while it works, what it thinks and does. In an office, `Enter` opens it as well. Meanwhile the arrows leave the office alone. `Tab` and `Space` go on to another agent's discussion, and `Esc` closes it.
@@ -177,7 +183,7 @@ sh ~/.local/share/work-os/VERSION/update.sh apply VERSION
 
 ## Files
 
-Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects`, `bulletin` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme`, `notify`, `thoughts` and `channel`.
+Everything is plain text in `~/.config/work-os/`. Every file is optional, and the app writes all of them except `projects`, `bulletin`, `supervisor` and `worlds/`. Files are read at startup unless noted, so edit them while the app is closed: leaving the settings page rewrites `root`, `idle-days`, `idle-hours`, `theme`, `notify`, `thoughts` and `channel`.
 
 | File | Holds | Without it |
 |---|---|---|
@@ -192,6 +198,7 @@ Everything is plain text in `~/.config/work-os/`. Every file is optional, and th
 | `music` | `on` or `off` | `off` |
 | `notify` | `on` or `off`, read each time an agent starts waiting | `on` |
 | [`bulletin`](#the-messenger) | a command whose output the messenger brings, reread every 2 seconds | no messenger |
+| [`supervisor`](#the-supervisor) | the command that runs the supervisor of your employees, reread every few seconds | no supervisor |
 | `thoughts` | `off`, `jokes`, `claude` or `opencode` | `jokes` |
 | `channel` | `stable` or `unstable` | `stable` |
 

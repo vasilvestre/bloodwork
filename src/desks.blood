@@ -16,6 +16,19 @@ const DESK_OPENCODE: str = "opencode-native"
 // The token is all that is taken from the container's log: a hostile desk cannot choose what your browser opens.
 const VISIT: str = "command -v xdg-open >/dev/null || exit 127; url=$$(docker inspect -f '{{index .Config.Labels \"$DESK_LABEL\"}}' \"$$1\" | grep -xE 'https?://[A-Za-z0-9.:-]+') || exit 1; token=$$(docker logs \"$$1\" 2>&1 | grep -oE '[?]token=[A-Za-z0-9_-]+' | tail -n 1); test -n \"$$token\" || exit 1; xdg-open \"$$url/$$token\" >/dev/null 2>&1 &"
 
+/// The supervisor of the employees, when there is one: a program of yours on this machine, which answers as opencode does.
+/// "@" cannot start the name of a container.
+const SUPERVISOR: str = "@supervisor"
+/// Holds the command that runs it.
+const SUPERVISOR_FILE: str = ".config/work-os/supervisor"
+// The command is yours, as the one of the bulletin. What is asked of it comes as arguments, never as shell.
+const ASK_SUPERVISOR: str = "cmd=$$(cat \"$$HOME/$SUPERVISOR_FILE\") && test -n \"$$cmd\" || exit 1; eval \"$$cmd \\\"\\$$@\\\"\""
+
+/// Whether a project is a desk in a container, whose employee sees none of your files.
+fn contained(p: Project) -> bool {
+    !p.box.is_empty() && p.box != SUPERVISOR
+}
+
 /// The desk of container `name`, in the office of the project at `folder` when it is one of `yours`.
 /// The room is drawn as a container there: this employee sees none of your files, unlike its neighbours.
 fn desk_project(name: str, folder: str, yours: Vec<Project>) -> Project {
@@ -42,18 +55,23 @@ fn desks_of(out: str, yours: Vec<Project>) -> Vec<Project> {
     list
 }
 
-/// The desks that are open now, none without docker.
-fn open_desks(yours: Vec<Project>) -> Vec<Project> needs { std.sys.Process } {
+/// The desks that are open now, none without docker. The supervisor comes first.
+fn open_desks(yours: Vec<Project>, home: str) -> Vec<Project> needs { std.sys.Process, std.sys.Fs } {
     let args: Vec<str> = ["ps", "--filter", "label=$DESK_LABEL", "--format", "{{.Names}}\t{{.Label \"$DESK_PROJECT\"}}"]
-    desks_of(run_capture("docker", args, CMD_TIMEOUT_NS) ?? "", yours)
+    let list = desks_of(run_capture("docker", args, CMD_TIMEOUT_NS) ?? "", yours)
+    if read_file(std.path.join(home, SUPERVISOR_FILE)).trim().is_empty() { return list }
+    let all: Vec<Project> = [Project { name: "supervisor", path: "$DESKS/$SUPERVISOR", office: DESKS, pinned: true, box: SUPERVISOR }]
+    for d in list { all.push(d.clone()) }
+    all
 }
 
-/// The program and arguments that ask opencode: yours, or the one in container `box`.
+/// The program and arguments that ask opencode: yours, the one in container `box`, or the supervisor.
 fn opencode_command(box: str, args: Vec<str>) -> (str, Vec<str>) {
     if box.is_empty() { return ("opencode", args.clone()) }
-    let all: Vec<str> = ["exec", box.clone(), DESK_OPENCODE]
+    let boss = box == SUPERVISOR
+    let all: Vec<str> = if boss { ["-c", ASK_SUPERVISOR, "sh"] } else { ["exec", box.clone(), DESK_OPENCODE] }
     for a in args { all.push(a.clone()) }
-    ("docker", all)
+    (if boss { "sh" } else { "docker" }, all)
 }
 
 fn ask_opencode(box: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
@@ -86,8 +104,12 @@ fn last_session(text: str) -> str {
 /// ponytail: a desk takes a few tenths of a second to ask, so with many of them the news gets old; ask in parallel then.
 fn discover_desks(projects: Vec<Project>, prev: Vec<Session>, round: u64) -> Vec<Session> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
     let desks: Vec<str> = []
-    for p in projects { if !p.box.is_empty() { desks.push(p.box.clone()) } }
     let out: Vec<Session> = []
+    for p in projects {
+        if contained(p) { desks.push(p.box.clone()) }
+        // Every round: it answers at once, and it is the one you talk to.
+        if p.box == SUPERVISOR { for sess in discover_opencode(projects, Option.None, of_box(prev, SUPERVISOR), SUPERVISOR) ?? of_box(prev, SUPERVISOR) { out.push(sess.clone()) } }
+    }
     for i in 0..desks.len() {
         let before = of_box(prev, desks[i])
         let now = if round % desks.len() == i { discover_opencode(projects, Option.None, before, desks[i]) ?? before } else { before }
@@ -104,6 +126,7 @@ fn of_box(list: Vec<Session>, box: str) -> Vec<Session> {
 
 /// Opens the desk in your browser. Returns the reason when it could not.
 fn visit_desk(box: str) -> Option<str> needs { std.sys.Process } {
+    if box == SUPERVISOR { return .Some("the supervisor has no desk to open: read its discussion") }
     let cmd = std.sys.command("sh")
     for a in ["-c", VISIT, "sh", box.clone()] { std.sys.arg(mut cmd, a) }
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true }

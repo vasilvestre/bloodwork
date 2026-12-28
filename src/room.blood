@@ -115,7 +115,7 @@ fn paint_floor(mut p: Pen, s: State, sel: u64) {
             p.flat(u + 2.0, v + 2.0, CELL - 4.0, CELL - 4.0, 0.0, accent)
             p.flat(u + 5.0, v + 5.0, CELL - 10.0, CELL - 10.0, 0.0, ui.Color.mix_srgb(base, accent, 0.18))
         }
-        if i < s.projects.len() && !s.projects[i].box.is_empty() {
+        if i < s.projects.len() && contained(s.projects[i]) {
             paint_box_floor(mut p, u, v, paint_of_box(s.projects[i].box))
         } else if i == sel {
             continue
