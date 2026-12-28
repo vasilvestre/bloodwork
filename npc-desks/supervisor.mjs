@@ -211,8 +211,9 @@ async function run(requests, until = null) {
       given = [...given, ["earlier", last.dir]]
       text += "\n\nSomeone began this and was cut. What they left is in attached/, named earlier__<file>; earlier__notes.md says how far they got. It is not finished and not checked: verify it, then go on from there."
     }
-    const answer = role === "author" && read(`${HOME}/${topic}`, "answer.txt")
-    if (answer) text += `\n\nThis was asked of your boss before, and they answered:\n${answer.trim()}`
+    // The checker hears it too, or takes what you said for an invention.
+    const answer = (role === "author" || role === "checker") && read(`${HOME}/${topic}`, "answer.txt")
+    if (answer) text += `\n\nThe boss was asked about this topic, and answered in their own words:\n${answer.trim()}`
     const name = `${topic}-${round}-${role}`, dir = `reports/${name}`, folder = `${HOME}/${topic}`, n = await take()
     try {
       let extra = []
