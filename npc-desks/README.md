@@ -75,7 +75,7 @@ Two more commands serve such tools. `./desk.sh mission 1 fix-login.md some-folde
 ```sh
 ./supervisor.mjs ask "Compare these two packages, then write the script with the better one"
 ./supervisor.mjs run fix-login.md faq.md   # topics you split yourself, one file each
-./supervisor.mjs resume ask-1227134906     # takes up a request again after a stop, a restart or the daily limit
+./supervisor.mjs resume ask-1227134906     # takes up a request again after a stop, a restart, the daily limit or your answer
 ./supervisor.mjs status                    # every desk, every topic
 ./supervisor.mjs news                      # results, and who needs you
 ./supervisor.mjs stop                      # stops its employees, keeps their desks to look at
@@ -90,22 +90,48 @@ Two more commands serve such tools. `./desk.sh mission 1 fix-login.md some-folde
 
 For each topic, with `ask` or `run`:
 
-1. An employee does the work, and leaves a `check.sh` that proves it.
-2. The supervisor runs `check.sh` itself on a new desk. If it fails, the topic goes back with what it printed.
-3. A second employee, on another new desk and with a Go key on another model, tries to prove the first one wrong.
+1. An employee, the tester, writes `accept.sh` from the topic, before anyone does the work. The supervisor runs it once on an empty folder: a test that passes there is thrown away.
+2. Another employee, the author, does the work. They see the test, but the supervisor runs its own copy of it on a new desk. If it fails, the topic goes back with what it printed.
+3. A third employee, the checker, on another new desk and with a Go key on another model than the author, tries to prove the work wrong.
 4. Refuted, the topic goes back with the objection. After 3 rounds it stops and tells you.
+
+An author who finds the test wrong can contest it. If the checker agrees with them, you decide: a failing test never ends in "it holds". Without a test, the author writes a `check.sh` instead, and the result says so.
 
 | Result | Means |
 |---|---|
-| checked, it holds | `check.sh` ended with 0 on a new desk, and the second employee confirmed |
-| a colleague agrees, but no script proves it | confirmed, without a `check.sh` |
-| could not be checked | the second employee could not tell, or failed |
+| checked, it holds | the test written beforehand passes on a new desk, and the checker confirmed |
+| only the author wrote a test | the same, with the author's own `check.sh` |
+| the test written beforehand fails | the author contests the test and the checker agrees: look at `contest.md` |
+| waits for your answer | the author cannot go on without you |
+| a colleague agrees, but no script proves it | the checker confirmed, without any script |
+| could not be checked | the checker could not tell, or failed |
 | did not hold | every round was refuted or failed |
 | not started | a topic it needed did not hold |
 
 **Only the plan comes from a model.** The rest of the supervisor is a program with fixed rules. The plan is checked field by field, and can only name topics for contained desks. From any other employee it takes one word out of three, an exit code and the checked events; the rest goes to the next desk as files. A trapped employee can still lie in its files, and the next one can believe it: "it holds" is a strong hint, so read before you publish. What you ask does go into the missions as it is, so do not paste a stranger's text in it.
 
-It sees every desk but only erases those it made itself. Settings, with their defaults: `NPC_POOL="6 7 8"` (desk numbers it may take), `NPC_ROUNDS=3`, `NPC_MISSIONS_PER_DAY=20` (days in UTC), `NPC_MINUTES=45` for one mission, `NPC_CHECKER_MODEL`. An employee who asks you something keeps its desk until you answer in its journal. It writes what it did in `supervisor/log.jsonl`. A request made with `ask` can be resumed: topics that held are kept, the others start over. A topic from `run` cannot: rename its file and run it.
+It sees every desk but only erases those it made itself. Settings, with their defaults: `NPC_POOL="6 7 8"` (desk numbers it may take), `NPC_ROUNDS=3`, `NPC_MISSIONS_PER_DAY=30` (days in UTC), `NPC_MINUTES=45` for one mission, `NPC_CHECKER_MODEL`. By day, an employee who asks you something keeps its desk until you answer in its journal. It writes what it did in `supervisor/log.jsonl`. That log is the checkpoint: `resume` goes through a request again and skips each step that ended. An employee who was cut leaves its files and a short `notes.md`, which the next one starts from. Only requests can be resumed. For a topic from `run`, rename its file and run it.
+
+### At night
+
+```sh
+./supervisor.mjs add "Reproduce the three oldest open issues of ..."   # into the queue, for later
+./supervisor.mjs night 06:30                                           # works through it until 06:30
+```
+
+`night` first takes up what an earlier night left, then the queue, oldest first, one request at a time. At the stop time no new mission starts; those under way finish or run out of their `NPC_MINUTES`. Nobody waits for you: an employee with a question is put aside, and the next request goes on.
+
+It ends with `supervisor/night-<date>.md`: what you must decide first, then what is ready, what did not work and what goes on next night. The program writes it from its log. The questions are the employees' words. Answer one, and the topic goes on next night, or at once with `resume`:
+
+```sh
+./supervisor.mjs answer ask-1228082256.landing-page "Call it Lantern"
+```
+
+To start it by itself, with `crontab -e`, on a machine that stays on:
+
+```
+30 22 * * 1-5 cd /path/to/npc-desks && ./supervisor.mjs night 06:30 >> supervisor/night.log 2>&1
+```
 
 ## Walls
 
