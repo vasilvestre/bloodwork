@@ -1,5 +1,5 @@
 #!/bin/bash
-# ./upgrade.sh <desk> [blood]: makes a desk again on today's image, with its files and its conversations. Without "blood", its server runs on Node.
+# ./upgrade.sh <desk>: makes a desk again on today's image, with its files and its conversations.
 set -euo pipefail
 cd "$(dirname "$0")"; [[ ${1:-} =~ ^[1-9]$ ]] || { sed -n 2p "$0"; exit 1; }
 D=npc$1; K=backups/$D-$(date +%s); mkdir -p "$K"
@@ -11,7 +11,7 @@ docker stop -t 5 "$D" >/dev/null
 docker cp -q "$D:/desk" "$K/"; docker cp -q "$D:/home/npc/.local/share/opencode" "$K/"
 rm -f "$K/desk/.sanguine/server.json"; test -d "$K/desk/.sanguine"
 ./desk.sh stop "$1"
-if [[ ${2:-} == blood ]]; then ./desk.sh blood "$1" >/dev/null; else ./desk.sh one "$1" >/dev/null; fi
+./desk.sh one "$1" >/dev/null
 docker exec "$D" opencode service stop >/dev/null 2>&1 || true
 tar -C "$K/desk" -cf - . | docker exec -i "$D" tar -C /desk --no-same-owner --no-overwrite-dir -xf -
 docker exec "$D" mkdir -p /home/npc/.local/share/opencode

@@ -1,5 +1,5 @@
 #!/bin/bash
-# ./desk.sh start [how many, 1-9] | one <desk> | blood <desk> | list | mission <desk> <file> [folder] | rerun <desk> <folder> | link <desk> | reports <desk> <mission> | events [desk] | news | log <desk> | stop <desk>
+# ./desk.sh start [how many, 1-9] | one <desk> | list | mission <desk> <file> [folder] | rerun <desk> <folder> | link <desk> | reports <desk> <mission> | events [desk] | news | log <desk> | stop <desk>
 set -euo pipefail
 # The project the desk works for, only for Work OS to know where to seat it. The desk cannot see the folder.
 PROJECT=
@@ -29,7 +29,7 @@ up() {
   # One network per desk, so desks cannot reach each other.
   # Internal: no route out. Isolated: the host has no address on this network, so its services are out of reach too.
   docker network inspect "$D" >/dev/null 2>&1 || docker network create --internal --subnet $NET.0/24 -o com.docker.network.bridge.gateway_mode_ipv4=isolated "$D" >/dev/null
-  docker create --name "$D-gate" "${WALLS[@]}" --memory 256m -p 127.0.0.1:$PORT:$PORT -e PORT=$PORT "${GATE_KEY[@]}" -e DESK=$NET.3 -e ALLOW="$ALLOW" npc-desk node /opt/npc/gate.mjs gate >/dev/null
+  docker create --name "$D-gate" "${WALLS[@]}" --memory 256m -p 127.0.0.1:$PORT:$PORT -e PORT=$PORT "${GATE_KEY[@]}" -e DESK=$NET.3 -e ALLOW="$ALLOW" "${IMAGE:-npc-desk}" node /opt/npc/gate.mjs >/dev/null
   docker network connect --ip $NET.2 "$D" "$D-gate"
   docker start "$D-gate" >/dev/null
   # Every allowed name points to the gate; any other name does not resolve.
@@ -42,16 +42,14 @@ up() {
 case "${1:-}" in
 start) n=${2:-1}; desk "$n"; docker build -q -t npc-desk . >/dev/null; for i in $(seq "$n"); do up "$i"; done ;;
 one) desk "${2:-}"; [[ -n ${IMAGE:-} ]] || docker build -q -t npc-desk . >/dev/null; up "$N" ;;
-# A new desk whose server and tools are in Blood. An existing desk keeps what it has: stop it first, which erases it.
-blood) desk "${2:-}"; [[ -x blood/bin/npc-helper ]] || blood/build.sh; docker build -q -t npc-desk . >/dev/null; docker build -q -t npc-desk-blood -f blood/Dockerfile . >/dev/null; IMAGE=npc-desk-blood up "$N" ;;
 list) docker ps --filter label=npc-desk.url --format '{{.Names}}	{{.Status}}' | sort ;;
 # Its own host name, so its cookie never meets the one of another desk.
 link) desk "${2:-}"; t=$(docker logs "$D" 2>&1 | grep -o '?token=[A-Za-z0-9_-]*' | tail -1) || true; [[ -z $t ]] || echo "http://$HOST/$t" ;;
 mission) desk "${2:-}"; named "${3:-}"; [[ -f $3 && -s $3 && $(stat -c %s "$3") -le 100000 ]] || { echo "No mission in $3 (a text file, 100 kB at most)" >&2; exit 1; }
   [[ -z ${4:-} || -d $4 ]] || { echo "No folder $4" >&2; exit 1; }
-  docker exec "$D" sh -c "command -v npc-helper" >/dev/null || { echo "$D has an older image: ./upgrade.sh $N" >&2; exit 1; }
+  docker exec "$D" sh -c "test ! -e /opt/npc/events.mjs" || { echo "$D has an older image: ./upgrade.sh $N" >&2; exit 1; }
   docker exec "$D" test ! -e "/desk/$M" || { echo "$D already has a mission named $M: rename the file" >&2; exit 1; }
-  docker exec -i "$D" sh -c 'mkdir "/desk/$1" && cat > "/desk/$1/mission.md"' sh "$M" < "$3"; [[ -z ${4:-} ]] || put "$4" "/desk/$M/attached"; docker exec "$D" npc-helper received "$M"; docker exec "$D" mission "$M" ;;
+  docker exec -i "$D" sh -c 'mkdir "/desk/$1" && cat > "/desk/$1/mission.md"' sh "$M" < "$3"; [[ -z ${4:-} ]] || put "$4" "/desk/$M/attached"; docker exec "$D" npc-helper received "$M"; docker exec "$D" npc-helper mission "$M" ;;
 # Runs the check.sh of a folder on a desk, without its employee. The last line says how it ended.
 rerun) desk "${2:-}"; [[ -f ${3:-}/check.sh ]] || { echo "No check.sh in ${3:-}" >&2; exit 1; }; put "$3" /desk/rerun
   docker exec "$D" sh -c 'cd /desk/rerun && timeout -k 5 600 bash check.sh >/tmp/rerun.out 2>&1 </dev/null; code=$?; head -c 100000 /tmp/rerun.out; printf "\nexit %s\n" "$code"' ;;

@@ -1,0 +1,15 @@
+/// `npc-helper`: what runs beside the desktop of an employee. It wakes the employee, follows the missions, carries the port, gives the agent its tools and shows the desk to Work OS.
+Package {
+    name: "helper"
+    src: "."
+    entry: "helper.main"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

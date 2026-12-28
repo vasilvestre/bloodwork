@@ -4,7 +4,7 @@ namespace app
 // A browser that runs in the container sends pictures, and gets your keys and clicks as lines of text. Nothing it sends is run or opened here.
 
 /// The program in the container, which speaks through a pipe.
-const VIEWER: str = "/opt/npc/viewer.mjs"
+const VIEWER: str = "npc-helper"
 const BAR_H: f32 = 30.0
 /// A picture bigger than this is not one of ours.
 const PICTURE_MAX: u64 = 8_000_000
@@ -225,7 +225,7 @@ fn watch_worker(move board: Shared<Mutex<Board>>) needs { std.tasks.Tasks, std.s
 /// Shows one desk until you leave it. Returns why it stopped by itself, "" when you left.
 fn show_desk(first: WatchAsk, board: Shared<Mutex<Board>>) -> str needs { std.tasks.Tasks, std.sys.Process } {
     let cmd = std.sys.command("docker")
-    for a in ["exec", "-i", first.box.clone(), "node", VIEWER, "${first.w}", "${first.h}"] { std.sys.arg(mut cmd, a) }
+    for a in ["exec", "-i", first.box.clone(), VIEWER, "view", "${first.w}", "${first.h}"] { std.sys.arg(mut cmd, a) }
     let started = try { Option.Some(std.sys.spawn_stdin(cmd)?) } catch { std.sys.IoError { .. } => .None }
     let .Some(child) = move started else { return "docker not found" }
     let size = first.clone()
@@ -273,7 +273,7 @@ fn show_desk(first: WatchAsk, board: Shared<Mutex<Board>>) -> str needs { std.ta
             }
         }
         if !alive || !more {
-            why = "could not show the desk of ${first.box}: is it still running?"
+            why = "could not show the desk of ${first.box}: is it running, and made by the desk.sh of this version?"
             break
         }
     }

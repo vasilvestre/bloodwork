@@ -1,7 +1,0 @@
-/// `npc-helper`: what runs beside the desktop of an employee. The same work as waker.mjs, events.mjs, mission, the relay of gate.mjs and the mcp.mjs of Sanguine.
-Package {
-    name: "helper"
-    src: "."
-    entry: "helper.main"
-    toolchain: "0.0.23"
-}
