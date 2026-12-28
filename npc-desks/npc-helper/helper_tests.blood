@@ -74,3 +74,19 @@ test "lines come out whole, one at a time" {
     assert (take_line(mut b) ?? "") == "two"
     assert take_line(mut b).is_none()
 }
+
+test "a line of Work OS becomes what the browser understands" {
+    assert gesture("text a  b ") == [("Input.insertText", "{\"text\":\"a  b \"}")]
+    assert gesture("key c 2")[0].1.contains("\"windowsVirtualKeyCode\":67,\"modifiers\":2")
+    assert gesture("key Up 0")[0].1.contains("\"ArrowUp\"")
+    assert gesture("key Enter 0")[0].1.contains("\"text\":\"\\r\"")
+    assert !gesture("key Enter 2")[0].1.contains("\"text\"")
+    assert gesture("down 1 3 left 2")[0].1 == "{\"type\":\"mousePressed\",\"x\":1,\"y\":3,\"button\":\"left\",\"clickCount\":2}"
+    for bad in ["down x 3 left 1", "nope 1 2", "size 9 9", "key Nope 0", "key", "text", ""] { assert gesture(bad).is_empty() }
+}
+
+test "the address of the browser is read once it is whole" {
+    assert address("DevTools listening on ws://127.0.0.1:4123/devtools/browser/ab") is .None
+    assert address("x\nDevTools listening on ws://127.0.0.1:4123/devtools/browser/ab\n") == Option.Some((4123u16, "/devtools/browser/ab"))
+    assert address("ws://127.0.0.1:99999/a\n") is .None
+}
