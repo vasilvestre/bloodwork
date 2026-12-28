@@ -66,6 +66,7 @@ Your colleagues have a Linux desk without root, Node, git, a browser, public Git
 
 - 6 topics at most. Make one topic of what one colleague settles in one go, and of a small request make just one.
 - Findings that others build on are a topic of their own, so that they are checked before anyone relies on them: compare first, then build with the winner, in another topic.
+- If something only your boss knows is missing and the work cannot be done without it, ask them now with desk_say, as one question, and stop without a plan. Never make a topic of asking them.
 - Questions that do not depend on each other are separate topics: colleagues then work at the same time.
 - When a topic needs what another found, name that other in "after": its files will be attached.
 - Each text stands alone: the colleague sees neither this request nor the other topics. Say what to find out or make, with every name, version, address and limit your boss gave, Keep the doubts of your boss as doubts.
@@ -248,7 +249,7 @@ async function run(requests, until = null) {
         if (e?.event === "failed") { await salvage(n, topic, round, role); if (dry) throw Object.assign(new Error("quota"), { result: "quota" }); log(topic, "failed", { role, round, desk: `npc${n}`, note: printable(e.note) }); return { ok: false } }
         // Your answer in the journal wakes the employee; until then the desk waits, without a time limit.
         // At night nobody answers: the topic is put aside with its question, and the desk goes to the next one.
-        if (e?.event === "needs_you" && until) { const left = await salvage(n, topic, round, role); throw Object.assign(new Error("parked"), { result: "parked", work: left }) }
+        if (e?.event === "needs_you" && until) { const left = await salvage(n, topic, round, role); throw Object.assign(new Error("parked"), { result: "parked", work: left, note: questionIn(left) || printable(e.note) }) }
         if (e?.event === "needs_you") { if (!asked) log(topic, "needs_you", { desk: `npc${n}` }); asked = true; continue }
         if (asked) { asked = false; end = Date.now() + minutes * 60000; log(topic, "resumed", { desk: `npc${n}` }) }
         if (Date.now() > end) { await salvage(n, topic, round, role); await call("docker", ["stop", "-t", "2", `npc${n}`]); log(topic, "too_long", { role, round, desk: `npc${n}` }); return { ok: false } }
@@ -294,7 +295,7 @@ async function run(requests, until = null) {
   async function topic(name, work, more = {}) {
     fs.mkdirSync(`${HOME}/${name}`, { recursive: true }); names.add(name); log(name, "topic", more)
     let end
-    try { end = await work() } catch (e) { end = { result: e.result || "broken", work: e.work, note: e.result === "parked" ? questionIn(e.work) : e.result ? "" : printable(e.message) } }
+    try { end = await work() } catch (e) { end = { result: e.result || "broken", work: e.work, note: e.result === "parked" ? e.note : e.result ? "" : printable(e.message) } }
     if (!stopping) log(name, "end", { ...end, ...more })
     return end
   }
@@ -405,6 +406,7 @@ function hear(text) {
 
 // Work OS talks to the supervisor as to the opencode of an employee, with the few answers it needs of its API: one session, whose forms are the questions.
 const ME = "supervisor"
+const DOES = { lead: "splitting your request into topics", tester: "writing the test", author: "doing the work", checker: "checking the work", answer: "writing the answer" }
 const HELLO = "Write what you want, in one message. I split it between my employees, check their work and answer here. `stop` stops us, `go` carries on. Only ask for what may be public: the free models learn from it."
 export function questions(entries) {
   return lastOf(entries).filter(e => e.what === "end" && e.result === "parked" && !e.note?.startsWith(`${e.topic}.`)).map(e => ({ id: e.topic, sessionID: ME, title: `${(e.note || "It needs you, without saying why").replace(/^\W*question\W*/i, "")} (${e.topic}; "skip" gives it up)`, fields: [{ key: "answer", title: "" }] }))
@@ -418,19 +420,23 @@ export function discussion(entries, waiting, file, busy) {
   for (const e of entries) {
     if (e.what === "answered_by_you") you(e.time, e.text || "(answered)")
     if (e.of || !file(`${HOME}/${e.topic}/request.txt`)) {
-      if (e.what === "end" && e.result === "parked" && e.of) say(e.time, `${e.note || "It needs you"}\n(${e.topic})`)
+      if (e.what === "end" && e.result === "parked") say(e.time, `${e.note || "It needs you"}\n(${e.topic})`)
       continue
     }
     if (e.what === "topic" && !heard.has(e.topic)) { heard.add(e.topic); you(e.time, file(`${HOME}/${e.topic}/request.txt`)) }
     if (e.what === "report" && e.role === "lead") { const plan = planOf(file(`${e.dir}/plan.json`)); if (plan) say(e.time, `${plan.length === 1 ? "One topic" : `${plan.length} topics`}: ${plan.map(t => t.name + (t.after.length ? ` (after ${t.after.join(", ")})` : "")).join(", ")}.`) }
+    if (e.what === "end" && e.result === "parked" && !e.note?.startsWith(`${e.topic}.`)) say(e.time, `${e.note || "It needs you"}\n(${e.topic})`)
     if (e.what === "end" && e.result !== "parked") {
       const report = e.work && !["stopped", "late", "limit", "quota", "broken"].includes(e.result) ? file(`${e.work}/report.md`) : ""
       say(e.time, `**${e.topic}: ${SAYS[e.result]}**${e.note ? `\n${e.note}` : ""}${report ? `\n\n${report.slice(0, 2400)}${report.length > 2400 ? "\n..." : ""}` : ""}${e.work ? `\n\nFiles: ${path.resolve(e.work)}` : ""}`)
     }
   }
   for (const w of waiting) you(w.time, w.text)
-  const now = lastOf(entries).filter(e => e.what !== "end" && e.of).map(e => `${e.topic.slice(e.of.length + 1)}: ${stateOf(e)}`)
-  for (const e of lastOf(entries)) if (!e.of && e.role && e.what !== "end") now.push(e.what === "quota" ? SAYS.quota : e.role === "lead" ? "splitting your request into topics" : "writing the answer")
+  // Requests are worked on one after the other: the last line of the log tells which one it is.
+  const last = entries.at(-1)?.topic.split(".")[0]
+  const now = lastOf(entries).filter(e => e.topic.split(".")[0] === last && e.what !== "end" && e.role).map(e => (e.topic === last ? "" : `${e.topic.slice(last.length + 1)}: `) + (e.what === "quota" ? SAYS.quota : e.what === "mission" || e.what === "resumed" ? DOES[e.role] || "at work" : "next step"))
+  // The lead is done once its topics are there.
+  if (now.length > 1 && now[0] === "next step") now.shift()
   // Always the last message, so that it reads as what goes on now.
   if (busy) out.push({ type: "assistant", time: { created: Date.now() + 1000 }, content: [{ type: "tool", name: now.join("\n") || "getting ready" }] })
   return out

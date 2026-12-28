@@ -51,7 +51,7 @@ One JSON object per line, oldest first for each desk:
 |---|---|
 | `received` | the mission is on the desk |
 | `started` | the employee began, or began again after a message from you |
-| `needs_you` | it stopped without a report: read its journal and answer there |
+| `needs_you` | it stopped without a report. The note is the last thing it said in its journal, most often its question: answer there |
 | `report_ready` | it stopped, and `report.md` is there |
 | `failed` | the model or opencode gave up; `note` says why |
 

@@ -48,7 +48,9 @@ assert.deepEqual(questions(talk).map(q => [q.id, q.title]), [["ask-1.page", `whi
 assert.deepEqual(said(talk), ["A page", "One topic: page.", "Question: which name?\n(ask-1.page)"])
 const after = [...talk, { time: at(4), topic: "ask-1.page", of: "ask-1", what: "answered_by_you", text: "Lantern" }]
 assert.deepEqual(questions(after), [])
-assert.deepEqual(said(after, [{ time: at(5), text: "Next" }], 1).slice(3), ["Lantern", "Next", "page: at work, answered_by_you"])
+assert.deepEqual(said(after, [{ time: at(5), text: "Next" }], 1).slice(3), ["Lantern", "Next", "getting ready"])
+// Missions do not name their request, and what an old one left open is not shown.
+assert.equal(said([{ time: at(0), topic: "ask-0", what: "mission", role: "answer" }, ...after, { time: at(5), topic: "ask-1.page", what: "mission", role: "checker", desk: "npc6" }], [], 1).at(-1), "page: checking the work")
 assert.match(said([...after, { time: at(6), topic: "ask-1", what: "end", result: "confirmed", work: "w" }]).at(-1), /holds[^]*Here it is[^]*Files: \//)
 const refused = "2026-12-28T08:00:00.000Z model iceman 200\n2026-12-28T08:01:00.000Z model iceman 429\n", t = Date.parse("2026-12-28T08:03:00Z")
 assert.deepEqual([outOfQuota(refused, t), outOfQuota(refused, t - 90000), outOfQuota(refused + "2026-12-28T08:02:00.000Z model iceman 200\n", t), outOfQuota("", t)], [true, false, false, false])
