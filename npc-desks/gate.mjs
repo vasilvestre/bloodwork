@@ -1,5 +1,6 @@
 // The only way in and out of the desk. Out: TLS to the hosts in ALLOW, read from the SNI, never decrypted.
-// In: the Sanguine port, for the owner's browser. Both sides run this file: "gate" outside, "relay" inside.
+// In: the Sanguine port, for the owner's browser.
+// In Node on purpose: it holds the model's key and speaks TLS to the provider, and Blood's TLS has had no audit yet.
 import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
@@ -65,7 +66,4 @@ function gate() {
     })
   }).listen(443, "0.0.0.0")
 }
-if (import.meta.main) {
-  if (process.argv[2] === "gate") gate()
-  else forward(Number(process.env.PORT), "127.0.0.1", Number(process.env.PORT) + 1)
-}
+if (import.meta.main) gate()

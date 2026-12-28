@@ -73,7 +73,7 @@ sed 's/{{ISSUE}}/76117/g' examples/opencode-issue.md > issue-76117.md
 - **Publishing:** the employee is given no account, so it can only write a proposal. You post it, or not.
 - **Between desks:** each has its own network and gate, so desks cannot reach each other. Each also has its own host name, or their cookies would log each other out.
 
-`node test.mjs` checks the gate's parser, its model filter and the filter of events. The network walls were tried by hand from inside a desk, on Docker 29.1 (27 December 2026); no automatic test covers them yet, and nobody has audited them.
+`node test.mjs` checks the gate's parser, its model filter and the filter of events; `blood test` in `npc-helper` checks the rest. The network walls were tried by hand from inside a desk, on Docker 29.1 (27 December 2026); no automatic test covers them yet, and nobody has audited them.
 
 ## Limits
 
@@ -97,13 +97,28 @@ For a passing need, it has `try ffmpeg -- ffmpeg -version`: ready-made packages 
 
 The terminal shows `opencode-native`, the Rust client of opencode, a pinned preview. `NPC_TUI=opencode ./desk.sh start` goes back to the usual one for new desks.
 
-`./desk.sh blood <desk>` makes a trial desk whose server is [sanguine-core](https://github.com/vasilvestre/sanguine-core), with `less`, `jq` and `btop` replaced by programs written in Blood. What runs beside the server is in Blood too: `blood/npc-helper` wakes the employee, follows the missions, carries the port and gives the agent its tools. The usual desk does the same with Node, behind the same `npc-helper` command. `blood/build.sh` makes them, with pinned versions, and tests `npc-helper` with AddressSanitizer on the way. They are young and unaudited, so they only run inside a desk.
+`./upgrade.sh <desk>` moves a desk to a new image with its files and conversations, and keeps a copy in `backups/`.
 
-`./upgrade.sh <desk> [blood]` moves a desk to a new image with its files and conversations, and keeps a copy in `backups/`.
+## Blood, and what is not yet
+
+The rule here is [Blood](https://github.com/anomalyco/blood) wherever it can do the job. On a desk, that is:
+
+- the desktop's server, [sanguine-core](https://github.com/vasilvestre/sanguine-core);
+- `npc-helper`, which wakes the employee, follows the missions, carries the port, gives the agent its tools and shows the desk to Work OS;
+- `less`, `jq` and `btop`.
+
+The image compiles or downloads them at pinned versions, and tests `npc-helper` with AddressSanitizer on the way. They are young and unaudited, so they only run inside a desk.
+
+**This is not all Blood yet, on purpose.** Two parts stay on Node until Blood's TLS has had an audit:
+
+- `gate.mjs`, which holds the model's key and talks to the provider;
+- the Store of Sanguine, which downloads programs and installs them.
+
+Node also runs the few SQL queries that Blood's SQLite refuses, and `npm` installs opencode and Blood Browser.
 
 ## In a window
 
-`viewer.mjs` sends pictures of the desk through `docker exec`, and takes keys and clicks back as lines of text. Work OS uses it: [press `v` on an employee](../docs/guide.md#employees-in-a-container).
+`npc-helper view` sends pictures of the desk through `docker exec`, and takes keys and clicks back as lines of text. Work OS uses it: [press `v` on an employee](../docs/guide.md#employees-in-a-container).
 
 ## Licence
 
