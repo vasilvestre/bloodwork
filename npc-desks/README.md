@@ -75,6 +75,7 @@ Two more commands serve such tools. `./desk.sh mission 1 fix-login.md some-folde
 ```sh
 ./supervisor.mjs ask "Compare these two packages, then write the script with the better one"
 ./supervisor.mjs run fix-login.md faq.md   # topics you split yourself, one file each
+./supervisor.mjs resume ask-1227134906     # takes up a request again after a stop, a restart or the daily limit
 ./supervisor.mjs status                    # every desk, every topic
 ./supervisor.mjs news                      # results, and who needs you
 ./supervisor.mjs stop                      # stops its employees, keeps their desks to look at
@@ -104,7 +105,7 @@ For each topic, with `ask` or `run`:
 
 **Only the plan comes from a model.** The rest of the supervisor is a program with fixed rules. The plan is checked field by field, and can only name topics for contained desks. From any other employee it takes one word out of three, an exit code and the checked events; the rest goes to the next desk as files. A trapped employee can still lie in its files, and the next one can believe it: "it holds" is a strong hint, so read before you publish. What you ask does go into the missions as it is, so do not paste a stranger's text in it.
 
-It sees every desk but only erases those it made itself. Settings, with their defaults: `NPC_POOL="6 7 8"` (desk numbers it may take), `NPC_ROUNDS=3`, `NPC_MISSIONS_PER_DAY=20` (days in UTC), `NPC_MINUTES=45` for one mission, `NPC_CHECKER_MODEL`. An employee who asks you something keeps its desk until you answer in its journal. It writes what it did in `supervisor/log.jsonl`. A topic cut by a crash is not taken up again: rename its file and run it.
+It sees every desk but only erases those it made itself. Settings, with their defaults: `NPC_POOL="6 7 8"` (desk numbers it may take), `NPC_ROUNDS=3`, `NPC_MISSIONS_PER_DAY=20` (days in UTC), `NPC_MINUTES=45` for one mission, `NPC_CHECKER_MODEL`. An employee who asks you something keeps its desk until you answer in its journal. It writes what it did in `supervisor/log.jsonl`. A request made with `ask` can be resumed: topics that held are kept, the others start over. A topic from `run` cannot: rename its file and run it.
 
 ## Walls
 
