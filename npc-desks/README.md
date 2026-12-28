@@ -66,6 +66,47 @@ sed 's/{{ISSUE}}/76117/g' examples/opencode-issue.md > issue-76117.md
 ./desk.sh mission 2 issue-76117.md
 ```
 
+Two more commands serve such tools. `./desk.sh mission 1 fix-login.md some-folder` also puts the files at the top of that folder in `/desk/fix-login/attached`. `./desk.sh rerun 2 reports/fix-login` runs the `check.sh` of a report on another desk, without its employee; the last line is `exit` and its code.
+
+## The supervisor
+
+`supervisor.mjs` hands out topics, checks the work and only brings you what matters. It needs Node 24 or later on this machine.
+
+```sh
+./supervisor.mjs ask "Compare these two packages, then write the script with the better one"
+./supervisor.mjs run fix-login.md faq.md   # topics you split yourself, one file each
+./supervisor.mjs resume ask-1227134906     # takes up a request again after a stop, a restart or the daily limit
+./supervisor.mjs status                    # every desk, every topic
+./supervisor.mjs news                      # results, and who needs you
+./supervisor.mjs stop                      # stops its employees, keeps their desks to look at
+```
+
+`ask` takes a whole request:
+
+1. An employee, the lead, splits it into 1 to 6 topics, and says which ones need the result of another. Its desk reaches the model and nothing else, so its plan comes from your words and not from a web page.
+2. The topics go out, several at once where they can. A topic gets the files of those it needs, and is not started if one of them did not hold.
+3. Each one is checked as below.
+4. A last employee writes one answer for you from the results, in `reports/<request>-1-answer/report.md`. Nobody checks that text: the reports it names are beside it in `reports/`.
+
+For each topic, with `ask` or `run`:
+
+1. An employee does the work, and leaves a `check.sh` that proves it.
+2. The supervisor runs `check.sh` itself on a new desk. If it fails, the topic goes back with what it printed.
+3. A second employee, on another new desk and with a Go key on another model, tries to prove the first one wrong.
+4. Refuted, the topic goes back with the objection. After 3 rounds it stops and tells you.
+
+| Result | Means |
+|---|---|
+| checked, it holds | `check.sh` ended with 0 on a new desk, and the second employee confirmed |
+| a colleague agrees, but no script proves it | confirmed, without a `check.sh` |
+| could not be checked | the second employee could not tell, or failed |
+| did not hold | every round was refuted or failed |
+| not started | a topic it needed did not hold |
+
+**Only the plan comes from a model.** The rest of the supervisor is a program with fixed rules. The plan is checked field by field, and can only name topics for contained desks. From any other employee it takes one word out of three, an exit code and the checked events; the rest goes to the next desk as files. A trapped employee can still lie in its files, and the next one can believe it: "it holds" is a strong hint, so read before you publish. What you ask does go into the missions as it is, so do not paste a stranger's text in it.
+
+It sees every desk but only erases those it made itself. Settings, with their defaults: `NPC_POOL="6 7 8"` (desk numbers it may take), `NPC_ROUNDS=3`, `NPC_MISSIONS_PER_DAY=20` (days in UTC), `NPC_MINUTES=45` for one mission, `NPC_CHECKER_MODEL`. An employee who asks you something keeps its desk until you answer in its journal. It writes what it did in `supervisor/log.jsonl`. A request made with `ask` can be resumed: topics that held are kept, the others start over. A topic from `run` cannot: rename its file and run it.
+
 ## Walls
 
 - **Your files:** nothing from this machine is mounted in the desk, and no key or account goes in.
@@ -73,7 +114,7 @@ sed 's/{{ISSUE}}/76117/g' examples/opencode-issue.md > issue-76117.md
 - **Publishing:** the employee is given no account, so it can only write a proposal. You post it, or not.
 - **Between desks:** each has its own network and gate, so desks cannot reach each other. Each also has its own host name, or their cookies would log each other out.
 
-`node test.mjs` checks the gate's parser, its model filter and the filter of events; `blood test` in `npc-helper` checks the rest. The network walls were tried by hand from inside a desk, on Docker 29.1 (27 December 2026); no automatic test covers them yet, and nobody has audited them.
+`node supervisor_test.mjs` checks how a topic moves from hand to hand. `node test.mjs` checks the gate's parser, its model filter and the filter of events; `blood test` in `npc-helper` checks the rest. The network walls were tried by hand from inside a desk, on Docker 29.1 (27 December 2026); no automatic test covers them yet, and nobody has audited them.
 
 ## Limits
 
@@ -114,7 +155,7 @@ The image compiles or downloads them at pinned versions, and tests `npc-helper` 
 - `gate.mjs`, which holds the model's key and talks to the provider;
 - the Store of Sanguine, which downloads programs and installs them.
 
-Node also runs the few SQL queries that Blood's SQLite refuses, and `npm` installs opencode and Blood Browser.
+The supervisor runs on Node too, on this machine: it was written before the desks moved to Blood. Node also runs the few SQL queries that Blood's SQLite refuses, and `npm` installs opencode and Blood Browser.
 
 ## In a window
 

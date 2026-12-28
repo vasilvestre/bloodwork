@@ -1,6 +1,7 @@
 # What the employees wrote, their conversations included, stays here.
 backups/
 reports/
+supervisor/
 .blood/
 # Never a key.
 *.key
