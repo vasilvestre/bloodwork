@@ -137,7 +137,7 @@ export async function settle(topic, crew, rounds) {
   return { result: "gave_up", work: before?.from }
 }
 
-const SAYS = { confirmed: "checked, it holds", confirmed_own_test: "checked, it holds, but only the author wrote a test", disputed: "a colleague agrees, but the test written beforehand fails, your eye is needed", parked: "waits for your answer", late: "paused at the stop time", queued: "in the queue", confirmed_without_script: "a colleague agrees, but no script proves it", unclear: "could not be checked, your eye is needed", gave_up: "did not hold, no attempts left", skipped: "not started, what it needed did not hold", answered: "answered", no_plan: "could not be split into topics, say it another way", no_answer: "the topics are done, but nobody could sum them up", limit: "stopped, the day's missions are used up", broken: "stopped, a desk or Docker failed", needs_you: "the employee needs you", quota: "waits for the free model, its quota is used up for now", stopped: "stopped by you" }
+const SAYS = { confirmed: "checked, it holds", confirmed_own_test: "checked, it holds, but only the author wrote a test", disputed: "a colleague agrees, but the test written beforehand fails, your eye is needed", parked: "waits for your answer", late: "paused at the stop time", queued: "in the queue", confirmed_without_script: "a colleague agrees, but no script proves it", unclear: "could not be checked, your eye is needed", gave_up: "did not hold, no attempts left", skipped: "not started, what it needed did not hold", answered: "answered", no_plan: "could not be split into topics, say it another way", no_answer: "the topics are done, but nobody could sum them up", limit: "stopped, the day's missions are used up, `go` carries on tomorrow", broken: "stopped, a desk or Docker failed", needs_you: "the employee needs you", quota: "waits for the free model, its quota is used up for now", stopped: "stopped by you" }
 const history = () => lines(LOG).map(l => JSON.parse(l))
 const log = (topic, what, more = {}) => { fs.appendFileSync(LOG, JSON.stringify({ time: new Date().toISOString(), topic, what, ...more }) + "\n"); console.log([new Date().toTimeString().slice(0, 5), topic, SAYS[what] || what, ...Object.values(more).filter(Boolean)].join("  ")) }
 const lastOf = entries => [...new Map(entries.filter(e => e.topic).map(e => [e.topic, e])).values()]
@@ -218,8 +218,8 @@ async function run(requests, until = null) {
       text += "\n\nSomeone began this and was cut. What they left is in attached/, named earlier__<file>; earlier__notes.md says how far they got. It is not finished and not checked: verify it, then go on from there."
     }
     // Everyone hears it: the checker would take what you said for an invention.
-    const answer = read(`${HOME}/${topic}`, "answer.txt")
-    if (answer) text += `\n\nThe boss was asked about this topic, and answered in their own words:\n${answer.trim()}`
+    const answer = [...new Set([topic.split(".")[0], topic])].map(t => read(`${HOME}/${t}`, "answer.txt")).join("")
+    if (answer) text += `\n\nThe boss was already asked about this, and answered in their own words. Take it as given, do not ask again, and pass it on where it matters:\n${answer.trim()}`
     const name = `${topic}-${round}-${role}`, dir = `reports/${name}`, folder = `${HOME}/${topic}`, n = await take()
     try {
       let extra = []
