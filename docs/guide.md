@@ -46,7 +46,7 @@ A session's discussion header and panel show the repository and the worktree or 
 An agent can also work in a Docker container, on a [Sanguine](https://github.com/vasilvestre/sanguine) desk of its own. [npc-desks](../npc-desks/README.md) makes such containers, and Work OS works without them. Every running container with the label `npc-desk.url` gets a desk inside a shipping container with a glass front: this employee sees none of your files. It is in the office of the project named by the label `npc-desk.project`, a folder of yours, and else in an office named NPC. The value of `npc-desk.url` is the address of its Sanguine, such as `http://npc1.localhost:7401`.
 
 - Work OS asks the `opencode-native` inside the container, the Rust client of opencode. It shares none of your files with it, and never looks up a path the container reports.
-- `v` shows the employee's desk inside the window, where your keys and mouse act on it. `F10` or a click on `Back` returns to the office; every other key goes to the desk. The container needs the program `/opt/npc/viewer.mjs`.
+- `v` shows the employee's desk inside the window, where your keys and mouse act on it. `F10` or a click on `Back` returns to the office; every other key goes to the desk. The container needs the program `npc-helper`, so a desk made by an older version has to go through `npc-desks/upgrade.sh` first.
 - `e` opens the employee's desk in your browser instead of your editor. This needs `xdg-open`.
 - An employee who is done stays at its desk, so that you can still read its discussion or send it a message. It leaves when its container stops.
 - One container is asked per round, so with several of them the news can be a few seconds old.

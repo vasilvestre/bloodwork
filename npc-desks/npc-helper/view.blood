@@ -1,0 +1,217 @@
+namespace helper
+
+// Shows this desk to Work OS, through a pipe. Blood Browser listens inside the desk only.
+// Out: pictures, each a JPEG after its length in 4 bytes. In: one line per gesture, such as "down 10 20 left 1" or "text bonjour".
+
+/// The largest message taken from the browser: a picture in base64.
+const MESSAGE_MAX: u64 = 32_000_000
+
+/// The key code of a browser, 0 for a name that is no key.
+fn key_code(name: str) -> u64 {
+    let known: Vec<(str, u64)> = [("Enter", 13), ("Escape", 27), ("Backspace", 8), ("Tab", 9), ("Space", 32), ("Delete", 46), ("Insert", 45), ("Home", 36), ("End", 35), ("PageUp", 33), ("PageDown", 34), ("Left", 37), ("Up", 38), ("Right", 39), ("Down", 40)]
+    if known.find({ k => k.0 == name }) is .Some(k) { return k.1 }
+    if name.len() == 1 { return name.upper().byte(0).to_u64() }
+    if name.starts_with("F") {
+        let n = std.num.parse_u64(name[1..name.len()]) ?? 0
+        if n >= 1 && n <= 24 { return 111 + n }
+    }
+    0
+}
+
+fn quoted(text: str) -> str { std.json.Value.Str(text.clone()).encode() }
+
+fn key_press(name: str, modifiers: u64) -> Vec<(str, str)> {
+    let number = key_code(name)
+    if number == 0 { return [] }
+    let letter = name.len() == 1
+    let key = if name == "Space" { " " } else if name == "Left" || name == "Up" || name == "Right" || name == "Down" { "Arrow$name" } else { name.clone() }
+    let place = if !letter { if key == " " { "Space" } else { key.clone() } } else if number >= 65 && number <= 90 { "Key${name.upper()}" } else { "" }
+    let rest = "\"key\":${quoted(key)},\"code\":${quoted(place)},\"windowsVirtualKeyCode\":$number,\"modifiers\":$modifiers"
+    // With Alt, Ctrl or Cmd, the key is a shortcut and writes nothing.
+    let text = if modifiers % 8 != 0 { "" } else { match name { "Enter" => "\r", "Tab" => "\t", "Space" => " ", _ => "" } }
+    let down = if text.is_empty() { "{\"type\":\"rawKeyDown\",$rest}" } else { "{\"type\":\"keyDown\",\"text\":${quoted(text)},$rest}" }
+    [("Input.dispatchKeyEvent", down), ("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$rest}")]
+}
+
+/// One line of Work OS as DevTools commands, none for a line that makes no sense.
+fn gesture(line: str) -> Vec<(str, str)> {
+    let at = line.find(" ") ?? line.len()
+    let verb = line[0..at].clone()
+    let rest = if at < line.len() { line[at + 1..line.len()].clone() } else { "" }
+    if verb == "text" { return if rest.is_empty() { [] } else { [("Input.insertText", "{\"text\":${quoted(rest)}}")] } }
+    let a = rest.split(" ")
+    if verb == "key" { return key_press(a.get_view(0) ?? "", std.num.parse_u64(a.get_view(1) ?? "") ?? 0) }
+    let x = std.num.parse_i64(a.get_view(0) ?? "") ?? return []
+    let y = std.num.parse_i64(a.get_view(1) ?? "") ?? return []
+    let third = a.get_view(2) ?? ""
+    let fourth = a.get_view(3) ?? ""
+    let mouse = "\"x\":$x,\"y\":$y"
+    let button = match third { "right" => "right", "middle" => "middle", _ => "left" }
+    match verb {
+        "size" => if x >= 200 && y >= 150 && x <= 4000 && y <= 3000 { [("Emulation.setDeviceMetricsOverride", "{\"width\":$x,\"height\":$y,\"deviceScaleFactor\":1,\"mobile\":false}")] } else { [] },
+        "move" => [("Input.dispatchMouseEvent", if third == "left" { "{\"type\":\"mouseMoved\",$mouse,\"button\":\"left\",\"buttons\":1}" } else { "{\"type\":\"mouseMoved\",$mouse,\"button\":\"none\",\"buttons\":0}" })],
+        "wheel" => [("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",$mouse,\"deltaX\":${std.num.parse_i64(third) ?? 0},\"deltaY\":${std.num.parse_i64(fourth) ?? 0}}")],
+        "down" => [("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",$mouse,\"button\":\"$button\",\"clickCount\":${std.num.parse_u64(fourth) ?? 1}}")],
+        "up" => [("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",$mouse,\"button\":\"$button\",\"clickCount\":${std.num.parse_u64(fourth) ?? 1}}")],
+        _ => [],
+    }
+}
+
+/// The DevTools connection to the browser.
+struct Link { fd: std.os.Fd, rx: std.bytes.Bytes, part: std.bytes.Bytes, sent: u64, page: str }
+
+/// Sends a command, and answers its number.
+fn Link.tell(mut l: Link, method: str, params: str) -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
+    l.sent = l.sent + 1
+    let page = if l.page.is_empty() { "" } else { ",\"sessionId\":${quoted(l.page)}" }
+    let text = "{\"id\":${l.sent},\"method\":\"$method\",\"params\":$params$page}"
+    // The mask protects old proxies from web pages. Here both ends are on this desk, so it is zero.
+    std.sys.Net.send(l.fd, http.ws_encode_frame(true, http.WS_OPCODE_TEXT, std.bytes.of_str(text), Option.Some([0u8, 0u8, 0u8, 0u8])))?
+    l.sent
+}
+
+/// The next whole message already received.
+fn Link.message(mut l: Link) -> Option<std.json.Value> needs { std.sys.Net } fails { Oops, std.sys.IoError } {
+    while true {
+        let .Frame { frame, consumed } = http.ws_decode_frame(l.rx, MESSAGE_MAX) else { return Option.None }
+        l.rx.consume(consumed)
+        if frame.opcode == http.WS_OPCODE_CLOSE { fail oops("Blood Browser closed") }
+        if frame.opcode == http.WS_OPCODE_PING { std.sys.Net.send(l.fd, http.ws_encode_frame(true, http.WS_OPCODE_PONG, frame.payload, Option.Some([0u8, 0u8, 0u8, 0u8])))?; continue }
+        if frame.opcode == http.WS_OPCODE_PONG { continue }
+        l.part.push_bytes(frame.payload)
+        if l.part.len() > MESSAGE_MAX { fail oops("Blood Browser sent too much") }
+        if !frame.fin { continue }
+        let v = std.json.Value.parse_bytes(l.part) ?? std.json.Value.Null
+        l.part.clear()
+        return Option.Some(v)
+    }
+    Option.None
+}
+
+/// Reads once, and waits for it.
+fn Link.fill(mut l: Link) needs { std.sys.Net } fails { Oops, std.sys.IoError } {
+    if std.sys.Net.recv_upto(l.fd, mut l.rx, 262144)? == 0 { fail oops("Blood Browser closed") }
+}
+
+/// Sends a command and waits for its answer.
+fn Link.ask(mut l: Link, method: str, params: str) -> std.json.Value needs { std.sys.Net } fails { Oops, std.sys.IoError } {
+    let id = l.tell(method, params)?
+    while true {
+        while true {
+            let .Some(v) = l.message()? else { break }
+            if (part(v, "id").as_u64() ?? 0) != id { continue }
+            if v.get_view("error") is .Some(e) { fail oops(text_of(e, "message")) }
+            return part(v, "result")
+        }
+        l.fill()?
+    }
+    std.json.Value.Null
+}
+
+/// The address a browser that starts says it listens on: port and path.
+fn address(log: str) -> Option<(u16, str)> {
+    let host = "ws://127.0.0.1:"
+    let from = (log.find(host) ?? return Option.None) + host.len()
+    let rest = log[from..log.len()].clone()
+    // Without the end of the line, the address may still be cut.
+    let end = rest.find("\n") ?? return Option.None
+    let whole = rest[0..end].trim().clone()
+    let slash = whole.find("/") ?? return Option.None
+    let port = std.num.parse_u64(whole[0..slash]) ?? return Option.None
+    if port == 0 || port > 65535 { return Option.None }
+    Option.Some((port.to_u16(), whole[slash..whole.len()].clone()))
+}
+
+/// Opens the conversation with the browser.
+fn Link.greet(mut l: Link, port: u16, path: str) needs { std.sys.Net } fails { Oops, std.sys.IoError } {
+    std.sys.Net.send(l.fd, std.bytes.of_str("GET $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: bnBjLWhlbHBlci12aWV3IQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"))?
+    while true {
+        l.fill()?
+        let head = std.text.from_utf8_lossy(l.rx)
+        let end = head.find("\r\n\r\n") ?? continue
+        if !head.starts_with("HTTP/1.1 101") { fail oops("Blood Browser refused the connection") }
+        l.rx.consume(end + 4)
+        return
+    }
+}
+
+/// Passes on every message received: a picture goes out, and the next one is asked for once this one has left, so a slow reader is never flooded.
+fn Link.show(mut l: Link) needs { std.sys.Net, std.sys.Stdio } fails { Oops, std.sys.IoError } {
+    while true {
+        let .Some(v) = l.message()? else { break }
+        if v.get_view("error") is .Some(e) { std.sys.Stdio.eprintln(text_of(e, "message")) }
+        if text_of(v, "method") != "Page.screencastFrame" { continue }
+        let p = part(v, "params")
+        let data = text_of(p, "data")
+        let jpeg: Vec<u8> = Vec.filled(data.len() / 4 * 3, 0u8)
+        let size = std.enc.base64_decode_into(std.bytes.of_str(data), std.enc.Base64.Standard, mut jpeg) ?? continue
+        let out = std.bytes.Bytes.with_capacity(size + 4)
+        out.push_u32_be(size.to_u32())
+        out.push_bytes(jpeg[0..size])
+        std.sys.Stdio.write_out(out)?
+        let _ = l.tell("Page.screencastFrameAck", "{\"sessionId\":${part(p, "sessionId").encode()}}")?
+    }
+}
+
+fn hang_up_link(move l: Link) needs { std.sys.Net } {
+    let Link { fd, .. } = move l
+    std.sys.Net.close_quiet(move fd)
+}
+
+fn watch_desk(mut l: Link, mut browser: std.sys.IoChild) needs { Os, std.sys.Poll } fails { Oops, std.sys.IoError } {
+    let info = try { std.json.Value.parse(std.sys.Fs.read_text("/desk/.sanguine/server.json")?)? } catch { _ => fail oops("Sanguine is not running in /desk") }
+    let target = l.ask("Target.createTarget", "{\"url\":\"about:blank\"}")?
+    let page = l.ask("Target.attachToTarget", "{\"targetId\":${quoted(text_of(target, "targetId"))},\"flatten\":true}")?
+    l.page = text_of(page, "sessionId")
+    let _ = l.ask("Page.enable", "{}")?
+    let _ = l.ask("Page.navigate", "{\"url\":${quoted("${text_of(info, "url")}/?token=${text_of(info, "token")}")}}")?
+    let _ = l.tell("Page.startScreencast", "{\"format\":\"jpeg\",\"quality\":80,\"maxWidth\":4000,\"maxHeight\":3000}")?
+    let p = std.sys.Poll.open()?
+    std.sys.Poll.register(mut p, 0, std.sys.Token { raw: 0 }, wanted(true, false))?
+    std.sys.Poll.register_fd(mut p, l.fd.borrow(), std.sys.Token { raw: 1 }, wanted(true, false))?
+    let typed = std.bytes.Bytes.new()
+    let log = std.bytes.Bytes.new()
+    let events: Vec<std.sys.PollEvent> = []
+    l.show()?
+    while true {
+        let _ = std.sys.Poll.wait(mut p, mut events, Option.Some(1_000_000_000))?
+        for e in events {
+            if e.token.raw == 1 { l.fill()?; l.show()?; continue }
+            // Work OS has left.
+            if std.sys.Stdio.read_in(mut typed)? == 0 { return }
+            while true {
+                let .Some(line) = take_line(mut typed) else { break }
+                for g in gesture(line) { let _ = l.tell(g.0, g.1)? }
+            }
+        }
+        // What the browser says is thrown away, or it would wait for a reader.
+        let _ = browser.read_stdout_within(mut log, 0) ?? 0
+        log.clear()
+    }
+}
+
+fn view(width: str, height: str) needs { Os, std.sys.Poll } fails { Oops } {
+    let w = std.num.parse_u64(width) ?? 1200
+    let h = std.num.parse_u64(height) ?? 800
+    let c = std.sys.command("sh")
+    for a in ["-c", "exec blood-browser serve --cdp --port=0 --window-size=$w,$h 2>&1"] { std.sys.arg(mut c, a) }
+    let browser = try { std.sys.spawn_io(c, std.sys.SpawnOptions.piped())? } catch { std.sys.IoError { kind, .. } => fail oops("Blood Browser: ${kind.message()}") }
+    defer browser.abort()
+    let log = std.bytes.Bytes.new()
+    let where: Option<(u16, str)> = Option.None
+    for _ in 0..200 {
+        let ended = try { browser.read_stdout_within(mut log, 100_000_000)? == 0 } catch { std.sys.IoError { kind, .. } => kind != std.sys.IoKind.TimedOut && kind != std.sys.IoKind.WouldBlock }
+        where = address(std.text.from_utf8_lossy(log))
+        if ended || where.is_some() { break }
+    }
+    let .Some(at) = where else { fail oops("Blood Browser did not start") }
+    try {
+        let l = Link { fd: std.sys.Net.connect(std.sys.SocketAddr.localhost(at.0), Option.None)?, rx: std.bytes.Bytes.new(), part: std.bytes.Bytes.new(), sent: 0, page: "" }
+        defer hang_up_link(move l)
+        l.greet(at.0, at.1)?
+        watch_desk(mut l, mut browser)?
+    } catch {
+        Oops { message } => fail oops(message)
+        std.sys.IoError { kind, .. } => fail oops("Blood Browser: ${kind.message()}")
+    }
+}

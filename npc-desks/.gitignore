@@ -2,8 +2,6 @@
 backups/
 reports/
 supervisor/
-# Made by blood/build.sh.
-blood/bin/
 .blood/
 # Never a key.
 *.key

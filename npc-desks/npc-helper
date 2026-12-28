@@ -1,9 +1,0 @@
-#!/bin/sh
-# npc-helper waker | relay | mcp | received|started|failed <mission> [note] | follow <mission> <session>
-# What runs beside the desktop. On the trial desk, the Blood program of the same name (blood/npc-helper) takes this place.
-case "$1" in
-waker) exec node /opt/npc/waker.mjs ;;
-relay) exec node /opt/npc/gate.mjs relay ;;
-mcp) exec node /opt/sanguine/server/mcp.mjs ;;
-*) exec node /opt/npc/events.mjs "$@" ;;
-esac

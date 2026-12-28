@@ -16,7 +16,7 @@ fn is_french() -> bool needs { std.sys.Env } {
 fn pause(seconds: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: seconds * 1_000_000_000 }) }
 
 fn usage() -> str {
-    "usage: npc-helper waker | relay | mcp | mission <name> | follow <mission> <session> | received|started|failed|needs_you|report_ready <mission> [note]\n"
+    "usage: npc-helper waker | relay | mcp | view <width> <height> | mission <name> | follow <mission> <session> | received|started|failed|needs_you|report_ready <mission> [note]\n"
 }
 
 fn helper(args: Vec<str>) needs { Os, std.sys.Poll, std.tasks.Tasks } fails { Oops } {
@@ -27,6 +27,7 @@ fn helper(args: Vec<str>) needs { Os, std.sys.Poll, std.tasks.Tasks } fails { Oo
         "wake" => wake_or_say(a),
         "relay" => relay()?,
         "mcp" => mcp(),
+        "view" => view(a, b)?,
         "mission" => open_mission(a)?,
         "follow" => {
             add_line(SESSIONS, "$b $a")?
