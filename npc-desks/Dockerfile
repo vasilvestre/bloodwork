@@ -1,9 +1,7 @@
 FROM node:24-trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git procps ca-certificates curl jq less fonts-liberation && rm -rf /var/lib/apt/lists/*
 RUN npm i -g bun@1.4.2 @opencode/cli@2.6.7 opencode-drive@3.1.0 effect@4.0.1 @context-dot-dev/blood-browser@0.1.6
-# The patch waits for its place in Sanguine: no empty windows, and one mission at a time on screen.
-COPY sanguine.patch /opt/
-RUN git clone -q https://github.com/vasilvestre/sanguine /opt/sanguine && cd /opt/sanguine && git checkout -q 223f91e32977b481a6857f95fbdf9ea2e5cbf5d1 && git apply /opt/sanguine.patch && npm ci --omit=dev
+RUN git clone -q https://github.com/vasilvestre/sanguine /opt/sanguine && cd /opt/sanguine && git checkout -q 88de04aea49e94fe69ef7e874a741cc335bc79c4 && npm ci --omit=dev
 # The Rust client, a preview, pinned. It needs opencode 2.6.7 next to it: the one above, instead of its own copy.
 RUN curl -fsSL -o /tmp/n.tgz https://github.com/anomalyco/opencode/releases/download/cli-rs-v0.1.0-preview.10/opencode-native-0.1.0-preview.10-x86_64-unknown-linux-gnu.tar.gz \
  && echo "cbc1b2869d1f98fb8db796448d771b05856d8abdedeecbc545ed343d7c0cf284  /tmp/n.tgz" | sha256sum -c - \
