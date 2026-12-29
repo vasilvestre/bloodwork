@@ -14,7 +14,7 @@ Every opencode or Claude Code session is an employee at its project's desk. Work
 
 An agent can also work [in a container, on a desktop of its own](npc-desks/README.md), which you watch from its office.
 
-Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.25, which is pre-alpha itself.
+Early prototype. Linux only so far, tried on COSMIC with Blood 0.0.26, which is pre-alpha itself.
 
 ## Install
 
@@ -28,10 +28,10 @@ Work OS then looks for a new version when it starts and every 6 hours, downloads
 
 ## Build
 
-You need Blood 0.0.25, Clang 19, a Vulkan driver, wgpu-native v29, and the dev packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig. [CONTRIBUTING.md](CONTRIBUTING.md#setup) says how to get them.
+You need Blood 0.0.26, Clang 19, a Vulkan driver, wgpu-native v29, and the dev packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig. [CONTRIBUTING.md](CONTRIBUTING.md#setup) says how to get them.
 
 ```sh
-export BLOOD_CC=$PWD/scripts/blood-cc.sh   # works around a compiler flag in 0.0.25
+export BLOOD_CC=$PWD/scripts/blood-cc.sh   # works around a compiler flag in 0.0.26
 blood pkg fetch                            # once
 blood run app.main
 ```

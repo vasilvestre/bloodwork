@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild the static work-os web demo into web/dist.
-# Needs Blood 0.0.25 and the fetched `ui.web` package (blood pkg fetch).
+# Needs Blood 0.0.26 and the fetched `ui.web` package (blood pkg fetch).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"

@@ -2,7 +2,7 @@
 
 Work OS is a desktop app in Blood. One window shows projects as sprite tiles. Picking a tile opens that project's terminal or editor. It is not a game engine: sprites sit where you put them in a plain 2D scene.
 
-Blood is early pre-alpha (0.0.25). There is no backward compatibility before 1.0, so an API can change on any `blood update`. Read the guide for the installed version instead of trusting memory.
+Blood is early pre-alpha (0.0.26). There is no backward compatibility before 1.0, so an API can change on any `blood update`. Read the guide for the installed version instead of trusting memory.
 
 ## Read before writing Blood
 
@@ -23,7 +23,7 @@ Blood is early pre-alpha (0.0.25). There is no backward compatibility before 1.0
 | test the guide against the code | `scripts/guide-test.sh` |
 | run the app | `BLOOD_CC=$PWD/scripts/blood-cc.sh blood run <entry>` |
 
-`blood build`, `blood test` and `blood run` need `BLOOD_CC=$PWD/scripts/blood-cc.sh` on this toolchain. Blood 0.0.25 passes `-fno-gnu-inline-asm`, and `pkg/ui` uses GNU inline asm for ELF `.deplibs` records in its Linux host. `blood check` and `blood lint` do not compile C and need no wrapper.
+`blood build`, `blood test` and `blood run` need `BLOOD_CC=$PWD/scripts/blood-cc.sh` on this toolchain. Blood 0.0.26 passes `-fno-gnu-inline-asm`, and `pkg/ui` uses GNU inline asm for ELF `.deplibs` records in its Linux host. `blood check` and `blood lint` do not compile C and need no wrapper.
 
 ## Language facts that bite
 
@@ -70,7 +70,7 @@ The OpenCode desktop app (Rune) tools drive its own views. They do not call fore
 ## Environment (checked 2026-12-24)
 
 - Wayland session on COSMIC. `DISPLAY=:1` (XWayland) is also set.
-- `blood` 0.0.25 at `~/.blood/bin/blood` (not on PATH by default; run `export PATH="$HOME/.blood/bin:$PATH"`).
+- `blood` 0.0.26 at `~/.blood/bin/blood` (not on PATH by default; run `export PATH="$HOME/.blood/bin:$PATH"`).
 - `clang` and `clang-19` present.
 - Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig dev packages present.
 - `wgpu-native` v29 at `/usr/local/lib/libwgpu_native.so`, headers in `/usr/local/include/webgpu/`.

@@ -1,7 +1,7 @@
 # The Blood programs of the desk, compiled here from pinned sources.
 FROM node:24-trixie-slim AS forge
 RUN apt-get update && apt-get install -y --no-install-recommends clang lld libclang-rt-19-dev curl git ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL -o /tmp/b.tgz https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz \
+RUN curl -fsSL -o /tmp/b.tgz https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz \
  && echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  /tmp/b.tgz" | sha256sum -c - && mkdir /tc && tar -xzf /tmp/b.tgz -C /tc --no-same-owner && rm /tmp/b.tgz \
  && ln -s "$(find /tc -name blood -type f -perm -u+x | head -1)" /usr/local/bin/blood && mkdir /out
 # With --asan, clang lists its own ignore list among the sources, and Blood refuses a file from outside the package.
@@ -12,7 +12,7 @@ FROM forge AS server
 RUN git clone -q https://github.com/vasilvestre/sanguine-core /src && cd /src && git checkout -q 43e0c9d52bd0528731967759f8bd25177136095c && blood pkg fetch && blood build core.main -o /out/sanguine-core
 
 FROM forge AS jq
-RUN curl -fsSL https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v0.0.25 | tar -xz -C /tmp --no-same-owner && cd /tmp/blood-0.0.25/apps/bjq && blood build bjq.main -o /out/jq
+RUN curl -fsSL https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v0.0.26 | tar -xz -C /tmp --no-same-owner && cd /tmp/blood-0.0.26/apps/bjq && blood build bjq.main -o /out/jq
 
 FROM forge AS helper
 COPY npc-helper /src
